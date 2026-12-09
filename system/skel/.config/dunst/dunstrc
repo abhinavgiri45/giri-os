@@ -1,0 +1,61 @@
+# ====================================================================
+# GIRI OS 0.2 — DUNST NOTIFICATION DAEMON CONFIGURATION (Dunst 1.9+)
+# Design Language: Giri Glass OS (Level 3 Elevated Notifications)
+# ====================================================================
+
+[global]
+    monitor = 0
+    follow = mouse
+    width = 360
+    height = (0, 220)
+    origin = top-right
+    offset = 18x46
+    notification_limit = 5
+    indicate_hidden = yes
+    transparency = 14
+    separator_height = 1
+    padding = 14
+    horizontal_padding = 16
+    frame_width = 1
+    frame_color = "#2563EB"
+    separator_color = "#1E293B"
+    sort = yes
+    idle_threshold = 120
+    font = Inter 10
+    line_height = 2
+    markup = full
+    format = "<b>%s</b>\n%b"
+    alignment = left
+    show_age_threshold = 60
+    word_wrap = yes
+    ellipsize = middle
+    ignore_newline = no
+    stack_duplicates = true
+    hide_duplicate_count = false
+    show_indicators = yes
+    icon_position = left
+    min_icon_size = 24
+    max_icon_size = 48
+    corner_radius = 14
+    browser = /usr/bin/x-www-browser -new-tab
+
+[urgency_low]
+    background = "#0B0F19"
+    foreground = "#CBD5E1"
+    frame_color = "#1E293B"
+    highlight = "#06B6D4"
+    timeout = 4
+
+[urgency_normal]
+    background = "#0E1424"
+    foreground = "#F8FAFC"
+    frame_color = "#2563EB"
+    highlight = "#06B6D4"
+    timeout = 6
+
+[urgency_critical]
+    background = "#1F0D15"
+    foreground = "#FEE2E2"
+    frame_color = "#EF4444"
+    highlight = "#EF4444"
+    timeout = 0

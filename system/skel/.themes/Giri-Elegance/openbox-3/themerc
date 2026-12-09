@@ -1,0 +1,63 @@
+# ====================================================================
+# Giri OS 0.1 Genesis — Giri Elegance Openbox 3 Window Theme
+# Author: Abhinav Giri / Giri OS Core Engineering Team
+# License: GPL-3.0-or-later
+# ====================================================================
+
+# Window Geometry & Borders
+border.width: 1
+padding.width: 6
+padding.height: 5
+window.client.padding.width: 0
+window.client.padding.height: 0
+window.handle.width: 0
+
+window.active.border.color: #2563EB
+window.inactive.border.color: #1E293B
+menu.border.width: 1
+menu.border.color: #1E293B
+
+# Titlebar Surfaces
+window.active.title.bg: flat solid
+window.active.title.bg.color: #0B0F19
+window.inactive.title.bg: flat solid
+window.inactive.title.bg.color: #060913
+
+# Window Title Labels
+window.active.label.bg: parentrelative
+window.active.label.text.color: #F8FAFC
+window.inactive.label.bg: parentrelative
+window.inactive.label.text.color: #94A3B8
+
+# Window Action Buttons
+window.active.button.unpressed.bg: parentrelative
+window.active.button.unpressed.image.color: #94A3B8
+window.active.button.hover.bg: flat solid
+window.active.button.hover.bg.color: #182338
+window.active.button.hover.image.color: #06B6D4
+window.active.button.pressed.bg: flat solid
+window.active.button.pressed.bg.color: #2563EB
+window.active.button.pressed.image.color: #FFFFFF
+
+window.inactive.button.unpressed.bg: parentrelative
+window.inactive.button.unpressed.image.color: #475569
+window.inactive.button.hover.bg: parentrelative
+window.inactive.button.hover.image.color: #94A3B8
+window.inactive.button.pressed.bg: parentrelative
+window.inactive.button.pressed.image.color: #FFFFFF
+
+# Openbox Desktop & Root Menus (Aligned with Giri Glass Level 2/3)
+menu.title.bg: flat solid
+menu.title.bg.color: #0E1424
+menu.title.text.color: #06B6D4
+menu.title.text.justify: Center
+menu.items.bg: flat solid
+menu.items.bg.color: #0B0F19
+menu.items.text.color: #CBD5E1
+menu.items.active.bg: flat solid
+menu.items.active.bg.color: #1D3461
+menu.items.active.text.color: #F8FAFC
+menu.separator.color: #1E293B
+menu.separator.width: 1
+menu.separator.padding.width: 2
+menu.separator.padding.height: 3

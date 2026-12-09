@@ -1,0 +1,190 @@
+/* ====================================================================
+ * GIRI OS 0.1 GENESIS — GIRI ELEGANCE GTK3 STYLESHEET
+ * Palette:
+ *   Deep Space: #060913
+ *   Card/Surface: #0B0F19
+ *   Border/Panel: #111827
+ *   Electric Blue: #2563EB
+ *   Cyan Accent: #06B6D4
+ *   Neon Purple: #8B5CF6
+ *   Text Primary: #F9FAFB
+ *   Text Secondary: #9CA3AF
+ *   Text Muted: #4B5563
+ * ==================================================================== */
+
+@define-color bg_dark #060913;
+@define-color surface_dark #0B0F19;
+@define-color surface_secondary #111827;
+@define-color border_dark #1E293B;
+@define-color border_glass rgba(148, 163, 184, 0.24);
+@define-color border_focus #2563EB;
+@define-color accent_blue #2563EB;
+@define-color accent_cyan #06B6D4;
+@define-color accent_purple #8B5CF6;
+@define-color text_light #F8FAFC;
+@define-color text_secondary #CBD5E1;
+@define-color text_muted #94A3B8;
+
+/* Base Window & Background (High Readability Solid/Elevated Surface) */
+window, .background {
+    background-color: @bg_dark;
+    color: @text_light;
+}
+
+/* Headerbar (Level 2 Glass Surface Alignment) */
+headerbar {
+    background: linear-gradient(180deg, rgba(17, 24, 39, 0.96) 0%, rgba(11, 15, 25, 0.94) 100%);
+    border-bottom: 1px solid @border_glass;
+    box-shadow: inset 0 1px 0 rgba(248, 250, 252, 0.10), 0 1px 4px rgba(0, 0, 0, 0.45);
+    min-height: 44px;
+    padding: 0 10px;
+}
+
+headerbar .title {
+    font-weight: 600;
+    font-size: 11pt;
+    color: @text_light;
+}
+
+headerbar .subtitle {
+    font-size: 8.5pt;
+    color: @text_secondary;
+}
+
+/* Window Buttons / Headerbar buttons */
+headerbar button {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid @border_dark;
+    border-radius: 10px;
+    padding: 4px 10px;
+    color: @text_light;
+    transition: all 150ms ease-in-out;
+}
+
+headerbar button:hover {
+    background: rgba(37, 99, 235, 0.2);
+    border-color: @accent_blue;
+    color: #ffffff;
+}
+
+headerbar button:active {
+    background: @accent_blue;
+    color: #ffffff;
+}
+
+/* General Buttons */
+button {
+    background-color: @surface_dark;
+    border: 1px solid @border_dark;
+    border-radius: 12px;
+    color: @text_light;
+    padding: 6px 14px;
+    transition: all 120ms ease;
+}
+
+button:hover {
+    border-color: @accent_blue;
+    background-color: #121829;
+}
+
+button:focus {
+    border-color: @accent_cyan;
+    outline: none;
+}
+
+button.suggested-action {
+    background: linear-gradient(135deg, @accent_blue 0%, #1d4ed8 100%);
+    border: 1px solid #3b82f6;
+    color: #ffffff;
+    font-weight: 500;
+}
+
+button.suggested-action:hover {
+    background: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%);
+    box-shadow: 0 0 8px rgba(37, 99, 235, 0.5);
+}
+
+/* Entry / Input fields */
+entry {
+    background-color: #0d1220;
+    border: 1px solid @border_dark;
+    border-radius: 14px;
+    color: @text_light;
+    padding: 7px 12px;
+    transition: border-color 150ms ease;
+}
+
+entry:focus {
+    border-color: @accent_blue;
+    box-shadow: 0 0 0 1px @accent_blue;
+}
+
+/* Thunar / File Manager Sidebar & Views */
+.sidebar, placessidebar, placessidebar list {
+    background-color: #080C16;
+    border-right: 1px solid @border_dark;
+    color: @text_secondary;
+}
+
+placessidebar row:selected {
+    background: linear-gradient(90deg, rgba(37, 99, 235, 0.3) 0%, rgba(37, 99, 235, 0.05) 100%);
+    border-left: 3px solid @accent_blue;
+    color: @text_light;
+}
+
+placessidebar row:hover:not(:selected) {
+    background: rgba(255, 255, 255, 0.04);
+}
+
+/* Scrollbars */
+scrollbar {
+    background-color: transparent;
+}
+
+scrollbar slider {
+    background-color: rgba(255, 255, 255, 0.15);
+    border-radius: 10px;
+    min-width: 6px;
+    min-height: 6px;
+}
+
+scrollbar slider:hover {
+    background-color: @accent_blue;
+}
+
+/* Menus & Context Popups (Level 3 Translucent Glass + Specular Edge) */
+menu, .menu {
+    background-color: rgba(14, 20, 36, 0.88);
+    border: 1px solid @border_glass;
+    border-radius: 14px;
+    padding: 6px;
+    box-shadow: inset 0 1px 0 rgba(248, 250, 252, 0.14), 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+
+menuitem {
+    border-radius: 8px;
+    padding: 6px 12px;
+    color: @text_light;
+}
+
+menuitem:hover {
+    background-color: @accent_blue;
+    color: #ffffff;
+}
+
+/* Notebook / Tabs */
+notebook tab {
+    background-color: @surface_dark;
+    border: 1px solid @border_dark;
+    border-radius: 12px 12px 0 0;
+    color: @text_secondary;
+    padding: 6px 14px;
+}
+
+notebook tab:checked {
+    background-color: #121829;
+    border-color: @accent_blue;
+    border-bottom: 2px solid @accent_blue;
+    color: @text_light;
+    font-weight: 500;
+}

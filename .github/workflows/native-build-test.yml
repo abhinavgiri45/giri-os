@@ -1,0 +1,376 @@
+name: Native C/C++20 Phase 2 Build & Verification (Debian 12)
+
+on:
+  push:
+    branches:
+      - feature/genesis-stabilization
+      - main
+    paths:
+      - 'CMakeLists.txt'
+      - 'native/**'
+      - 'system/skel/.config/picom/**'
+      - 'system/skel/.config/dunst/dunstrc'
+      - 'system/skel/.config/gtk-3.0/gtk.css'
+      - 'system/skel/.themes/Giri-Elegance/openbox-3/themerc'
+      - '.github/workflows/native-build-test.yml'
+  pull_request:
+    paths:
+      - 'CMakeLists.txt'
+      - 'native/**'
+      - 'system/skel/.config/picom/**'
+      - 'system/skel/.config/dunst/dunstrc'
+      - 'system/skel/.config/gtk-3.0/gtk.css'
+      - 'system/skel/.themes/Giri-Elegance/openbox-3/themerc'
+      - '.github/workflows/native-build-test.yml'
+  workflow_dispatch:
+
+jobs:
+  build-and-unit-test:
+    name: Debian 12 C17/C++20 Build & CTest
+    runs-on: ubuntu-latest
+    container:
+      image: debian:bookworm
+
+    steps:
+      - name: Install Debian 12 Native Build & Test Dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git build-essential gcc g++ cmake ninja-build pkg-config \
+            libfmt-dev qt6-base-dev qt6-svg-dev libgtest-dev \
+            libsystemd-dev libpulse-dev libx11-dev libxrandr-dev libxcb1-dev \
+            libvulkan-dev libgl1-mesa-dri jq
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure & Build Release-with-Debug-Info (-Wall -Wextra -Werror)
+        run: |
+          cmake -S . -B build-native -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DGIRI_REQUIRE_GLASS=ON \
+            -DGIRI_REQUIRE_TESTS=ON \
+            -DGIRI_WARNINGS_AS_ERRORS=ON
+          cmake --build build-native --parallel
+
+      - name: Run Native CTest Suite
+        run: |
+          ctest --test-dir build-native --output-on-failure --verbose
+
+      - name: Run ASan/UBSan Build & Pure C17 Library Leak Check
+        run: |
+          cmake -S . -B build-san -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DGIRI_BUILD_GLASS=OFF \
+            -DGIRI_REQUIRE_TESTS=ON \
+            -DGIRI_WARNINGS_AS_ERRORS=ON \
+            -DGIRI_ENABLE_SANITIZERS=ON
+          cmake --build build-san --parallel
+          ctest --test-dir build-san --output-on-failure --verbose
+
+      - name: Execute & Structurally Validate giri-hw-native JSON Output
+        run: |
+          ./build-native/native/c/girihw/giri-hw-native --json > build-native/hw-profile.json
+          test -s build-native/hw-profile.json
+          jq -e '
+            (.os | type == "object" and (.system | type == "string") and (.release | type == "string") and (.machine | type == "string")) and
+            (.cpu | type == "object" and (.available | type == "boolean") and (.model | type == "string") and (.cores_logical | type == "number")) and
+            (.ram | type == "object" and (.available | type == "boolean") and (.total_kib | type == "number") and (.total_gib | type == "number")) and
+            (.gpu | type == "object" and (.pci_found | type == "boolean") and (.vendor | type == "string") and (.drm_kms_active | type == "boolean") and (.vulkan_hardware | type == "boolean") and (.vulkan_software_only | type == "boolean")) and
+            (.storage | type == "object" and (.available | type == "boolean") and (.rotational_known | type == "boolean") and (.is_rotational | type == "boolean")) and
+            (.graphics_profile | type == "object" and (.code | type == "string") and (.compositor | type == "string") and (.hardware_acceleration | type == "boolean")) and
+            (.glass | type == "object" and ((.tier == "full") or (.tier == "restrained") or (.tier == "solid_fallback")) and (.prefers_classic | type == "boolean") and (.reason | type == "string" and length > 0))
+          ' build-native/hw-profile.json
+          cat build-native/hw-profile.json
+
+  x11-compositor-visual-verification:
+    name: Debian 12 Xvfb + Openbox + Picom Verification
+    runs-on: ubuntu-latest
+    container:
+      image: debian:bookworm
+
+    steps:
+      - name: Install X11, Openbox, Picom, Dunst & Qt6 Dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git build-essential gcc g++ cmake ninja-build pkg-config \
+            libfmt-dev qt6-base-dev qt6-svg-dev libgtest-dev \
+            libsystemd-dev libpulse-dev libx11-dev libxrandr-dev libxcb1-dev \
+            libvulkan-dev libgl1-mesa-dri mesa-utils \
+            xvfb openbox picom dunst dbus-daemon dbus-bin \
+            x11-utils x11-xserver-utils scrot procps file
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Native Targets
+        run: |
+          cmake -S . -B build-ci -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DGIRI_REQUIRE_GLASS=ON \
+            -DGIRI_REQUIRE_TESTS=ON \
+            -DGIRI_WARNINGS_AS_ERRORS=ON
+          cmake --build build-ci --parallel
+
+      - name: Run Xvfb + Openbox + Picom + Dunst + GiriGlassKit Verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/ci-screenshots
+          TMP_CI_DIR="$(mktemp -d)"
+
+          DEMO_PID=""
+          PICOM_PID=""
+          OB_PID=""
+          XVFB_PID=""
+
+          cleanup() {
+            for pid in "$DEMO_PID" "$PICOM_PID" "$OB_PID" "$XVFB_PID"; do
+              if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+                kill "$pid" 2>/dev/null || true
+                wait "$pid" 2>/dev/null || true
+              fi
+            done
+            rm -rf "$TMP_CI_DIR"
+          }
+          trap cleanup EXIT
+
+          verify_compositor_live() {
+            local cpid="$1"
+            test -n "$cpid"
+            kill -0 "$cpid"
+            xprop -root _NET_WM_CM_S0 | grep -q 'window id #'
+          }
+
+          wait_for_compositor() {
+            local cpid="$1"
+            for _ in $(seq 1 25); do
+              if ! kill -0 "$cpid" 2>/dev/null; then
+                return 1
+              fi
+              if xprop -root _NET_WM_CM_S0 2>/dev/null | grep -q 'window id #'; then
+                return 0
+              fi
+              sleep 0.2
+            done
+            return 1
+          }
+
+          launch_and_wait_demo() {
+            local log_file="$1"
+            local wininfo_file="$2"
+            local xprop_file="$3"
+            shift 3
+            ./build-ci/native/cpp/giri-glass/giri-glass-demo "$@" > "$log_file" 2>&1 &
+            DEMO_PID=$!
+            local wid=""
+            for _ in $(seq 1 30); do
+              if ! kill -0 "$DEMO_PID" 2>/dev/null; then
+                echo "ERROR: giri-glass-demo terminated unexpectedly" >&2
+                cat "$log_file" >&2
+                return 1
+              fi
+              wid="$(sed -n 's/^GIRI_GLASS_WIN_ID=//p' "$log_file" | head -n1)"
+              if [ -n "$wid" ]; then
+                break
+              fi
+              sleep 0.2
+            done
+            test -n "$wid"
+            kill -0 "$DEMO_PID"
+            xwininfo -id "$wid" > "$wininfo_file"
+            for _ in $(seq 1 15); do
+              if grep -q 'Map State: IsViewable' "$wininfo_file"; then
+                break
+              fi
+              sleep 0.2
+              xwininfo -id "$wid" > "$wininfo_file"
+            done
+            grep -q 'Map State: IsViewable' "$wininfo_file"
+            xprop -id "$wid" > "$xprop_file"
+            grep -qE 'WM_NAME|_NET_WM_NAME' "$xprop_file"
+          }
+
+          # 1. Start Xvfb with Composite & RENDER and wait until display responds
+          Xvfb :99 -screen 0 1920x1080x24 +extension COMPOSITE +extension RENDER \
+            > artifacts/ci-screenshots/xvfb.log 2>&1 &
+          XVFB_PID=$!
+          export DISPLAY=:99
+
+          for _ in $(seq 1 30); do
+            if kill -0 "$XVFB_PID" 2>/dev/null && xdpyinfo >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.2
+          done
+          kill -0 "$XVFB_PID"
+          xdpyinfo >/dev/null
+
+          # Optional diagnostic (never treated as proof of hardware acceleration)
+          glxinfo -B > artifacts/ci-screenshots/glxinfo.optional.txt 2>&1 || \
+            echo "OPTIONAL diagnostic: glxinfo exited non-zero" > artifacts/ci-screenshots/glxinfo.optional.txt
+
+          # Paint deterministic visible pattern on X11 root window behind translucent glass
+          xsetroot -mod 16 16 -fg "#2563EB" -bg "#0B162C"
+
+          # 2. Generate clean temporary Openbox rc.xml (independent of untracked skel files)
+          cat << 'EOF' > "$TMP_CI_DIR/rc.xml"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <openbox_config xmlns="http://openbox.org/3.4/rc">
+            <desktops><number>4</number></desktops>
+          </openbox_config>
+          EOF
+
+          openbox --config-file "$TMP_CI_DIR/rc.xml" > artifacts/ci-screenshots/openbox.log 2>&1 &
+          OB_PID=$!
+          for _ in $(seq 1 25); do
+            if kill -0 "$OB_PID" 2>/dev/null && xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id #'; then
+              break
+            fi
+            sleep 0.2
+          done
+          kill -0 "$OB_PID"
+          xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id #'
+
+          # 3. Verify Dunst 1.9 startup inside a dedicated session D-Bus
+          dbus-run-session -- bash -euo pipefail -c '
+            dunst -conf system/skel/.config/dunst/dunstrc > artifacts/ci-screenshots/dunst.log 2>&1 &
+            dpid=$!
+            cleanup_dunst() {
+              if [ -n "${dpid:-}" ] && kill -0 "$dpid" 2>/dev/null; then
+                kill "$dpid" 2>/dev/null || true
+                wait "$dpid" 2>/dev/null || true
+              fi
+            }
+            trap cleanup_dunst EXIT
+            for _ in $(seq 1 25); do
+              if ! kill -0 "$dpid" 2>/dev/null; then
+                cat artifacts/ci-screenshots/dunst.log >&2
+                exit 1
+              fi
+              if dbus-send --session --print-reply --dest=org.freedesktop.DBus \
+                /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner \
+                string:org.freedesktop.Notifications 2>/dev/null | grep -q "boolean true"; then
+                exit 0
+              fi
+              sleep 0.2
+            done
+            echo "ERROR: dunst failed to own org.freedesktop.Notifications" >&2
+            cat artifacts/ci-screenshots/dunst.log >&2
+            exit 1
+          '
+
+          # 4. Separate Honest SolidFallback Test under XRender Picom fallback profile
+          picom --config system/skel/.config/picom/picom-fallback.conf \
+            > artifacts/ci-screenshots/picom-fallback.log 2>&1 &
+          PICOM_PID=$!
+          if ! wait_for_compositor "$PICOM_PID"; then
+            echo "ERROR: XRender Picom fallback failed to own _NET_WM_CM_S0" >&2
+            cat artifacts/ci-screenshots/picom-fallback.log >&2
+            exit 1
+          fi
+          verify_compositor_live "$PICOM_PID"
+
+          launch_and_wait_demo \
+            artifacts/ci-screenshots/demo-solid-x11.txt \
+            artifacts/ci-screenshots/xwininfo-solid.txt \
+            artifacts/ci-screenshots/xprop-solid.txt \
+            --theme dark --tier solid --inspect-x11
+          grep -q '^GIRI_GLASS_OPAQUE_FALLBACK=true$' artifacts/ci-screenshots/demo-solid-x11.txt
+          grep -q '^GIRI_GLASS_WINDOW_ARGB=false$' artifacts/ci-screenshots/demo-solid-x11.txt
+          verify_compositor_live "$PICOM_PID"
+          scrot -z artifacts/ci-screenshots/03-compositor-solid-fallback.png
+          verify_compositor_live "$PICOM_PID"
+          test -s artifacts/ci-screenshots/03-compositor-solid-fallback.png
+          file artifacts/ci-screenshots/03-compositor-solid-fallback.png | grep -qE 'PNG image data, 1920 x 1080,'
+          kill "$DEMO_PID"
+          wait "$DEMO_PID" || true
+          DEMO_PID=""
+
+          kill "$PICOM_PID"
+          wait "$PICOM_PID" || true
+          PICOM_PID=""
+
+          # 5. Mandatory GLX Full Glass Compositor & 32-bit ARGB Visual Verification
+          picom --config system/skel/.config/picom/picom.conf \
+            > artifacts/ci-screenshots/picom-glx.log 2>&1 &
+          PICOM_PID=$!
+          if ! wait_for_compositor "$PICOM_PID"; then
+            echo "ERROR: GLX Picom failed to initialize or own _NET_WM_CM_S0 under Xvfb" >&2
+            cat artifacts/ci-screenshots/picom-glx.log >&2
+            exit 1
+          fi
+          verify_compositor_live "$PICOM_PID"
+          {
+            echo "PICOM_ACTIVE_PROFILE=glx-hd2000-safe"
+            echo "PICOM_PID=${PICOM_PID}"
+            xprop -root _NET_WM_CM_S0
+          } > artifacts/ci-screenshots/compositor-status.txt
+
+          # Run live X11 GoogleTest requiring real 32-bit ARGB depth and bidirectional tier transitions
+          GIRI_REQUIRE_X11_ARGB=1 ./build-ci/native/tests/giri_test_giriglass
+
+          # Dark Full Glass live X11 + X server compositor capture
+          verify_compositor_live "$PICOM_PID"
+          launch_and_wait_demo \
+            artifacts/ci-screenshots/demo-glx-dark-x11.txt \
+            artifacts/ci-screenshots/xwininfo-glx-dark.txt \
+            artifacts/ci-screenshots/xprop-glx-dark.txt \
+            --theme dark --tier full --inspect-x11
+          grep -q '^GIRI_GLASS_COMPOSITOR=true$' artifacts/ci-screenshots/demo-glx-dark-x11.txt
+          grep -q '^GIRI_GLASS_SCREEN_DEPTH32=true$' artifacts/ci-screenshots/demo-glx-dark-x11.txt
+          grep -q '^GIRI_GLASS_WINDOW_ARGB=true$' artifacts/ci-screenshots/demo-glx-dark-x11.txt
+          grep -q '^GIRI_GLASS_WINDOW_DEPTH=32$' artifacts/ci-screenshots/demo-glx-dark-x11.txt
+          grep -q '^GIRI_GLASS_OPAQUE_FALLBACK=false$' artifacts/ci-screenshots/demo-glx-dark-x11.txt
+          grep -qE 'Depth:[[:space:]]*32' artifacts/ci-screenshots/xwininfo-glx-dark.txt
+          ps -p "$DEMO_PID" -o pid=,rss=,vsz=,comm= > artifacts/ci-screenshots/demo-rss.txt
+          test -s artifacts/ci-screenshots/demo-rss.txt
+          verify_compositor_live "$PICOM_PID"
+          scrot -z artifacts/ci-screenshots/01-compositor-glx-glass-dark.png
+          verify_compositor_live "$PICOM_PID"
+          test -s artifacts/ci-screenshots/01-compositor-glx-glass-dark.png
+          file artifacts/ci-screenshots/01-compositor-glx-glass-dark.png | grep -qE 'PNG image data, 1920 x 1080,'
+          kill "$DEMO_PID"
+          wait "$DEMO_PID" || true
+          DEMO_PID=""
+
+          # Light Full Glass live X11 + X server compositor capture
+          verify_compositor_live "$PICOM_PID"
+          launch_and_wait_demo \
+            artifacts/ci-screenshots/demo-glx-light-x11.txt \
+            artifacts/ci-screenshots/xwininfo-glx-light.txt \
+            artifacts/ci-screenshots/xprop-glx-light.txt \
+            --theme light --tier full --inspect-x11
+          grep -q '^GIRI_GLASS_WINDOW_ARGB=true$' artifacts/ci-screenshots/demo-glx-light-x11.txt
+          grep -q '^GIRI_GLASS_WINDOW_DEPTH=32$' artifacts/ci-screenshots/demo-glx-light-x11.txt
+          grep -q '^GIRI_GLASS_OPAQUE_FALLBACK=false$' artifacts/ci-screenshots/demo-glx-light-x11.txt
+          verify_compositor_live "$PICOM_PID"
+          scrot -z artifacts/ci-screenshots/02-compositor-glx-glass-light.png
+          verify_compositor_live "$PICOM_PID"
+          test -s artifacts/ci-screenshots/02-compositor-glx-glass-light.png
+          file artifacts/ci-screenshots/02-compositor-glx-glass-light.png | grep -qE 'PNG image data, 1920 x 1080,'
+          kill "$DEMO_PID"
+          wait "$DEMO_PID" || true
+          DEMO_PID=""
+
+          # 6. Widget-rendering snapshots (QWidget::grab() geometry/layout checks; NOT compositor screenshots)
+          for res in 800x600 1024x768 1280x720 1366x768 1920x1080; do
+            w="${res%x*}"
+            h="${res#*x}"
+            verify_compositor_live "$PICOM_PID"
+            ./build-ci/native/cpp/giri-glass/giri-glass-demo \
+              --width "$w" --height "$h" \
+              --snapshot "artifacts/ci-screenshots/widget-grab-responsive-${res}.png" \
+              --snapshot-delay-ms 250
+            test -s "artifacts/ci-screenshots/widget-grab-responsive-${res}.png"
+            file "artifacts/ci-screenshots/widget-grab-responsive-${res}.png" | grep -qE "PNG image data, ${w} x ${h},"
+          done
+
+      - name: Upload CI Verification Evidence Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: giri-os-phase2-bookworm-evidence
+          path: artifacts/ci-screenshots/
+          retention-days: 14
