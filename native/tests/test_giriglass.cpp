@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QPixmap>
+#include <QVBoxLayout>
 #include <stdexcept>
 
 #include "giriglass/GlassIcons.hpp"
