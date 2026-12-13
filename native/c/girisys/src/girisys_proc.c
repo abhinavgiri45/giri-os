@@ -1,4 +1,5 @@
 #include "girisys/girisys.h"
+#include "giri_bounded_copy.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -8,14 +9,7 @@
 #include <string.h>
 
 static void sys_copy(char *dst, size_t dst_sz, const char *src) {
-    if (!dst || dst_sz == 0) {
-        return;
-    }
-    if (!src) {
-        dst[0] = '\0';
-        return;
-    }
-    snprintf(dst, dst_sz, "%s", src);
+    giri_bounded_copy(dst, dst_sz, src);
 }
 
 static void trim_ws(char *s) {

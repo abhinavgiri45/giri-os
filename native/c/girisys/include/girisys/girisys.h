@@ -126,7 +126,7 @@ GIRI_SYS_API giri_sys_status_t giri_sys_query_battery(
     giri_sys_battery_t *out
 );
 
-/* Query panel backlight from /sys/class/backlight/*. */
+/* Query panel backlight under /sys/class/backlight. */
 GIRI_SYS_API giri_sys_status_t giri_sys_query_backlight(
     const giri_sys_options_t *opts,
     giri_sys_backlight_t *out

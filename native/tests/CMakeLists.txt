@@ -13,6 +13,10 @@ endif()
 add_executable(giri_test_girihw
     test_girihw.cpp
 )
+target_include_directories(giri_test_girihw
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../c/common
+)
 target_link_libraries(giri_test_girihw
     PRIVATE
         GiriOS::girihw

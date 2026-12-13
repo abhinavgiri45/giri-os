@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <stdlib.h>
@@ -141,4 +142,32 @@ TEST(GiriSysTest, RejectsInvalidPointersAndReportsUnavailableX11Honestly) {
     } else {
         unsetenv("DISPLAY");
     }
+}
+
+TEST(GiriSysTest, SysfsBatteryAndBacklightTruncateOversizedNamesSafely) {
+    TempSysFs sys;
+    giri_sys_options_t opts{sys.c_str()};
+
+    const std::string longBat = "BAT_" + std::string(90U, 'B');
+    const std::string longStatus(48U, 'S');
+    sys.writeFile("sys/class/power_supply/" + longBat + "/capacity", "75\n");
+    sys.writeFile("sys/class/power_supply/" + longBat + "/status", longStatus + "\n");
+
+    giri_sys_battery_t bat{};
+    ASSERT_EQ(giri_sys_query_battery(&opts, &bat), GIRI_SYS_OK);
+    EXPECT_TRUE(bat.available);
+    EXPECT_TRUE(bat.present);
+    EXPECT_EQ(bat.percent, 75U);
+    EXPECT_EQ(std::strlen(bat.supply_name), 63U);
+    EXPECT_EQ(std::strlen(bat.status), 31U);
+
+    const std::string longBl = "intel_backlight_" + std::string(80U, 'L');
+    sys.writeFile("sys/class/backlight/" + longBl + "/brightness", "600\n");
+    sys.writeFile("sys/class/backlight/" + longBl + "/max_brightness", "1000\n");
+
+    giri_sys_backlight_t bl{};
+    ASSERT_EQ(giri_sys_query_backlight(&opts, &bl), GIRI_SYS_OK);
+    EXPECT_TRUE(bl.available);
+    EXPECT_EQ(bl.percent, 60U);
+    EXPECT_EQ(std::strlen(bl.controller), 63U);
 }

@@ -10,6 +10,7 @@
 extern "C" {
 #include "girihw/girihw.h"
 }
+#include "giri_bounded_copy.h"
 
 namespace fs = std::filesystem;
 
@@ -296,5 +297,135 @@ TEST(GiriHwTest, StorageSsdWithOpticalDriveAndMixedDevicesAndNoDevice) {
         EXPECT_FALSE(prof.storage.rotational_known);
         EXPECT_FALSE(prof.storage.is_rotational);
         EXPECT_STREQ(prof.storage.primary_block_device, "");
+    }
+}
+
+TEST(GiriHwTest, BoundedCopyHandlesAllBoundaryConditionsWithoutUndefinedBehavior) {
+    // 1. Normal short-string copy with sentinel preservation
+    {
+        char dst[16];
+        std::memset(dst, 0xA5, sizeof(dst));
+        giri_bounded_copy(dst, sizeof(dst), "Intel HD 2000");
+        EXPECT_STREQ(dst, "Intel HD 2000");
+        EXPECT_EQ(dst[13], '\0');
+        EXPECT_EQ(static_cast<unsigned char>(dst[14]), 0xA5U);
+    }
+
+    // 2. Exact-fit destination (4 chars + NUL in 5-byte slice + canary after slice)
+    {
+        char dst[6];
+        std::memset(dst, 0xA5, sizeof(dst));
+        giri_bounded_copy(dst, 5U, "ABCD");
+        EXPECT_STREQ(dst, "ABCD");
+        EXPECT_EQ(dst[4], '\0');
+        EXPECT_EQ(static_cast<unsigned char>(dst[5]), 0xA5U);
+    }
+
+    // 3. Source longer than destination -> deterministic truncation & NUL termination
+    {
+        char dst[7];
+        std::memset(dst, 0xA5, sizeof(dst));
+        const std::string longSrc(64U, 'X');
+        giri_bounded_copy(dst, 6U, longSrc.c_str());
+        EXPECT_STREQ(dst, "XXXXX");
+        EXPECT_EQ(dst[5], '\0');
+        EXPECT_EQ(static_cast<unsigned char>(dst[6]), 0xA5U);
+    }
+
+    // 4. One-byte destination -> only NUL written, canary intact
+    {
+        char dst[2] = {'Q', static_cast<char>(0xA5)};
+        giri_bounded_copy(dst, 1U, "anything");
+        EXPECT_EQ(dst[0], '\0');
+        EXPECT_EQ(static_cast<unsigned char>(dst[1]), 0xA5U);
+    }
+
+    // 5. Zero-capacity destination -> completely untouched
+    {
+        char dst[4] = {'K', 'E', 'P', 'T'};
+        giri_bounded_copy(dst, 0U, "OVERWRITE");
+        EXPECT_EQ(dst[0], 'K');
+        EXPECT_EQ(dst[1], 'E');
+        EXPECT_EQ(dst[2], 'P');
+        EXPECT_EQ(dst[3], 'T');
+    }
+
+    // 6. Empty source
+    {
+        char dst[8];
+        std::memset(dst, 'Z', sizeof(dst));
+        giri_bounded_copy(dst, sizeof(dst), "");
+        EXPECT_EQ(dst[0], '\0');
+    }
+
+    // 7. Null source with nonzero and one-byte destinations
+    {
+        char dst[8];
+        std::memset(dst, 'Z', sizeof(dst));
+        giri_bounded_copy(dst, sizeof(dst), nullptr);
+        EXPECT_EQ(dst[0], '\0');
+
+        char one = 'Z';
+        giri_bounded_copy(&one, 1U, nullptr);
+        EXPECT_EQ(one, '\0');
+    }
+
+    // 8. Null destination (nonzero and zero capacity) -> safe no-op
+    {
+        giri_bounded_copy(nullptr, 16U, "hello");
+        giri_bounded_copy(nullptr, 0U, nullptr);
+    }
+}
+
+TEST(GiriHwTest, HardwareDetectionTruncatesOversizedSysfsStringsSafely) {
+    // 1. Exact-fit 127-char CPU model
+    {
+        TempSysroot sys;
+        const std::string exactModel(127U, 'M');
+        sys.writeFile("proc/cpuinfo",
+                      "processor\t: 0\n"
+                      "model name\t: " + exactModel + "\n"
+                      "flags\t\t: sse4_2 avx\n");
+        giri_hw_probe_options_t opts{sys.c_str(), true};
+        giri_hw_system_profile_t prof{};
+        ASSERT_EQ(giri_hw_detect(&opts, &prof), GIRI_HW_OK);
+        EXPECT_EQ(std::strlen(prof.cpu.model), 127U);
+        EXPECT_EQ(std::string(prof.cpu.model), exactModel);
+    }
+
+    // 2. Empty CPU model value preserves fallback and oversized model truncates safely
+    {
+        TempSysroot sys;
+        const std::string longModel(260U, 'C');
+        const std::string longSlot = "0000:00:02.0_" + std::string(36U, 'P');
+        const std::string longDriver(96U, 'd');
+        const std::string longFb(160U, 'F');
+
+        sys.writeFile("proc/cpuinfo",
+                      "processor\t: 0\n"
+                      "model name\t: \n"
+                      "model name\t: " + longModel + "\n"
+                      "flags\t\t: sse4_2\n");
+        sys.writeFile("proc/meminfo", "MemTotal: 8388608 kB\nMemAvailable: 4096000 kB\n");
+        sys.writeFile("proc/fb", longFb + "\n");
+        sys.writeFile("sys/class/drm/card0/enabled", "enabled\n");
+        sys.addPciDevice(longSlot, "0x030000", "0x8086", "0x0102", true);
+        std::error_code ec;
+        fs::create_symlink(fs::path("../../../bus/pci/drivers") / longDriver,
+                           fs::path(sys.c_str()) / "sys/bus/pci/devices" / longSlot / "driver",
+                           ec);
+        ASSERT_FALSE(ec);
+
+        giri_hw_probe_options_t opts{sys.c_str(), true};
+        giri_hw_system_profile_t prof{};
+        ASSERT_EQ(giri_hw_detect(&opts, &prof), GIRI_HW_OK);
+
+        EXPECT_EQ(std::strlen(prof.cpu.model), 127U);
+        EXPECT_TRUE(prof.cpu.sse4_2_supported);
+        EXPECT_EQ(std::strlen(prof.gpu.pci_slot), 31U);
+        EXPECT_EQ(std::strlen(prof.gpu.driver), 63U);
+        EXPECT_EQ(std::strlen(prof.gpu.framebuffer_type), 127U);
+        EXPECT_TRUE(prof.gpu.is_intel_hd_2000);
+        EXPECT_EQ(prof.glass_tier, GIRI_GLASS_TIER_RESTRAINED);
     }
 }

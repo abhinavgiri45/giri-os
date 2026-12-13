@@ -207,7 +207,7 @@ giri_sys_status_t giri_sys_query_display_state(giri_sys_display_state_t *out) {
 #endif
 }
 
-giri_sys_status_t giri_sys_switch_workspace(uint32_t index) {
+giri_sys_status_t giri_sys_switch_workspace(uint32_t workspace_idx) {
 #ifdef GIRI_HAVE_X11
     Display *dpy = XOpenDisplay(NULL);
     Window root;
@@ -224,7 +224,7 @@ giri_sys_status_t giri_sys_switch_workspace(uint32_t index) {
     ev.xclient.window = root;
     ev.xclient.message_type = msg_type;
     ev.xclient.format = 32;
-    ev.xclient.data.l[0] = (long)index;
+    ev.xclient.data.l[0] = (long)workspace_idx;
     ev.xclient.data.l[1] = CurrentTime;
 
     XSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
@@ -232,7 +232,7 @@ giri_sys_status_t giri_sys_switch_workspace(uint32_t index) {
     XCloseDisplay(dpy);
     return GIRI_SYS_OK;
 #else
-    (void)index;
+    (void)workspace_idx;
     return GIRI_SYS_ERR_UNAVAILABLE;
 #endif
 }
