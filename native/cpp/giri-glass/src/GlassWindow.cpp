@@ -2,6 +2,7 @@
 #include "giriglass/GlassThemeManager.hpp"
 
 #include <QApplication>
+#include <QEvent>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -11,6 +12,8 @@
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScreen>
+#include <QShowEvent>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QWindow>
 
@@ -334,6 +337,86 @@ void GlassWindow::syncCompositorProperties() {
 #endif
 }
 
+void GlassWindow::syncX11Connection() const noexcept {
+#if defined(GIRI_HAVE_XCB) && QT_CONFIG(xcb)
+    if (!qGuiApp) {
+        return;
+    }
+    if (auto* x11 = qGuiApp->nativeInterface<QNativeInterface::QX11Application>()) {
+        if (xcb_connection_t* conn = x11->connection()) {
+            xcb_flush(conn);
+            std::free(xcb_get_input_focus_reply(conn, xcb_get_input_focus(conn), nullptr));
+        }
+    }
+#endif
+}
+
+void GlassWindow::scheduleGlxPostMapSync() {
+#if defined(GIRI_HAVE_XCB) && QT_CONFIG(xcb)
+    if (!qGuiApp || !testAttribute(Qt::WA_WState_Created) || shouldRenderOpaqueFallback()) {
+        return;
+    }
+    if (!qGuiApp->nativeInterface<QNativeInterface::QX11Application>()) {
+        return;
+    }
+    const WId targetWin = winId();
+    if (targetWin == 0 || m_glxSyncScheduled || m_glxSyncedWinId == targetWin) {
+        return;
+    }
+
+    m_glxSyncScheduled = true;
+    // Picom 9.1 GLX (verified on Xvfb + Mesa llvmpipe) can bind an empty pre-map ARGB pixmap
+    // until a post-map ConfigureNotify occurs. A one-shot queued 1 px resize nudge and
+    // immediate restore emits ConfigureNotify and syncs XCompositeNameWindowPixmap cleanly.
+    QTimer::singleShot(45, this, [this, targetWin]() {
+        if (!testAttribute(Qt::WA_WState_Created) || !isVisible() || winId() != targetWin ||
+            m_glxSyncedWinId == targetWin || shouldRenderOpaqueFallback() ||
+            isMaximized() || isFullScreen()) {
+            m_glxSyncScheduled = false;
+            return;
+        }
+
+        const QSize origSize = size();
+        int nudgedWidth = origSize.width();
+        if (origSize.width() < maximumWidth()) {
+            nudgedWidth = origSize.width() + 1;
+        } else if (origSize.width() > minimumWidth()) {
+            nudgedWidth = origSize.width() - 1;
+        } else {
+            m_glxSyncedWinId = targetWin;
+            m_glxSyncScheduled = false;
+            return;
+        }
+
+        const QSize nudgedSize(nudgedWidth, origSize.height());
+        m_glxSyncedWinId = targetWin;
+        resize(nudgedSize);
+        update();
+        syncX11Connection();
+
+        QTimer::singleShot(45, this, [this, targetWin, origSize, nudgedSize]() {
+            m_glxSyncScheduled = false;
+            if (!testAttribute(Qt::WA_WState_Created) || winId() != targetWin) {
+                return;
+            }
+            if (size() == nudgedSize && !isMaximized() && !isFullScreen()) {
+                resize(origSize);
+                update();
+                syncX11Connection();
+            }
+        });
+    });
+#endif
+}
+
+void GlassWindow::changeEvent(QEvent* event) {
+    QWidget::changeEvent(event);
+    if (event && event->type() == QEvent::WinIdChange && !testAttribute(Qt::WA_WState_Created)) {
+        m_glxSyncedWinId = 0;
+        m_glxSyncScheduled = false;
+    }
+}
+
 void GlassWindow::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
     const bool argbChanged = updateWindowArgbState();
@@ -358,6 +441,10 @@ void GlassWindow::showEvent(QShowEvent* event) {
         } else {
             setWindowOpacity(1.0);
         }
+    }
+
+    if (!event || !event->spontaneous()) {
+        scheduleGlxPostMapSync();
     }
 }
 

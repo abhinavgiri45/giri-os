@@ -49,6 +49,7 @@ signals:
 protected:
     void paintEvent(QPaintEvent* event) override;
     void showEvent(QShowEvent* event) override;
+    void changeEvent(QEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -59,6 +60,8 @@ private slots:
 private:
     bool computeDesiredTranslucent() const noexcept;
     void syncCompositorProperties();
+    void syncX11Connection() const noexcept;
+    void scheduleGlxPostMapSync();
     bool updateWindowArgbState();
     void updateChromeColors();
 
@@ -79,6 +82,8 @@ private:
     bool m_visualChangeDeferred{false};
     int m_actualX11Depth{0};
     int m_actualAlphaBits{0};
+    WId m_glxSyncedWinId{0};
+    bool m_glxSyncScheduled{false};
 };
 
 }  // namespace giri::glass
