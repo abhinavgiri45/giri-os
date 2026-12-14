@@ -203,11 +203,12 @@ jobs:
           gcc -std=c17 -Wall -Wextra -Wpedantic -Werror "$TMP_CI_DIR/cm_owner.c" -lX11 -o "$TMP_CI_DIR/cm_owner"
 
           cat << 'EOF' > "$TMP_CI_DIR/desktop_backdrop.c"
+          #define _POSIX_C_SOURCE 200809L
           #include <X11/Xatom.h>
           #include <X11/Xlib.h>
           #include <signal.h>
           #include <stdio.h>
-          #include <unistd.h>
+          #include <time.h>
 
           static volatile sig_atomic_t g_stop = 0;
           static void on_sig(int sig) { (void)sig; g_stop = 1; }
@@ -276,7 +277,8 @@ jobs:
                           XClearWindow(dpy, win);
                       }
                   }
-                  usleep(50000);
+                  struct timespec ts = {0, 50000000L};
+                  nanosleep(&ts, NULL);
               }
               XDestroyWindow(dpy, win);
               XFreePixmap(dpy, pm);
