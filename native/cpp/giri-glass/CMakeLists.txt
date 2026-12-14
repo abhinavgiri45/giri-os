@@ -20,6 +20,9 @@ find_package(fmt QUIET)
 set(CMAKE_AUTOMOC ON)
 
 add_library(giriglass STATIC
+    include/giriglass/GlassThemeManager.hpp
+    include/giriglass/GlassSurface.hpp
+    include/giriglass/GlassWindow.hpp
     src/GlassTokens.cpp
     src/GlassThemeManager.cpp
     src/GlassSurface.cpp
