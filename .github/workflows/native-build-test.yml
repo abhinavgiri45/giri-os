@@ -821,41 +821,131 @@ jobs:
           wait "$DEMO_PID" || true
           DEMO_PID=""
 
-          # 8. Giri Space Dock & Launcher Visual Verification under GLX Modern Compositor
+          # 8. Giri Space Genuine Desktop, Panel, Stacking, Dock & Launcher Verification under GLX Modern Compositor
           verify_compositor_live "$PICOM_PID"
           python3 desktop/giri-space/shell/giri_space.py --profile modern > artifacts/ci-screenshots/giri-space.log 2>&1 &
           SHELL_PID=$!
           SHELL_WID=""
+          TOPBAR_WID=""
+          DOCK_WID=""
           for _ in $(seq 1 40); do
             if ! kill -0 "$SHELL_PID" 2>/dev/null; then
               echo "ERROR: giri_space.py terminated unexpectedly" >&2
               cat artifacts/ci-screenshots/giri-space.log >&2
               exit 1
             fi
-            SHELL_WID="$(xdotool search --name "Giri Space" 2>/dev/null | head -n1 || true)"
-            if [ -n "$SHELL_WID" ] && xwininfo -id "$SHELL_WID" 2>/dev/null | grep -q 'Map State: IsViewable'; then
+            SHELL_WID="$(xdotool search --onlyvisible --name "^Giri Space — Desktop Environment$" 2>/dev/null | head -n1 || true)"
+            TOPBAR_WID="$(xdotool search --onlyvisible --name "^Giri Top Bar$" 2>/dev/null | head -n1 || true)"
+            DOCK_WID="$(xdotool search --onlyvisible --name "^Giri Floating Dock$" 2>/dev/null | head -n1 || true)"
+            if [ -n "$SHELL_WID" ] && [ -n "$TOPBAR_WID" ] && [ -n "$DOCK_WID" ] && \
+               xwininfo -id "$SHELL_WID" 2>/dev/null | grep -q 'Map State: IsViewable' && \
+               xwininfo -id "$TOPBAR_WID" 2>/dev/null | grep -q 'Map State: IsViewable' && \
+               xwininfo -id "$DOCK_WID" 2>/dev/null | grep -q 'Map State: IsViewable'; then
               break
             fi
             sleep 0.2
           done
           test -n "$SHELL_WID"
+          test -n "$TOPBAR_WID"
+          test -n "$DOCK_WID"
           sleep 0.6
+
+          {
+            echo "=== DESKTOP WINDOW ($SHELL_WID) ==="
+            xprop -id "$SHELL_WID" _NET_WM_WINDOW_TYPE _NET_WM_STATE _NET_WM_DESKTOP _NET_WM_STRUT _NET_WM_STRUT_PARTIAL
+            xwininfo -id "$SHELL_WID"
+            echo "=== TOPBAR WINDOW ($TOPBAR_WID) ==="
+            xprop -id "$TOPBAR_WID" _NET_WM_WINDOW_TYPE _NET_WM_STATE _NET_WM_STRUT_PARTIAL
+            xwininfo -id "$TOPBAR_WID"
+            echo "=== DOCK WINDOW ($DOCK_WID) ==="
+            xprop -id "$DOCK_WID" _NET_WM_WINDOW_TYPE _NET_WM_STATE _NET_WM_STRUT_PARTIAL
+            xwininfo -id "$DOCK_WID"
+          } > artifacts/ci-screenshots/giri-space-ewmh.txt
+
+          # Verify EWMH classifications, zero Openbox titlebar offset (Y: 0, 1920x1080), and floating Dock without strut
+          xprop -id "$SHELL_WID" _NET_WM_WINDOW_TYPE | grep -q '_NET_WM_WINDOW_TYPE_DESKTOP'
+          xprop -id "$SHELL_WID" _NET_WM_STATE | grep -q '_NET_WM_STATE_BELOW'
+          xwininfo -id "$SHELL_WID" | grep -q 'Absolute upper-left Y:[[:space:]]*0'
+          xwininfo -id "$SHELL_WID" | grep -q 'Width:[[:space:]]*1920'
+          xwininfo -id "$SHELL_WID" | grep -q 'Height:[[:space:]]*1080'
+
+          xprop -id "$TOPBAR_WID" _NET_WM_WINDOW_TYPE | grep -q '_NET_WM_WINDOW_TYPE_DOCK'
+          xprop -id "$TOPBAR_WID" _NET_WM_STRUT_PARTIAL | grep -q 'CARDINAL'
+          xwininfo -id "$TOPBAR_WID" | grep -q 'Absolute upper-left Y:[[:space:]]*0'
+          xwininfo -id "$TOPBAR_WID" | grep -q 'Height:[[:space:]]*38'
+
+          xprop -id "$DOCK_WID" _NET_WM_WINDOW_TYPE | grep -q '_NET_WM_WINDOW_TYPE_DOCK'
+          if xprop -id "$DOCK_WID" _NET_WM_STRUT_PARTIAL 2>/dev/null | grep -q 'CARDINAL'; then
+            echo "ERROR: Floating Dock unexpectedly reserved _NET_WM_STRUT_PARTIAL" >&2
+            exit 1
+          fi
+          xwininfo -id "$DOCK_WID" | grep -q 'Width:[[:space:]]*460'
+          xwininfo -id "$DOCK_WID" | grep -q 'Height:[[:space:]]*58'
+
+          # Dedicated Application Stacking & Focus Test above Giri Space Desktop
+          launch_and_wait_demo \
+            artifacts/ci-screenshots/demo-above-desktop-x11.txt \
+            artifacts/ci-screenshots/xwininfo-above-desktop.txt \
+            artifacts/ci-screenshots/xprop-above-desktop.txt \
+            --theme dark --tier full --inspect-x11
+          python3 - "$SHELL_WID" "$DEMO_WID" << 'PY' > artifacts/ci-screenshots/giri-space-stacking.txt
+          import subprocess, sys, re
+          desk_id = int(sys.argv[1], 0)
+          app_id = int(sys.argv[2], 0)
+          out = subprocess.check_output(["xprop", "-root", "_NET_CLIENT_LIST_STACKING"], text=True)
+          ids = [int(h, 16) for h in re.findall(r"0x[0-9a-fA-F]+", out)]
+          assert desk_id in ids and app_id in ids, f"Missing windows in stacking list: {out}"
+          desk_idx = ids.index(desk_id)
+          app_idx = ids.index(app_id)
+          assert desk_idx < app_idx, f"Desktop (idx={desk_idx}) must stack below app (idx={app_idx}): {out}"
+          act_out = subprocess.check_output(["xprop", "-root", "_NET_ACTIVE_WINDOW"], text=True)
+          act_ids = [int(h, 16) for h in re.findall(r"0x[0-9a-fA-F]+", act_out)]
+          assert act_ids and act_ids[0] == app_id, f"Desktop stole focus from app window: {act_out}"
+          print(f"STACKING_OK desk=0x{desk_id:x}@idx={desk_idx} app=0x{app_id:x}@idx={app_idx} active=0x{act_ids[0]:x}")
+          PY
+          kill "$DEMO_PID"
+          wait "$DEMO_PID" || true
+          DEMO_PID=""
+          sleep 0.3
+
           scrot -z artifacts/ci-screenshots/08-desktop-shell-dock.png
           test -s artifacts/ci-screenshots/08-desktop-shell-dock.png
           "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/08-desktop-shell-dock.png 740 1014 440 46 8 20.0
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/08-desktop-shell-dock.png 120 140 1680 760 4 5.0 artifacts/ci-screenshots/00-desktop-openbox-root.png 40.0
 
-          # Open Launcher via topbar GIRI button and capture layered overlay
-          xdotool windowactivate --sync "$SHELL_WID" 2>/dev/null || true
-          sleep 0.2
+          # Open Launcher via topbar GIRI button, verify stacking & keyboard input, and capture layered overlay
           xdotool mousemove 45 19 click 1
-          sleep 0.5
+          LAUNCHER_WID=""
+          for _ in $(seq 1 25); do
+            LAUNCHER_WID="$(xdotool search --onlyvisible --name "^Giri Launcher$" 2>/dev/null | head -n1 || true)"
+            if [ -n "$LAUNCHER_WID" ] && xwininfo -id "$LAUNCHER_WID" 2>/dev/null | grep -q 'Map State: IsViewable'; then
+              break
+            fi
+            sleep 0.1
+          done
+          test -n "$LAUNCHER_WID"
+          sleep 0.4
           scrot -z artifacts/ci-screenshots/09-desktop-shell-launcher.png
           test -s artifacts/ci-screenshots/09-desktop-shell-launcher.png
           "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/09-desktop-shell-launcher.png 20 56 396 492 12 15.0 artifacts/ci-screenshots/08-desktop-shell-dock.png 20.0
 
+          # Test keyboard input + Escape dismissal on Launcher
+          xdotool type --window "$LAUNCHER_WID" "Term"
+          sleep 0.2
+          xdotool key Escape
+          sleep 0.2
+          if xwininfo -id "$LAUNCHER_WID" 2>/dev/null | grep -q 'Map State: IsViewable'; then
+            echo "ERROR: Launcher remained viewable after Escape key" >&2
+            exit 1
+          fi
+
           kill "$SHELL_PID"
           wait "$SHELL_PID" || true
           SHELL_PID=""
+          if xwininfo -id "$SHELL_WID" >/dev/null 2>&1 || xwininfo -id "$DOCK_WID" >/dev/null 2>&1; then
+            echo "ERROR: Orphaned Giri Space X11 windows remained after exit" >&2
+            exit 1
+          fi
 
           kill "$PICOM_PID"
           wait "$PICOM_PID" || true

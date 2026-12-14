@@ -328,6 +328,121 @@ class TestGraphicsAndBootStabilization(unittest.TestCase):
         self.assertIn("prompt-install: true", content)
         self.assertIn("branding: giri", content)
 
+    def test_19_giri_space_desktop_ewmh_surfaces_and_sync(self):
+        """Verify Giri Space separates desktop, panels, and overlays with EWMH roles and GLX sync."""
+        import importlib.util
+
+        shell_path = os.path.join(ROOT_DIR, "desktop", "giri-space", "shell", "giri_space.py")
+        spec = importlib.util.spec_from_file_location("giri_space_ewmh_test", shell_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        # Verify separated Top-Level shell surfaces & multi-resolution geometry helpers
+        app = mod.GiriSpaceDesktop(profile="modern", non_interactive=True)
+        try:
+            surfaces = app.get_shell_surfaces()
+            self.assertEqual(set(surfaces.keys()), {"desktop", "topbar", "dock", "launcher", "quick_settings"})
+            self.assertIsNot(surfaces["topbar"]["window"], surfaces["desktop"]["window"])
+            self.assertIsNot(surfaces["dock"]["window"], surfaces["desktop"]["window"])
+            self.assertIsNot(surfaces["launcher"]["window"], surfaces["desktop"]["window"])
+            self.assertIsNot(surfaces["quick_settings"]["window"], surfaces["desktop"]["window"])
+
+            # Verify resolution adaptation cleanly keeps Dock centered & floating
+            app._query_screen_size = lambda: (1920, 1080)
+            self.assertEqual(app._topbar_geometry(), (1920, 38, 0, 0))
+            self.assertEqual(app._dock_geometry(), (460, 58, 730, 1008))
+            self.assertEqual(app._launcher_geometry(), (420, 520, 8, 42))
+            self.assertEqual(app._qs_geometry(), (320, 360, 1580, 42))
+
+            app._query_screen_size = lambda: (800, 600)
+            self.assertEqual(app._topbar_geometry(), (800, 38, 0, 0))
+            self.assertEqual(app._dock_geometry(), (460, 58, 170, 528))
+            app.sync_layout_to_screen()
+
+            # Verify Launcher search filtering & clean open/close transitions
+            app.toggle_launcher()
+            self.assertTrue(app.launcher_open)
+            self.assertFalse(app.quick_settings_open)
+            app.search_entry.insert(0, "Terminal")
+            app.filter_apps()
+            self.assertGreaterEqual(len(app.app_list_frame.winfo_children()), 1)
+            app.toggle_quick_settings()
+            self.assertTrue(app.quick_settings_open)
+            self.assertFalse(app.launcher_open)
+            app.close_all_overlays()
+            self.assertFalse(app.launcher_open)
+            self.assertFalse(app.quick_settings_open)
+        finally:
+            app.destroy()
+
+        # Verify EWMH property & strut semantics via mocked X11 transport
+        calls = []
+
+        class _FakeX11Lib:
+            def XOpenDisplay(self, _n):
+                return 1
+
+            def XCloseDisplay(self, _d):
+                return 0
+
+            def XSync(self, _d, _disc):
+                calls.append(("sync",))
+                return 0
+
+            def XLowerWindow(self, _d, w):
+                calls.append(("lower", w))
+                return 0
+
+            def XRaiseWindow(self, _d, w):
+                calls.append(("raise", w))
+                return 0
+
+        class _FakeWin:
+            def winfo_exists(self):
+                return True
+
+            def winfo_id(self):
+                return 1001
+
+            def wm_frame(self):
+                return "0x0"
+
+        helper = mod._X11EwmhHelper.__new__(mod._X11EwmhHelper)
+        helper.available = True
+        helper._x11 = _FakeX11Lib()
+        helper._resolve_wm_client = lambda _d, w, _f: [2001, w]
+        helper._set_cardinal_prop = lambda _d, w, prop, vals: calls.append(("card", w, prop, list(vals)))
+        helper._set_atom_prop = lambda _d, w, prop, atoms: calls.append(("atom", w, prop, list(atoms)))
+        helper._del_prop = lambda _d, w, prop: calls.append(("del", w, prop))
+        helper._send_wm_state = lambda _d, w, act, a1, a2=None: calls.append(("msg", w, act, a1, a2))
+
+        fw = _FakeWin()
+        helper.apply_role(fw, "desktop", screen_w=1920)
+        self.assertIn(("atom", 2001, "_NET_WM_WINDOW_TYPE", ["_NET_WM_WINDOW_TYPE_DESKTOP"]), calls)
+        self.assertIn(
+            ("atom", 2001, "_NET_WM_STATE", ["_NET_WM_STATE_BELOW", "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER"]),
+            calls,
+        )
+        self.assertIn(("card", 2001, "_MOTIF_WM_HINTS", [2, 0, 0, 0, 0]), calls)
+        self.assertIn(("del", 2001, "_NET_WM_STRUT_PARTIAL"), calls)
+
+        calls.clear()
+        helper.apply_role(fw, "topbar", top_strut_h=38, screen_w=1920)
+        self.assertIn(("atom", 2001, "_NET_WM_WINDOW_TYPE", ["_NET_WM_WINDOW_TYPE_DOCK"]), calls)
+        self.assertIn(("card", 2001, "_NET_WM_STRUT_PARTIAL", [0, 0, 38, 0, 0, 0, 0, 0, 0, 1919, 0, 0]), calls)
+
+        calls.clear()
+        helper.apply_role(fw, "dock", screen_w=1920)
+        self.assertIn(("atom", 2001, "_NET_WM_WINDOW_TYPE", ["_NET_WM_WINDOW_TYPE_DOCK"]), calls)
+        self.assertIn(("del", 2001, "_NET_WM_STRUT_PARTIAL"), calls)
+
+        calls.clear()
+        helper.enforce_post_map_stacking(fw, "desktop")
+        self.assertIn(("lower", 2001), calls)
+        calls.clear()
+        helper.enforce_post_map_stacking(fw, "launcher")
+        self.assertIn(("raise", 2001), calls)
+
 
 if __name__ == "__main__":
     unittest.main()

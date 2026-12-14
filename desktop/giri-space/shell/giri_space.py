@@ -1,30 +1,32 @@
 #!/usr/bin/env python3
 """
-Giri Space — Desktop Environment Prototype
+Giri Space — Desktop Environment
 Author: Abhinav Giri / Giri OS Core Engineering Team
 License: GPL-3.0-or-later
 
-Official Giri Space desktop shell:
+Official Giri Space desktop shell with genuine X11 / EWMH desktop integration:
+- EWMH _NET_WM_WINDOW_TYPE_DESKTOP wallpaper canvas stacked below normal windows
+- Independent _NET_WM_WINDOW_TYPE_DOCK top bar (with top _NET_WM_STRUT_PARTIAL)
+  and visually floating glass dock (no bottom strut reservation)
+- Independent undecorated Launcher & Quick Settings overlays stacked above apps
+- One-shot post-map GLX ConfigureNotify sync for Picom 9.1 / llvmpipe parity
 - Full live wallpaper engine featuring 'Giri Origin' and official Light/Dark pairs
-- Live real-time wallpaper updates without restarting
-- Support for Fill, Fit, Stretch, Center, and Solid Colour modes
-- Per-Space virtual desktop wallpaper assignment (Spaces 1-4)
-- Giri Top Bar, Floating Dock, Giri Launch with categories, and Quick Settings
 - Modal Session Management (Lock, Logout, Reboot, Shutdown)
-- Window manager keyboard shortcut integration (Super, Escape, Super+1..4, Super+T, Super+C)
 """
 
-import sys
-import os
-import time
-import math
+import ctypes
+import ctypes.util
 import json
+import math
+import os
 import shutil
 import subprocess
+import sys
+import time
 
 try:
     import tkinter as tk
-    from tkinter import ttk, messagebox
+    from tkinter import messagebox, ttk
     from PIL import Image, ImageTk
 except ImportError:
     print("Error: Tkinter and Pillow are required to run the Giri Space desktop prototype.")
@@ -45,13 +47,304 @@ if os.path.isfile(USER_WALLPAPER_CONFIG):
 elif os.path.isfile(SYS_WALLPAPER_CONFIG):
     WALLPAPER_CONFIG = SYS_WALLPAPER_CONFIG
 else:
-    WALLPAPER_CONFIG = os.path.join(ROOT_DIR, "system", "etc", "giri-wallpaper.json")
+    WALLPAPER_CONFIG = os.path.join(os.path.expanduser("~"), ".giri-wallpaper.json")
+
+
+class _XClientMessageEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("window", ctypes.c_ulong),
+        ("message_type", ctypes.c_ulong),
+        ("format", ctypes.c_int),
+        ("l", ctypes.c_long * 5),
+    ]
+
+
+class _XEvent(ctypes.Union):
+    _fields_ = [
+        ("xclient", _XClientMessageEvent),
+        ("pad", ctypes.c_long * 24),
+    ]
+
+
+class _X11EwmhHelper:
+    """Pure-ctypes X11/EWMH integration helper; safe no-op off X11 or headless hosts."""
+
+    _PROP_MODE_REPLACE = 0
+    _XA_ATOM = 4
+    _XA_CARDINAL = 6
+    _CLIENT_MESSAGE = 33
+    _EVENT_MASK = (1 << 20) | (1 << 19)  # SubstructureRedirectMask | SubstructureNotifyMask
+
+    def __init__(self):
+        self.available = False
+        self._x11 = None
+        if not sys.platform.startswith("linux") or not os.environ.get("DISPLAY"):
+            return
+        lib_name = ctypes.util.find_library("X11") or "libX11.so.6"
+        try:
+            x11 = ctypes.cdll.LoadLibrary(lib_name)
+        except OSError:
+            return
+
+        c_ulong_p = ctypes.POINTER(ctypes.c_ulong)
+        c_ulong_pp = ctypes.POINTER(c_ulong_p)
+
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XCloseDisplay.restype = ctypes.c_int
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        x11.XDefaultRootWindow.restype = ctypes.c_ulong
+        x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        x11.XInternAtom.restype = ctypes.c_ulong
+        x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        x11.XQueryTree.restype = ctypes.c_int
+        x11.XQueryTree.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_ulong,
+            c_ulong_p,
+            c_ulong_p,
+            c_ulong_pp,
+            ctypes.POINTER(ctypes.c_uint),
+        ]
+        x11.XFree.restype = ctypes.c_int
+        x11.XFree.argtypes = [ctypes.c_void_p]
+        x11.XChangeProperty.restype = ctypes.c_int
+        x11.XChangeProperty.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        x11.XDeleteProperty.restype = ctypes.c_int
+        x11.XDeleteProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]
+        x11.XSendEvent.restype = ctypes.c_int
+        x11.XSendEvent.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_ulong,
+            ctypes.c_int,
+            ctypes.c_long,
+            ctypes.POINTER(_XEvent),
+        ]
+        x11.XLowerWindow.restype = ctypes.c_int
+        x11.XLowerWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        x11.XRaiseWindow.restype = ctypes.c_int
+        x11.XRaiseWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        x11.XFlush.restype = ctypes.c_int
+        x11.XFlush.argtypes = [ctypes.c_void_p]
+        x11.XSync.restype = ctypes.c_int
+        x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+
+        self._x11 = x11
+        self.available = True
+
+    def _with_display(self, fn):
+        if not self.available:
+            return None
+        dpy = self._x11.XOpenDisplay(None)
+        if not dpy:
+            return None
+        try:
+            return fn(dpy)
+        finally:
+            self._x11.XCloseDisplay(dpy)
+
+    def _atom(self, dpy, name):
+        return self._x11.XInternAtom(dpy, name.encode("ascii"), 0)
+
+    def _resolve_wm_client(self, dpy, inner_wid, wm_frame_hex):
+        """Walks XQueryTree to find the top-level X11 client window managed by Openbox."""
+        if not inner_wid:
+            return []
+        root_out = ctypes.c_ulong()
+        parent_out = ctypes.c_ulong()
+        children_out = ctypes.POINTER(ctypes.c_ulong)()
+        nchildren = ctypes.c_uint()
+
+        frame_wid = 0
+        if wm_frame_hex and wm_frame_hex != "0x0":
+            try:
+                frame_wid = int(wm_frame_hex, 16)
+            except ValueError:
+                frame_wid = 0
+
+        root_wid = self._x11.XDefaultRootWindow(dpy)
+        cur = inner_wid
+        for _ in range(12):
+            ok = self._x11.XQueryTree(
+                dpy,
+                cur,
+                ctypes.byref(root_out),
+                ctypes.byref(parent_out),
+                ctypes.byref(children_out),
+                ctypes.byref(nchildren),
+            )
+            if children_out:
+                self._x11.XFree(children_out)
+                children_out = ctypes.POINTER(ctypes.c_ulong)()
+            if not ok:
+                break
+            parent = parent_out.value
+            if parent == 0 or parent == root_wid or (frame_wid and parent == frame_wid):
+                break
+            cur = parent
+
+        if cur != inner_wid:
+            return [cur, inner_wid]
+        return [inner_wid]
+
+    def _set_cardinal_prop(self, dpy, wid, prop_name, values):
+        atom = self._atom(dpy, prop_name)
+        arr = (ctypes.c_ulong * len(values))(*values)
+        self._x11.XChangeProperty(
+            dpy, wid, atom, self._XA_CARDINAL, 32, self._PROP_MODE_REPLACE, arr, len(values)
+        )
+
+    def _set_atom_prop(self, dpy, wid, prop_name, atom_names):
+        atom = self._atom(dpy, prop_name)
+        atom_vals = [self._atom(dpy, n) for n in atom_names]
+        arr = (ctypes.c_ulong * len(atom_vals))(*atom_vals)
+        self._x11.XChangeProperty(
+            dpy, wid, atom, self._XA_ATOM, 32, self._PROP_MODE_REPLACE, arr, len(atom_vals)
+        )
+
+    def _del_prop(self, dpy, wid, prop_name):
+        atom = self._x11.XInternAtom(dpy, prop_name.encode("ascii"), 1)
+        if atom:
+            self._x11.XDeleteProperty(dpy, wid, atom)
+
+    def _send_wm_state(self, dpy, wid, action, state_atom_1, state_atom_2=None):
+        root = self._x11.XDefaultRootWindow(dpy)
+        ev = _XEvent()
+        ev.xclient.type = self._CLIENT_MESSAGE
+        ev.xclient.display = dpy
+        ev.xclient.window = wid
+        ev.xclient.message_type = self._atom(dpy, "_NET_WM_STATE")
+        ev.xclient.format = 32
+        ev.xclient.l[0] = action
+        ev.xclient.l[1] = self._atom(dpy, state_atom_1)
+        ev.xclient.l[2] = self._atom(dpy, state_atom_2) if state_atom_2 else 0
+        ev.xclient.l[3] = 2  # source indication: pager/application
+        ev.xclient.l[4] = 0
+        self._x11.XSendEvent(dpy, root, 0, self._EVENT_MASK, ctypes.byref(ev))
+
+    def apply_role(self, tk_window, role, top_strut_h=0, screen_w=0):
+        """Applies EWMH window type, states, struts, and Motif borderless hints."""
+        if not self.available or not tk_window or not tk_window.winfo_exists():
+            return 0
+        inner_wid = tk_window.winfo_id()
+        try:
+            frame_hex = tk_window.wm_frame()
+        except tk.TclError:
+            frame_hex = "0x0"
+
+        def _apply(dpy):
+            targets = self._resolve_wm_client(dpy, inner_wid, frame_hex)
+            pid = os.getpid()
+            for wid in targets:
+                self._set_cardinal_prop(dpy, wid, "_NET_WM_PID", [pid])
+                self._set_cardinal_prop(dpy, wid, "_NET_WM_DESKTOP", [0xFFFFFFFF])
+                self._set_cardinal_prop(dpy, wid, "_MOTIF_WM_HINTS", [2, 0, 0, 0, 0])
+
+                if role == "desktop":
+                    self._set_atom_prop(dpy, wid, "_NET_WM_WINDOW_TYPE", ["_NET_WM_WINDOW_TYPE_DESKTOP"])
+                    self._set_atom_prop(
+                        dpy,
+                        wid,
+                        "_NET_WM_STATE",
+                        ["_NET_WM_STATE_BELOW", "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER"],
+                    )
+                    self._del_prop(dpy, wid, "_NET_WM_STRUT")
+                    self._del_prop(dpy, wid, "_NET_WM_STRUT_PARTIAL")
+                elif role == "topbar":
+                    self._set_atom_prop(dpy, wid, "_NET_WM_WINDOW_TYPE", ["_NET_WM_WINDOW_TYPE_DOCK"])
+                    self._set_atom_prop(
+                        dpy,
+                        wid,
+                        "_NET_WM_STATE",
+                        ["_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER"],
+                    )
+                    end_x = max(0, int(screen_w) - 1) if screen_w else 1919
+                    self._set_cardinal_prop(dpy, wid, "_NET_WM_STRUT", [0, 0, int(top_strut_h), 0])
+                    self._set_cardinal_prop(
+                        dpy,
+                        wid,
+                        "_NET_WM_STRUT_PARTIAL",
+                        [0, 0, int(top_strut_h), 0, 0, 0, 0, 0, 0, end_x, 0, 0],
+                    )
+                elif role == "dock":
+                    self._set_atom_prop(dpy, wid, "_NET_WM_WINDOW_TYPE", ["_NET_WM_WINDOW_TYPE_DOCK"])
+                    self._set_atom_prop(
+                        dpy,
+                        wid,
+                        "_NET_WM_STATE",
+                        ["_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER"],
+                    )
+                    # Keep floating dock genuinely floating without reserving bottom taskbar space.
+                    self._del_prop(dpy, wid, "_NET_WM_STRUT")
+                    self._del_prop(dpy, wid, "_NET_WM_STRUT_PARTIAL")
+                else:
+                    # Launcher & Quick Settings: undecorated floating dialog stacked above apps,
+                    # retaining corner-radius, shadows, blur, and full keyboard/mouse focus.
+                    self._set_atom_prop(dpy, wid, "_NET_WM_WINDOW_TYPE", ["_NET_WM_WINDOW_TYPE_DIALOG"])
+                    self._set_atom_prop(
+                        dpy,
+                        wid,
+                        "_NET_WM_STATE",
+                        ["_NET_WM_STATE_ABOVE", "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER"],
+                    )
+                    self._del_prop(dpy, wid, "_NET_WM_STRUT")
+                    self._del_prop(dpy, wid, "_NET_WM_STRUT_PARTIAL")
+            self._x11.XSync(dpy, 0)
+            return targets[0] if targets else inner_wid
+
+        return self._with_display(_apply) or 0
+
+    def enforce_post_map_stacking(self, tk_window, role):
+        """Synchronizes WM stacking state after deiconify/map."""
+        if not self.available or not tk_window or not tk_window.winfo_exists():
+            return
+        inner_wid = tk_window.winfo_id()
+        try:
+            frame_hex = tk_window.wm_frame()
+        except tk.TclError:
+            frame_hex = "0x0"
+
+        def _enforce(dpy):
+            targets = self._resolve_wm_client(dpy, inner_wid, frame_hex)
+            if not targets:
+                return
+            wm_wid = targets[0]
+            if role == "desktop":
+                self._send_wm_state(dpy, wm_wid, 1, "_NET_WM_STATE_BELOW", "_NET_WM_STATE_SKIP_TASKBAR")
+                self._send_wm_state(dpy, wm_wid, 1, "_NET_WM_STATE_SKIP_PAGER")
+                self._x11.XLowerWindow(dpy, wm_wid)
+            elif role in ("launcher", "quick_settings"):
+                self._send_wm_state(dpy, wm_wid, 1, "_NET_WM_STATE_ABOVE", "_NET_WM_STATE_SKIP_TASKBAR")
+                self._send_wm_state(dpy, wm_wid, 1, "_NET_WM_STATE_SKIP_PAGER")
+                self._x11.XRaiseWindow(dpy, wm_wid)
+            elif role in ("topbar", "dock"):
+                self._send_wm_state(dpy, wm_wid, 1, "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER")
+                self._x11.XRaiseWindow(dpy, wm_wid)
+            self._x11.XSync(dpy, 0)
+
+        self._with_display(_enforce)
+
+    def sync_display(self):
+        if not self.available:
+            return
+        self._with_display(lambda dpy: self._x11.XSync(dpy, 0))
+
 
 def resolve_wallpaper_path(path_or_filename):
-    """
-    Robustly resolves a wallpaper file path across both live ISO (/usr/share/backgrounds)
-    and development workspace environments, handling Windows/Linux cross-platform paths.
-    """
+    """Resolves valid wallpaper path across system install paths, repo source, and defaults."""
     if not path_or_filename:
         return None
     if os.path.isfile(path_or_filename):
@@ -77,10 +370,12 @@ def resolve_wallpaper_path(path_or_filename):
 
     return None
 
+
 # Import local control center
 sys.path.insert(0, ROOT_DIR)
 try:
     import importlib.util
+
     cc_path = os.path.join(os.path.dirname(__file__), "..", "control-center", "control_center.py")
     spec = importlib.util.spec_from_file_location("control_center", cc_path)
     cc_mod = importlib.util.module_from_spec(spec)
@@ -91,21 +386,38 @@ except Exception:
 
 
 class GiriSpaceDesktop(tk.Tk):
+    TOPBAR_HEIGHT = 38
+    DOCK_WIDTH = 460
+    DOCK_HEIGHT = 58
+    DOCK_BOTTOM_MARGIN = 14
+    LAUNCHER_WIDTH = 420
+    LAUNCHER_HEIGHT = 520
+    QS_WIDTH = 320
+    QS_HEIGHT = 360
+
     def __init__(self, profile="classic", non_interactive=False):
         super().__init__()
         self.profile = profile.lower()
         self.non_interactive = non_interactive
+        self._shutting_down = False
+        self._clock_after_id = None
+        self._pending_sync_ids = set()
+        self._x11 = _X11EwmhHelper()
+        self._last_canvas_size = (0, 0)
+        self._desktop_wm_wid = 0
 
+        # Withdraw root before WM maps it so Openbox reads _NET_WM_WINDOW_TYPE_DESKTOP at MapRequest.
+        self.withdraw()
         self.title("Giri Space — Desktop Environment")
-        # Initialize geometry to fill available display resolution seamlessly
         try:
-            sw = self.winfo_screenwidth()
-            sh = self.winfo_screenheight()
-            self.geometry(f"{sw}x{sh}+0+0")
-        except Exception:
-            self.geometry("1024x768+0+0")
-        self.minsize(960, 600)
+            self.wm_attributes("-type", "desktop")
+        except tk.TclError:
+            pass
+
+        sw, sh = self._query_screen_size()
+        self.geometry(f"{sw}x{sh}+0+0")
         self.configure(bg="#050811")
+        self.protocol("WM_DELETE_WINDOW", self.action_logout)
 
         # System state
         self.active_space = 1
@@ -128,16 +440,155 @@ class GiriSpaceDesktop(tk.Tk):
             "text_muted": "#8ea4c8",
         }
 
-        # Load wallpaper settings
         self.wallpaper_config = self._load_wallpaper_config()
-        self.bg_photo = None  # Reference to prevent garbage collection
+        self.bg_photo = None
 
         self.setup_desktop()
         self.setup_keyboard_shortcuts()
         self.start_clock_timer()
 
         if self.non_interactive:
-            self.withdraw()
+            for win in (self.topbar_win, self.dock_win, self.launcher_win, self.qs_win, self):
+                if win and win.winfo_exists():
+                    win.withdraw()
+        else:
+            self._realize_and_map_shell()
+
+    def _query_screen_size(self):
+        try:
+            sw = int(self.winfo_screenwidth())
+            sh = int(self.winfo_screenheight())
+            if sw >= 640 and sh >= 480:
+                return sw, sh
+        except Exception:
+            pass
+        return 1024, 768
+
+    def _desktop_geometry(self):
+        sw, sh = self._query_screen_size()
+        return sw, sh, 0, 0
+
+    def _topbar_geometry(self):
+        sw, _ = self._query_screen_size()
+        return sw, self.TOPBAR_HEIGHT, 0, 0
+
+    def _dock_geometry(self):
+        sw, sh = self._query_screen_size()
+        dw = min(self.DOCK_WIDTH, max(320, sw - 24))
+        dh = self.DOCK_HEIGHT
+        dx = max(0, (sw - dw) // 2)
+        dy = max(self.TOPBAR_HEIGHT + 8, sh - dh - self.DOCK_BOTTOM_MARGIN)
+        return dw, dh, dx, dy
+
+    def _launcher_geometry(self):
+        sw, sh = self._query_screen_size()
+        lw = min(self.LAUNCHER_WIDTH, max(280, sw - 16))
+        lh = min(self.LAUNCHER_HEIGHT, max(260, sh - self.TOPBAR_HEIGHT - 24))
+        return lw, lh, 8, self.TOPBAR_HEIGHT + 4
+
+    def _qs_geometry(self):
+        sw, sh = self._query_screen_size()
+        qw = min(self.QS_WIDTH, max(260, sw - 16))
+        qh = min(self.QS_HEIGHT, max(220, sh - self.TOPBAR_HEIGHT - 24))
+        qx = max(8, sw - qw - 20)
+        return qw, qh, qx, self.TOPBAR_HEIGHT + 4
+
+    def _apply_panel_attributes(self, win, title, role, tk_type=None, geom=None, screen_w=0):
+        win.withdraw()
+        win.title(title)
+        win.configure(bg=self.colors["bg_dark"])
+        if tk_type:
+            try:
+                win.wm_attributes("-type", tk_type)
+            except tk.TclError:
+                pass
+        if geom:
+            w, h, x, y = geom
+            win.geometry(f"{w}x{h}+{x}+{y}")
+        win.update_idletasks()
+        top_strut = self.TOPBAR_HEIGHT if role == "topbar" else 0
+        return self._x11.apply_role(win, role, top_strut_h=top_strut, screen_w=screen_w)
+
+    def _realize_and_map_shell(self):
+        """Realizes EWMH desktop/dock hints while withdrawn, maps surfaces, and schedules GLX sync."""
+        sw, sh, _, _ = self._desktop_geometry()
+        self.geometry(f"{sw}x{sh}+0+0")
+        self.update_idletasks()
+        self._desktop_wm_wid = self._x11.apply_role(self, "desktop", screen_w=sw)
+
+        # Map desktop root window first (below layer, undecorated).
+        self.deiconify()
+        self.update_idletasks()
+        self._x11.enforce_post_map_stacking(self, "desktop")
+        self._schedule_glx_post_map_sync(self, self._desktop_geometry, role="desktop")
+
+        # Map independent Topbar and Floating Dock surfaces.
+        for win, role, geom_fn in (
+            (self.topbar_win, "topbar", self._topbar_geometry),
+            (self.dock_win, "dock", self._dock_geometry),
+        ):
+            w, h, x, y = geom_fn()
+            win.geometry(f"{w}x{h}+{x}+{y}")
+            win.update_idletasks()
+            self._x11.apply_role(
+                win,
+                role,
+                top_strut_h=(self.TOPBAR_HEIGHT if role == "topbar" else 0),
+                screen_w=sw,
+            )
+            win.deiconify()
+            win.update_idletasks()
+            self._x11.enforce_post_map_stacking(win, role)
+            self._schedule_glx_post_map_sync(win, geom_fn, role=role)
+
+    def _schedule_glx_post_map_sync(self, win, get_geom_fn, role=None):
+        """
+        Picom 9.1 GLX (--experimental-backends) on Xvfb + Mesa llvmpipe can bind an empty
+        pre-map window pixmap until a post-map ConfigureNotify occurs. Emits a one-shot
+        guarded -1 px width nudge and immediate geometry restore per mapped window lifecycle.
+        """
+        if self.non_interactive or self._shutting_down or not self._x11.available:
+            return
+        if not win or not win.winfo_exists():
+            return
+        wid = win.winfo_id()
+        if getattr(win, "_glx_sync_pending", False) or getattr(win, "_glx_synced_wid", None) == wid:
+            return
+
+        win._glx_sync_pending = True
+
+        def _nudge():
+            if self._shutting_down or not win.winfo_exists() or not win.winfo_viewable():
+                win._glx_sync_pending = False
+                return
+            w, h, x, y = get_geom_fn()
+            nudge_w = max(2, w - 1)
+            win._nudge_in_progress = True
+            win.geometry(f"{nudge_w}x{h}+{x}+{y}")
+            win.update_idletasks()
+            self._x11.sync_display()
+
+            def _restore():
+                try:
+                    if self._shutting_down or not win.winfo_exists():
+                        return
+                    rw, rh, rx, ry = get_geom_fn()
+                    win.geometry(f"{rw}x{rh}+{rx}+{ry}")
+                    win.update_idletasks()
+                    if role:
+                        self._x11.enforce_post_map_stacking(win, role)
+                    else:
+                        self._x11.sync_display()
+                    win._glx_synced_wid = win.winfo_id()
+                finally:
+                    win._nudge_in_progress = False
+                    win._glx_sync_pending = False
+
+            aid2 = win.after(45, _restore)
+            self._pending_sync_ids.add((win, aid2))
+
+        aid1 = win.after(60, _nudge)
+        self._pending_sync_ids.add((win, aid1))
 
     def _load_wallpaper_config(self):
         default_wp = resolve_wallpaper_path("giri-os-default-dark.png") or resolve_wallpaper_path("giri-origin.png")
@@ -148,7 +599,7 @@ class GiriSpaceDesktop(tk.Tk):
         config_candidates = [
             os.path.expanduser("~/.config/giri/wallpaper.json"),
             "/etc/giri-wallpaper.json",
-            WALLPAPER_CONFIG
+            WALLPAPER_CONFIG,
         ]
         for c_path in config_candidates:
             if os.path.isfile(c_path):
@@ -173,16 +624,18 @@ class GiriSpaceDesktop(tk.Tk):
                     "1": default_wp,
                     "2": resolve_wallpaper_path("giri-origin.png") or default_wp,
                     "3": resolve_wallpaper_path("infinite-flow.png") or default_wp,
-                    "4": resolve_wallpaper_path("quantum-form.png") or default_wp
-                }
+                    "4": resolve_wallpaper_path("quantum-form.png") or default_wp,
+                },
             }
         else:
             resolved_cur = resolve_wallpaper_path(cfg.get("current_wallpaper", ""))
-            cfg["current_wallpaper"] = resolved_cur or default_wp
+            if resolved_cur:
+                cfg["current_wallpaper"] = resolved_cur
             if "per_space" in cfg and isinstance(cfg["per_space"], dict):
-                for s in ["1", "2", "3", "4"]:
-                    p = cfg["per_space"].get(s, "")
-                    cfg["per_space"][s] = resolve_wallpaper_path(p) or default_wp
+                for k, v in list(cfg["per_space"].items()):
+                    res_v = resolve_wallpaper_path(v)
+                    if res_v:
+                        cfg["per_space"][k] = res_v
         return cfg
 
     def _save_wallpaper_config(self):
@@ -195,55 +648,82 @@ class GiriSpaceDesktop(tk.Tk):
             print(f"Warning: Could not save wallpaper configuration: {e}")
 
     def setup_desktop(self):
-        # 1. Background Wallpaper Canvas
+        # 1. Background Wallpaper Canvas inside DESKTOP root window
         self.canvas = tk.Canvas(self, bg=self.colors["bg_dark"], highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
-        self.bind("<Configure>", lambda e: self.draw_wallpaper())
+        self.bind("<Configure>", self._on_desktop_configure)
+        self.canvas.bind("<Button-1>", lambda _e: self.close_all_overlays())
         self.draw_wallpaper()
 
-        # 2. Giri Top Bar (Fixed at top of screen)
+        # 2. Independent Giri Top Bar (_NET_WM_WINDOW_TYPE_DOCK + top strut)
         self.setup_topbar()
 
-        # 3. Giri Floating Dock (Bottom of screen)
+        # 3. Independent Floating Dock (_NET_WM_WINDOW_TYPE_DOCK, visually floating, no strut)
         self.setup_dock()
 
-        # 4. Giri Launch Overlay Menu (Initially hidden)
+        # 4. Independent Launcher overlay window (initially withdrawn)
         self.setup_launcher()
 
-        # 5. Giri Quick Settings Overlay Panel (Initially hidden)
+        # 5. Independent Quick Settings overlay window (initially withdrawn)
         self.setup_quick_settings()
 
+    def _on_desktop_configure(self, event=None):
+        if event is not None and event.widget is not self:
+            return
+        if getattr(self, "_nudge_in_progress", False):
+            return
+        self.sync_layout_to_screen()
+
+    def sync_layout_to_screen(self):
+        """Repositions desktop, dock, topbar, strata, and overlays after screen resolution changes."""
+        sw, sh = self._query_screen_size()
+        if (sw, sh) != self._last_canvas_size:
+            self._last_canvas_size = (sw, sh)
+            self.draw_wallpaper()
+
+        if hasattr(self, "topbar_win") and self.topbar_win.winfo_exists():
+            tw, th, tx, ty = self._topbar_geometry()
+            self.topbar_win.geometry(f"{tw}x{th}+{tx}+{ty}")
+            if not self.non_interactive:
+                self._x11.apply_role(self.topbar_win, "topbar", top_strut_h=self.TOPBAR_HEIGHT, screen_w=sw)
+
+        if hasattr(self, "dock_win") and self.dock_win.winfo_exists():
+            dw, dh, dx, dy = self._dock_geometry()
+            self.dock_win.geometry(f"{dw}x{dh}+{dx}+{dy}")
+
+        if self.launcher_open and hasattr(self, "launcher_win") and self.launcher_win.winfo_exists():
+            lw, lh, lx, ly = self._launcher_geometry()
+            self.launcher_win.geometry(f"{lw}x{lh}+{lx}+{ly}")
+
+        if self.quick_settings_open and hasattr(self, "qs_win") and self.qs_win.winfo_exists():
+            qw, qh, qx, qy = self._qs_geometry()
+            self.qs_win.geometry(f"{qw}x{qh}+{qx}+{qy}")
+
     def setup_keyboard_shortcuts(self):
-        """Binds universal window manager and shell keyboard shortcuts."""
-        # Toggle launcher with Super / Win key
-        for key in ["<Super_L>", "<Super_R>", "<KeyPress-Super_L>", "<KeyPress-Super_R>"]:
-            try:
-                self.bind_all(key, lambda e: self.toggle_launcher())
-            except Exception:
-                pass
+        """Binds universal window manager and shell keyboard shortcuts across shell surfaces."""
+        targets = [self]
+        for attr in ("topbar_win", "dock_win", "launcher_win", "qs_win"):
+            w = getattr(self, attr, None)
+            if w is not None:
+                targets.append(w)
 
-        # Escape closes overlays
-        self.bind_all("<Escape>", lambda e: self.close_all_overlays())
-
-        # Super+1..4 switches virtual desktop Spaces
-        for i in range(1, 5):
-            self.bind_all(f"<Alt-Key-{i}>", lambda e, n=i: self.switch_space(n))
-            self.bind_all(f"<Control-Key-{i}>", lambda e, n=i: self.switch_space(n))
-
-        # Terminal shortcut: Super+T or Ctrl+Alt+T
-        self.bind_all("<Control-Alt-t>", lambda e: self.launch_app("Terminal"))
-        self.bind_all("<Alt-t>", lambda e: self.launch_app("Terminal"))
-
-        # Settings shortcut: Super+C or Alt+C
-        self.bind_all("<Alt-c>", lambda e: self.open_control_center())
-
-        # Universal Quick Search shortcut: Alt+Space or Ctrl+Space
-        self.bind_all("<Alt-space>", lambda e: self.launch_quick_search())
-        self.bind_all("<Control-space>", lambda e: self.launch_quick_search())
-
-        # Screen Snip shortcut: PrintScreen or Alt+S
-        self.bind_all("<Print>", lambda e: self.launch_screen_snip())
-        self.bind_all("<Alt-s>", lambda e: self.launch_screen_snip())
+        for target in targets:
+            for key in ["<Super_L>", "<Super_R>", "<KeyPress-Super_L>", "<KeyPress-Super_R>"]:
+                try:
+                    target.bind(key, lambda _e: self.toggle_launcher())
+                except Exception:
+                    pass
+            target.bind("<Escape>", lambda _e: self.close_all_overlays())
+            for i in range(1, 5):
+                target.bind(f"<Alt-Key-{i}>", lambda _e, n=i: self.switch_space(n))
+                target.bind(f"<Control-Key-{i}>", lambda _e, n=i: self.switch_space(n))
+            target.bind("<Control-Alt-t>", lambda _e: self.launch_app("Terminal"))
+            target.bind("<Alt-t>", lambda _e: self.launch_app("Terminal"))
+            target.bind("<Alt-c>", lambda _e: self.open_control_center())
+            target.bind("<Alt-space>", lambda _e: self.launch_quick_search())
+            target.bind("<Control-space>", lambda _e: self.launch_quick_search())
+            target.bind("<Print>", lambda _e: self.launch_screen_snip())
+            target.bind("<Alt-s>", lambda _e: self.launch_screen_snip())
 
     def close_all_overlays(self):
         if self.launcher_open:
@@ -252,18 +732,18 @@ class GiriSpaceDesktop(tk.Tk):
             self.toggle_quick_settings()
 
     def draw_wallpaper(self):
-        w = self.winfo_width() or 1120
-        h = self.winfo_height() or 720
+        w = self.winfo_width()
+        h = self.winfo_height()
+        if w <= 1 or h <= 1:
+            w, h = self._query_screen_size()
         self.canvas.delete("all")
 
-        # 1. Check if Solid Color is active
         if self.wallpaper_config.get("is_solid_color", False):
             sc = self.wallpaper_config.get("solid_color", "#050811")
             self.canvas.create_rectangle(0, 0, w, h, fill=sc, outline="")
             self._draw_overlay_hints(w, h, f"Solid Colour ({sc})")
             return
 
-        # 2. Check Wallpaper File for Active Space
         space_key = str(self.active_space)
         wp_file = self.wallpaper_config.get("per_space", {}).get(space_key)
         wp_file = resolve_wallpaper_path(wp_file)
@@ -274,8 +754,7 @@ class GiriSpaceDesktop(tk.Tk):
 
         mode = self.wallpaper_config.get("mode", "Fill")
 
-        # Try to load and scale wallpaper with Pillow
-        if os.path.isfile(wp_file):
+        if wp_file and os.path.isfile(wp_file):
             try:
                 pil_img = Image.open(wp_file)
                 iw, ih = pil_img.size
@@ -299,7 +778,7 @@ class GiriSpaceDesktop(tk.Tk):
                     ox = (w - iw) // 2
                     oy = (h - ih) // 2
                     self.canvas.create_image(ox, oy, image=self.bg_photo, anchor="nw")
-                else:  # Tile or fallback
+                else:
                     scaled = pil_img.resize((w, h), Image.Resampling.BILINEAR)
                     self.bg_photo = ImageTk.PhotoImage(scaled)
                     self.canvas.create_image(0, 0, image=self.bg_photo, anchor="nw")
@@ -310,24 +789,25 @@ class GiriSpaceDesktop(tk.Tk):
             except Exception as e:
                 print(f"Warning: Could not render wallpaper: {e}")
 
-        # Fallback Procedural Dark Wallpaper if file fails
         self.canvas.create_rectangle(0, 0, w, h, fill="#060a14", outline="")
         self._draw_overlay_hints(w, h, "Giri Space")
 
     def _draw_overlay_hints(self, w, h, wp_name):
         self.canvas.create_text(
-            w - 20, h - 85,
+            w - 20,
+            h - 85,
             text=f"Wallpaper: {wp_name}  •  Space {self.active_space}",
             font=("Segoe UI", 9),
             anchor="e",
-            fill="#3e527a"
+            fill="#3e527a",
         )
         self.canvas.create_text(
-            w - 20, h - 105,
+            w - 20,
+            h - 105,
             text=f"Giri OS 0.1 Genesis  •  {self.profile.capitalize()} Mode",
             font=("Segoe UI", 9, "bold"),
             anchor="e",
-            fill="#00d2ff"
+            fill="#00d2ff",
         )
 
     def set_wallpaper_live(self, full_path, mode="Fill"):
@@ -346,8 +826,19 @@ class GiriSpaceDesktop(tk.Tk):
         self.draw_wallpaper()
 
     def setup_topbar(self):
-        self.topbar = tk.Frame(self, bg=self.colors["topbar_bg"], height=38)
-        self.topbar.place(x=0, y=0, relwidth=1.0, height=38)
+        sw, _ = self._query_screen_size()
+        self.topbar_win = tk.Toplevel(self)
+        self._apply_panel_attributes(
+            self.topbar_win,
+            title="Giri Top Bar",
+            role="topbar",
+            tk_type="dock",
+            geom=self._topbar_geometry(),
+            screen_w=sw,
+        )
+
+        self.topbar = tk.Frame(self.topbar_win, bg=self.colors["topbar_bg"], height=self.TOPBAR_HEIGHT)
+        self.topbar.pack(fill="both", expand=True)
 
         # Left: Giri Launcher Trigger with Official Logo
         self.logo_topbar_img = None
@@ -374,7 +865,8 @@ class GiriSpaceDesktop(tk.Tk):
                 activeforeground="#ffffff",
                 relief="flat",
                 padx=6,
-                command=self.toggle_launcher
+                takefocus=0,
+                command=self.toggle_launcher,
             )
         else:
             self.btn_logo = tk.Button(
@@ -386,11 +878,11 @@ class GiriSpaceDesktop(tk.Tk):
                 activebackground="#162447",
                 activeforeground="#ffffff",
                 relief="flat",
-                command=self.toggle_launcher
+                takefocus=0,
+                command=self.toggle_launcher,
             )
         self.btn_logo.pack(side="left", padx=8, pady=4)
 
-        # Spaces (Virtual Desktops) Selector
         self.spaces_frame = tk.Frame(self.topbar, bg=self.colors["topbar_bg"])
         self.spaces_frame.pack(side="left", padx=10)
 
@@ -407,22 +899,21 @@ class GiriSpaceDesktop(tk.Tk):
                 relief="flat",
                 padx=8,
                 pady=2,
-                command=lambda n=num: self.switch_space(n)
+                takefocus=0,
+                command=lambda n=num: self.switch_space(n),
             )
             btn.pack(side="left", padx=2)
             self.space_btns.append((num, btn))
 
-        # Center: Clock & Date
         self.lbl_clock = tk.Label(
             self.topbar,
             text="Loading time...",
             font=("Segoe UI", 10, "bold"),
             fg=self.colors["text_light"],
-            bg=self.colors["topbar_bg"]
+            bg=self.colors["topbar_bg"],
         )
         self.lbl_clock.pack(side="left", expand=True)
 
-        # Right Indicators
         self.right_frame = tk.Frame(self.topbar, bg=self.colors["topbar_bg"])
         self.right_frame.pack(side="right", padx=12)
 
@@ -432,14 +923,18 @@ class GiriSpaceDesktop(tk.Tk):
             text=f" {tier_text} ",
             font=("Segoe UI", 8, "bold"),
             bg="#0066ff" if self.profile == "modern" else "#1b2a47",
-            fg="#ffffff" if self.profile == "modern" else "#00d2ff"
+            fg="#ffffff" if self.profile == "modern" else "#00d2ff",
         )
         self.lbl_tier.pack(side="left", padx=6)
 
-        self.lbl_cpu = tk.Label(self.right_frame, text="CPU: 5%", font=("Segoe UI", 9), fg="#8ea4c8", bg=self.colors["topbar_bg"])
+        self.lbl_cpu = tk.Label(
+            self.right_frame, text="CPU: 5%", font=("Segoe UI", 9), fg="#8ea4c8", bg=self.colors["topbar_bg"]
+        )
         self.lbl_cpu.pack(side="left", padx=6)
 
-        self.lbl_ram = tk.Label(self.right_frame, text="RAM: 410 MB", font=("Segoe UI", 9), fg="#8ea4c8", bg=self.colors["topbar_bg"])
+        self.lbl_ram = tk.Label(
+            self.right_frame, text="RAM: 410 MB", font=("Segoe UI", 9), fg="#8ea4c8", bg=self.colors["topbar_bg"]
+        )
         self.lbl_ram.pack(side="left", padx=6)
 
         self.btn_qs = tk.Button(
@@ -450,11 +945,11 @@ class GiriSpaceDesktop(tk.Tk):
             fg=self.colors["pane_tl"],
             activebackground="#1a274c",
             relief="flat",
-            command=self.toggle_quick_settings
+            takefocus=0,
+            command=self.toggle_quick_settings,
         )
         self.btn_qs.pack(side="left", padx=4)
 
-        # Power/Session button in top bar
         self.btn_power = tk.Button(
             self.right_frame,
             text=" ⏻ ",
@@ -464,20 +959,30 @@ class GiriSpaceDesktop(tk.Tk):
             activebackground="#2a1622",
             activeforeground="#ff7777",
             relief="flat",
-            command=self.show_session_dialog
+            takefocus=0,
+            command=self.show_session_dialog,
         )
         self.btn_power.pack(side="left", padx=4)
 
     def setup_dock(self):
-        dock_width = 460
-        dock_height = 58
+        sw, _ = self._query_screen_size()
+        self.dock_win = tk.Toplevel(self)
+        self._apply_panel_attributes(
+            self.dock_win,
+            title="Giri Floating Dock",
+            role="dock",
+            tk_type="dock",
+            geom=self._dock_geometry(),
+            screen_w=sw,
+        )
+
         self.dock_frame = tk.Frame(
-            self,
+            self.dock_win,
             bg=self.colors["dock_bg"],
             highlightbackground=self.colors["dock_border"],
-            highlightthickness=1
+            highlightthickness=1,
         )
-        self.dock_frame.place(relx=0.5, rely=1.0, anchor="s", y=-14, width=dock_width, height=dock_height)
+        self.dock_frame.pack(fill="both", expand=True)
 
         self.dock_items = [
             ("G", "Giri Launch", self.toggle_launcher),
@@ -503,7 +1008,8 @@ class GiriSpaceDesktop(tk.Tk):
                 activebackground="#16223d",
                 activeforeground=self.colors["pane_tl"],
                 relief="flat",
-                command=action
+                takefocus=0,
+                command=action,
             )
             btn.pack(side="top")
 
@@ -513,7 +1019,7 @@ class GiriSpaceDesktop(tk.Tk):
                 text="•" if is_running else " ",
                 font=("Segoe UI", 8),
                 fg=self.colors["pane_tl"],
-                bg=self.colors["dock_bg"]
+                bg=self.colors["dock_bg"],
             )
             dot.pack(side="bottom")
             self.dock_dots[name] = dot
@@ -524,19 +1030,34 @@ class GiriSpaceDesktop(tk.Tk):
             dot.config(text="•" if is_running else " ")
 
     def setup_launcher(self):
+        sw, _ = self._query_screen_size()
+        self.launcher_win = tk.Toplevel(self)
+        self._apply_panel_attributes(
+            self.launcher_win,
+            title="Giri Launcher",
+            role="launcher",
+            tk_type="dialog",
+            geom=self._launcher_geometry(),
+            screen_w=sw,
+        )
+
         self.launcher_frame = tk.Frame(
-            self,
+            self.launcher_win,
             bg="#0a1020",
             highlightbackground=self.colors["pane_tl"],
             highlightthickness=1,
             padx=14,
-            pady=14
+            pady=14,
         )
-        self.launcher_frame.place(x=8, y=42, width=420, height=520)
-        self.launcher_frame.place_forget()
+        self.launcher_frame.pack(fill="both", expand=True)
 
-        # Header with Search
-        lbl_s = tk.Label(self.launcher_frame, text="Search Giri OS...", font=("Segoe UI", 10, "bold"), fg=self.colors["pane_tl"], bg="#0a1020")
+        lbl_s = tk.Label(
+            self.launcher_frame,
+            text="Search Giri OS...",
+            font=("Segoe UI", 10, "bold"),
+            fg=self.colors["pane_tl"],
+            bg="#0a1020",
+        )
         lbl_s.pack(anchor="w")
 
         self.search_entry = tk.Entry(
@@ -545,12 +1066,11 @@ class GiriSpaceDesktop(tk.Tk):
             bg="#10182c",
             fg="#ffffff",
             insertbackground="#00d2ff",
-            relief="flat"
+            relief="flat",
         )
         self.search_entry.pack(fill="x", pady=(4, 8))
         self.search_entry.bind("<KeyRelease>", self.filter_apps)
 
-        # Category Filter Tabs
         cat_frame = tk.Frame(self.launcher_frame, bg="#0a1020")
         cat_frame.pack(fill="x", pady=(0, 8))
 
@@ -567,12 +1087,11 @@ class GiriSpaceDesktop(tk.Tk):
                 relief="flat",
                 padx=6,
                 pady=2,
-                command=lambda c=cat: self.select_category(c)
+                command=lambda c=cat: self.select_category(c),
             )
             btn.pack(side="left", padx=2)
             self.cat_buttons[cat] = btn
 
-        # Scrollable App List Container
         self.app_list_frame = tk.Frame(self.launcher_frame, bg="#0a1020")
         self.app_list_frame.pack(fill="both", expand=True)
 
@@ -590,14 +1109,27 @@ class GiriSpaceDesktop(tk.Tk):
         ]
         self.populate_apps(self.apps)
 
-        # Launcher Footer: Power Actions
         pwr_footer = tk.Frame(self.launcher_frame, bg="#060c18", pady=6)
         pwr_footer.pack(fill="x", side="bottom")
 
-        tk.Button(pwr_footer, text="🔒 Lock", font=("Segoe UI", 8), bg="#0f172a", fg="#c2d5ee", relief="flat", command=self.action_lock).pack(side="left", expand=True, fill="x", padx=2)
-        tk.Button(pwr_footer, text="🚪 Log Out", font=("Segoe UI", 8), bg="#0f172a", fg="#c2d5ee", relief="flat", command=self.action_logout).pack(side="left", expand=True, fill="x", padx=2)
-        tk.Button(pwr_footer, text="↺ Reboot", font=("Segoe UI", 8), bg="#0f172a", fg="#ffaa44", relief="flat", command=self.action_reboot).pack(side="left", expand=True, fill="x", padx=2)
-        tk.Button(pwr_footer, text="⏻ Shut Down", font=("Segoe UI", 8, "bold"), bg="#1a1216", fg="#ff5555", relief="flat", command=self.action_shutdown).pack(side="left", expand=True, fill="x", padx=2)
+        tk.Button(
+            pwr_footer, text="🔒 Lock", font=("Segoe UI", 8), bg="#0f172a", fg="#c2d5ee", relief="flat", command=self.action_lock
+        ).pack(side="left", expand=True, fill="x", padx=2)
+        tk.Button(
+            pwr_footer, text="🚪 Log Out", font=("Segoe UI", 8), bg="#0f172a", fg="#c2d5ee", relief="flat", command=self.action_logout
+        ).pack(side="left", expand=True, fill="x", padx=2)
+        tk.Button(
+            pwr_footer, text="↺ Reboot", font=("Segoe UI", 8), bg="#0f172a", fg="#ffaa44", relief="flat", command=self.action_reboot
+        ).pack(side="left", expand=True, fill="x", padx=2)
+        tk.Button(
+            pwr_footer,
+            text="⏻ Shut Down",
+            font=("Segoe UI", 8, "bold"),
+            bg="#1a1216",
+            fg="#ff5555",
+            relief="flat",
+            command=self.action_shutdown,
+        ).pack(side="left", expand=True, fill="x", padx=2)
 
     def select_category(self, cat):
         self.selected_category = cat
@@ -627,7 +1159,7 @@ class GiriSpaceDesktop(tk.Tk):
                 relief="flat",
                 padx=8,
                 pady=4,
-                command=lambda n=name: self.launch_app(n)
+                command=lambda n=name: self.launch_app(n),
             )
             btn.pack(fill="x", pady=2)
 
@@ -644,18 +1176,30 @@ class GiriSpaceDesktop(tk.Tk):
         self.populate_apps(filtered)
 
     def setup_quick_settings(self):
+        sw, _ = self._query_screen_size()
+        self.qs_win = tk.Toplevel(self)
+        self._apply_panel_attributes(
+            self.qs_win,
+            title="Giri Quick Settings",
+            role="quick_settings",
+            tk_type="dialog",
+            geom=self._qs_geometry(),
+            screen_w=sw,
+        )
+
         self.qs_frame = tk.Frame(
-            self,
+            self.qs_win,
             bg="#0c1428",
             highlightbackground="#223359",
             highlightthickness=1,
             padx=16,
-            pady=16
+            pady=16,
         )
-        self.qs_frame.place(relx=1.0, x=-340, y=42, width=320, height=360)
-        self.qs_frame.place_forget()
+        self.qs_frame.pack(fill="both", expand=True)
 
-        tk.Label(self.qs_frame, text="Quick Settings", font=("Segoe UI", 12, "bold"), fg="#ffffff", bg="#0c1428").pack(anchor="w", pady=(0, 10))
+        tk.Label(self.qs_frame, text="Quick Settings", font=("Segoe UI", 12, "bold"), fg="#ffffff", bg="#0c1428").pack(
+            anchor="w", pady=(0, 10)
+        )
 
         toggles = [
             ("📶 Wi-Fi: Connected", True),
@@ -676,52 +1220,122 @@ class GiriSpaceDesktop(tk.Tk):
                 activebackground="#0088ff",
                 relief="flat",
                 padx=8,
-                pady=8
+                pady=8,
             )
-            btn.grid(row=i//2, column=i%2, sticky="ew", padx=4, pady=4)
+            btn.grid(row=i // 2, column=i % 2, sticky="ew", padx=4, pady=4)
         grid_f.grid_columnconfigure(0, weight=1)
         grid_f.grid_columnconfigure(1, weight=1)
 
-        tk.Label(self.qs_frame, text="Visual Profile:", font=("Segoe UI", 10, "bold"), fg="#8ea4c8", bg="#0c1428").pack(anchor="w", pady=(10, 4))
+        tk.Label(self.qs_frame, text="Visual Profile:", font=("Segoe UI", 10, "bold"), fg="#8ea4c8", bg="#0c1428").pack(
+            anchor="w", pady=(10, 4)
+        )
         p_frame = tk.Frame(self.qs_frame, bg="#0c1428")
         p_frame.pack(fill="x")
 
-        tk.Button(p_frame, text="Giri Classic", font=("Segoe UI", 9), bg="#1b2a47" if self.profile == "classic" else "#10182c", fg="#00d2ff" if self.profile == "classic" else "#8ea4c8", relief="flat", command=lambda: self.switch_profile("classic")).pack(side="left", expand=True, fill="x", padx=2)
-        tk.Button(p_frame, text="Giri Modern", font=("Segoe UI", 9), bg="#0066ff" if self.profile == "modern" else "#10182c", fg="#ffffff" if self.profile == "modern" else "#8ea4c8", relief="flat", command=lambda: self.switch_profile("modern")).pack(side="left", expand=True, fill="x", padx=2)
+        tk.Button(
+            p_frame,
+            text="Giri Classic",
+            font=("Segoe UI", 9),
+            bg="#1b2a47" if self.profile == "classic" else "#10182c",
+            fg="#00d2ff" if self.profile == "classic" else "#8ea4c8",
+            relief="flat",
+            command=lambda: self.switch_profile("classic"),
+        ).pack(side="left", expand=True, fill="x", padx=2)
+        tk.Button(
+            p_frame,
+            text="Giri Modern",
+            font=("Segoe UI", 9),
+            bg="#0066ff" if self.profile == "modern" else "#10182c",
+            fg="#ffffff" if self.profile == "modern" else "#8ea4c8",
+            relief="flat",
+            command=lambda: self.switch_profile("modern"),
+        ).pack(side="left", expand=True, fill="x", padx=2)
 
-        tk.Label(self.qs_frame, text="Theme Mode:", font=("Segoe UI", 10, "bold"), fg="#8ea4c8", bg="#0c1428").pack(anchor="w", pady=(10, 4))
+        tk.Label(self.qs_frame, text="Theme Mode:", font=("Segoe UI", 10, "bold"), fg="#8ea4c8", bg="#0c1428").pack(
+            anchor="w", pady=(10, 4)
+        )
         t_frame = tk.Frame(self.qs_frame, bg="#0c1428")
         t_frame.pack(fill="x")
 
         cur_theme = self.wallpaper_config.get("theme", "dark")
-        self.btn_theme_dark = tk.Button(t_frame, text="🌙 Dark", font=("Segoe UI", 9, "bold" if cur_theme == "dark" else "normal"), bg="#1b2a47" if cur_theme == "dark" else "#10182c", fg="#00d2ff" if cur_theme == "dark" else "#8ea4c8", relief="flat", command=lambda: self.switch_theme("dark"))
+        self.btn_theme_dark = tk.Button(
+            t_frame,
+            text="🌙 Dark",
+            font=("Segoe UI", 9, "bold" if cur_theme == "dark" else "normal"),
+            bg="#1b2a47" if cur_theme == "dark" else "#10182c",
+            fg="#00d2ff" if cur_theme == "dark" else "#8ea4c8",
+            relief="flat",
+            command=lambda: self.switch_theme("dark"),
+        )
         self.btn_theme_dark.pack(side="left", expand=True, fill="x", padx=2)
 
-        self.btn_theme_light = tk.Button(t_frame, text="☀ Light", font=("Segoe UI", 9, "bold" if cur_theme == "light" else "normal"), bg="#e2e8f0" if cur_theme == "light" else "#10182c", fg="#0f172a" if cur_theme == "light" else "#8ea4c8", relief="flat", command=lambda: self.switch_theme("light"))
+        self.btn_theme_light = tk.Button(
+            t_frame,
+            text="☀ Light",
+            font=("Segoe UI", 9, "bold" if cur_theme == "light" else "normal"),
+            bg="#e2e8f0" if cur_theme == "light" else "#10182c",
+            fg="#0f172a" if cur_theme == "light" else "#8ea4c8",
+            relief="flat",
+            command=lambda: self.switch_theme("light"),
+        )
         self.btn_theme_light.pack(side="left", expand=True, fill="x", padx=2)
+
+    def _withdraw_overlay(self, win):
+        if win and win.winfo_exists():
+            win._glx_synced_wid = None
+            win._glx_sync_pending = False
+            win.withdraw()
+
+    def _present_overlay(self, win, role, geom_fn):
+        if not win or not win.winfo_exists():
+            return
+        sw, _ = self._query_screen_size()
+        w, h, x, y = geom_fn()
+        win.geometry(f"{w}x{h}+{x}+{y}")
+        win.update_idletasks()
+        self._x11.apply_role(win, role, screen_w=sw)
+        if not self.non_interactive:
+            win.deiconify()
+            win.lift()
+            win.update_idletasks()
+            self._x11.enforce_post_map_stacking(win, role)
+            self._schedule_glx_post_map_sync(win, geom_fn, role=role)
 
     def toggle_launcher(self):
         if self.launcher_open:
-            self.launcher_frame.place_forget()
+            self._withdraw_overlay(self.launcher_win)
             self.launcher_open = False
         else:
             if self.quick_settings_open:
                 self.toggle_quick_settings()
-            self.launcher_frame.place(x=8, y=42, width=420, height=520)
-            self.launcher_frame.lift()
-            self.search_entry.focus_set()
+            self._present_overlay(self.launcher_win, "launcher", self._launcher_geometry)
+            if not self.non_interactive:
+                try:
+                    self.launcher_win.focus_force()
+                    self.search_entry.focus_set()
+                except tk.TclError:
+                    pass
             self.launcher_open = True
 
     def toggle_quick_settings(self):
         if self.quick_settings_open:
-            self.qs_frame.place_forget()
+            self._withdraw_overlay(self.qs_win)
             self.quick_settings_open = False
         else:
             if self.launcher_open:
                 self.toggle_launcher()
-            self.qs_frame.place(relx=1.0, x=-340, y=42, width=320, height=360)
-            self.qs_frame.lift()
+            self._present_overlay(self.qs_win, "quick_settings", self._qs_geometry)
             self.quick_settings_open = True
+
+    def get_shell_surfaces(self):
+        """Returns independent shell window descriptors for verification and EWMH tests."""
+        return {
+            "desktop": {"title": "Giri Space — Desktop Environment", "role": "desktop", "window": self},
+            "topbar": {"title": "Giri Top Bar", "role": "topbar", "window": self.topbar_win},
+            "dock": {"title": "Giri Floating Dock", "role": "dock", "window": self.dock_win},
+            "launcher": {"title": "Giri Launcher", "role": "launcher", "window": self.launcher_win},
+            "quick_settings": {"title": "Giri Quick Settings", "role": "quick_settings", "window": self.qs_win},
+        }
 
     def switch_space(self, num):
         self.active_space = num
@@ -730,7 +1344,6 @@ class GiriSpaceDesktop(tk.Tk):
                 btn.config(bg="#16223d", fg="#ffffff")
             else:
                 btn.config(bg=self.colors["topbar_bg"], fg="#8ea4c8")
-        # Update wallpaper for this space if assigned
         self.draw_wallpaper()
 
     def switch_profile(self, profile):
@@ -739,7 +1352,7 @@ class GiriSpaceDesktop(tk.Tk):
         self.lbl_tier.config(
             text=f" {tier_text} ",
             bg="#0066ff" if self.profile == "modern" else "#1b2a47",
-            fg="#ffffff" if self.profile == "modern" else "#00d2ff"
+            fg="#ffffff" if self.profile == "modern" else "#00d2ff",
         )
         self.draw_wallpaper()
         if self.quick_settings_open:
@@ -765,12 +1378,12 @@ class GiriSpaceDesktop(tk.Tk):
             self.btn_theme_dark.config(
                 bg="#1b2a47" if theme == "dark" else "#10182c",
                 fg="#00d2ff" if theme == "dark" else "#8ea4c8",
-                font=("Segoe UI", 9, "bold" if theme == "dark" else "normal")
+                font=("Segoe UI", 9, "bold" if theme == "dark" else "normal"),
             )
             self.btn_theme_light.config(
                 bg="#e2e8f0" if theme == "light" else "#10182c",
                 fg="#0f172a" if theme == "light" else "#8ea4c8",
-                font=("Segoe UI", 9, "bold" if theme == "light" else "normal")
+                font=("Segoe UI", 9, "bold" if theme == "light" else "normal"),
             )
 
         self.draw_wallpaper()
@@ -798,7 +1411,6 @@ class GiriSpaceDesktop(tk.Tk):
             self.toggle_night_light()
             return
 
-        # Attempt real process execution with fallbacks
         app_commands = {
             "Terminal": ["kitty", "xterm", "xfce4-terminal", "gnome-terminal", "powershell.exe", "cmd.exe"],
             "Files": ["thunar", "pcmanfm", "nautilus", "explorer.exe"],
@@ -824,7 +1436,7 @@ class GiriSpaceDesktop(tk.Tk):
         if not matched:
             messagebox.showinfo(
                 "Giri Space Application",
-                f"Application: {name}\nProfile: Giri {self.profile.capitalize()}\nStatus: Launched or registered in session."
+                f"Application: {name}\nProfile: Giri {self.profile.capitalize()}\nStatus: Launched or registered in session.",
             )
 
     def open_control_center(self):
@@ -881,20 +1493,20 @@ class GiriSpaceDesktop(tk.Tk):
         dialog.geometry("380x280")
         dialog.resizable(False, False)
         dialog.configure(bg="#0a1020")
-        dialog.transient(self)
         dialog.grab_set()
 
-        # Center on parent
-        x = self.winfo_x() + (self.winfo_width() // 2) - 190
-        y = self.winfo_y() + (self.winfo_height() // 2) - 140
-        dialog.geometry(f"+{x}+{y}")
+        sw, sh = self._query_screen_size()
+        x = max(0, (sw - 380) // 2)
+        y = max(0, (sh - 280) // 2)
+        dialog.geometry(f"380x280+{x}+{y}")
+        dialog.lift()
 
         tk.Label(
             dialog,
             text="Giri OS Session Control",
             font=("Segoe UI", 13, "bold"),
             fg="#00d2ff",
-            bg="#0a1020"
+            bg="#0a1020",
         ).pack(pady=(16, 6))
 
         tk.Label(
@@ -902,7 +1514,7 @@ class GiriSpaceDesktop(tk.Tk):
             text="Select an action to perform on your active session:",
             font=("Segoe UI", 9),
             fg="#8ea4c8",
-            bg="#0a1020"
+            bg="#0a1020",
         ).pack(pady=(0, 14))
 
         actions = [
@@ -923,7 +1535,7 @@ class GiriSpaceDesktop(tk.Tk):
                 activeforeground="#ffffff",
                 relief="flat",
                 pady=6,
-                command=cmd
+                command=cmd,
             )
             btn.pack(fill="x", padx=30, pady=4)
 
@@ -935,7 +1547,7 @@ class GiriSpaceDesktop(tk.Tk):
             fg="#64748b",
             activeforeground="#94a3b8",
             relief="flat",
-            command=dialog.destroy
+            command=dialog.destroy,
         ).pack(pady=(8, 0))
 
     def action_lock(self):
@@ -983,10 +1595,31 @@ class GiriSpaceDesktop(tk.Tk):
 
     def start_clock_timer(self):
         def update():
-            now_str = time.strftime("%a %b %d  •  %H:%M:%S")
-            self.lbl_clock.config(text=now_str)
-            self.after(1000, update)
+            if self._shutting_down or not self.winfo_exists():
+                return
+            if hasattr(self, "lbl_clock") and self.lbl_clock.winfo_exists():
+                now_str = time.strftime("%a %b %d  •  %H:%M:%S")
+                self.lbl_clock.config(text=now_str)
+            self._clock_after_id = self.after(1000, update)
+
         update()
+
+    def destroy(self):
+        self._shutting_down = True
+        if self._clock_after_id is not None:
+            try:
+                self.after_cancel(self._clock_after_id)
+            except Exception:
+                pass
+            self._clock_after_id = None
+        for win, aid in list(self._pending_sync_ids):
+            try:
+                if win.winfo_exists():
+                    win.after_cancel(aid)
+            except Exception:
+                pass
+        self._pending_sync_ids.clear()
+        super().destroy()
 
 
 if __name__ == "__main__":
@@ -998,7 +1631,9 @@ if __name__ == "__main__":
 
     if "--verify" in sys.argv:
         app = GiriSpaceDesktop(profile=profile_arg, non_interactive=True)
-        print(f"Giri Space Desktop shell ({profile_arg.upper()} profile) with session manager and shortcuts verified successfully.")
+        print(
+            f"Giri Space Desktop shell ({profile_arg.upper()} profile) with session manager and shortcuts verified successfully."
+        )
         app.destroy()
     else:
         app = GiriSpaceDesktop(profile=profile_arg)

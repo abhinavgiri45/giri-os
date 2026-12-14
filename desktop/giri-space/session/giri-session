@@ -227,6 +227,17 @@ fi
 if command -v openbox >/dev/null 2>&1; then
     if ! pidof openbox >/dev/null 2>&1; then
         openbox --sm-disable &
+        # Wait briefly so Openbox owns _NET_SUPPORTING_WM_CHECK before Giri Space maps DESKTOP/DOCK windows
+        if command -v xprop >/dev/null 2>&1; then
+            _ob_i=0
+            while [ "$_ob_i" -lt 20 ]; do
+                if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id #'; then
+                    break
+                fi
+                sleep 0.1
+                _ob_i=$((_ob_i + 1))
+            done
+        fi
     fi
 fi
 
