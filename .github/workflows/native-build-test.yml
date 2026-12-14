@@ -283,12 +283,40 @@ jobs:
           kill -0 "$XVFB_PID"
           xdpyinfo >/dev/null
 
-          # Optional diagnostic (never treated as proof of hardware acceleration)
-          glxinfo -B > artifacts/ci-screenshots/glxinfo.optional.txt 2>&1 || \
-            echo "OPTIONAL diagnostic: glxinfo exited non-zero" > artifacts/ci-screenshots/glxinfo.optional.txt
+          # Optional diagnostics (never treated as proof of hardware acceleration)
+          picom --version > artifacts/ci-screenshots/picom-version.txt 2>&1 || true
+          {
+            glxinfo -B || true
+            echo "=== GLX EXTENSIONS & ARB/TFP/SWC ==="
+            glxinfo | grep -iE 'GLX_EXT_texture_from_pixmap|GLX_ARB_create_context|swap_control|OpenGL' || true
+            echo "=== GLX VISUALS (first 40 lines) ==="
+            glxinfo -v | head -n 45 || true
+          } > artifacts/ci-screenshots/glxinfo.optional.txt 2>&1
 
-          # Paint deterministic visible pattern on X11 root window behind translucent glass
-          xsetroot -mod 16 16 -fg "#2563EB" -bg "#0B162C"
+          # Paint high-contrast cyan/navy geometric backdrop on X11 root so real transparency & blur are distinguishable
+          cat << 'EOF' > "$TMP_CI_DIR/backdrop.xbm"
+          #define backdrop_width 32
+          #define backdrop_height 16
+          static unsigned char backdrop_bits[] = {
+             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
+             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
+             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
+             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
+             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
+             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
+             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
+             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
+             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff,
+             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff,
+             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff,
+             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff,
+             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff,
+             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff,
+             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff,
+             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff
+          };
+          EOF
+          xsetroot -bitmap "$TMP_CI_DIR/backdrop.xbm" -fg "#0EA5E9" -bg "#091124"
 
           # 2. Generate clean temporary Openbox rc.xml (independent of untracked skel files)
           cat << 'EOF' > "$TMP_CI_DIR/rc.xml"
@@ -392,12 +420,12 @@ jobs:
           PICOM_PID=""
           wait_for_compositor_release
 
-          # 5. Mandatory GLX Full Glass Compositor & 32-bit ARGB Visual Verification
+          # 5. Mandatory GLX Full Glass Compositor (Debian 12 Picom 9.1 requires --experimental-backends CLI flag for dual_kawase) & 32-bit ARGB Verification
           if "$TMP_CI_DIR/cm_owner" >/dev/null 2>&1; then
             echo "ERROR: refusing to start GLX Picom while compositor selection is already owned" >&2
             exit 1
           fi
-          picom --config system/skel/.config/picom/picom.conf \
+          picom --experimental-backends --config system/skel/.config/picom/picom.conf \
             > artifacts/ci-screenshots/picom-glx.log 2>&1 &
           PICOM_PID=$!
           if ! wait_for_compositor "$PICOM_PID"; then
@@ -406,8 +434,14 @@ jobs:
             exit 1
           fi
           verify_compositor_live "$PICOM_PID"
+          if grep -qE 'Dual-kawase blur is not implemented|FATAL ERROR|Failed to initialize backend' artifacts/ci-screenshots/picom-glx.log; then
+            echo "ERROR: GLX Picom logged unsupported dual_kawase or fatal backend error" >&2
+            cat artifacts/ci-screenshots/picom-glx.log >&2
+            exit 1
+          fi
           {
             echo "PICOM_ACTIVE_PROFILE=glx-hd2000-safe"
+            echo "PICOM_EXPERIMENTAL_BACKENDS=true"
             echo "PICOM_PID=${PICOM_PID}"
             "$TMP_CI_DIR/cm_owner"
           } > artifacts/ci-screenshots/compositor-status.txt
@@ -487,6 +521,54 @@ jobs:
             test -s "artifacts/ci-screenshots/widget-grab-responsive-${res}.png"
             file "artifacts/ci-screenshots/widget-grab-responsive-${res}.png" | grep -qE "PNG image data, ${w} x ${h},"
           done
+
+          kill "$PICOM_PID"
+          wait "$PICOM_PID" || true
+          PICOM_PID=""
+          wait_for_compositor_release
+
+          # Optional Picom GLX backend diagnostics dump (non-authoritative)
+          picom --experimental-backends --config system/skel/.config/picom/picom.conf --diagnostics \
+            > artifacts/ci-screenshots/picom-diagnostics.optional.txt 2>&1 || true
+
+          # 7. Modern GLX Dual-Kawase Profile (picom-modern.conf, blur-strength=4, blur-background-frame=true)
+          picom --experimental-backends --config system/skel/.config/picom/picom-modern.conf \
+            > artifacts/ci-screenshots/picom-glx-modern.log 2>&1 &
+          PICOM_PID=$!
+          if ! wait_for_compositor "$PICOM_PID"; then
+            echo "ERROR: Modern GLX Picom failed to initialize or own _NET_WM_CM_S0 under Xvfb" >&2
+            cat artifacts/ci-screenshots/picom-glx-modern.log >&2
+            exit 1
+          fi
+          verify_compositor_live "$PICOM_PID"
+          if grep -qE 'Dual-kawase blur is not implemented|FATAL ERROR|Failed to initialize backend' artifacts/ci-screenshots/picom-glx-modern.log; then
+            echo "ERROR: Modern GLX Picom logged unsupported dual_kawase or fatal backend error" >&2
+            cat artifacts/ci-screenshots/picom-glx-modern.log >&2
+            exit 1
+          fi
+          {
+            echo "PICOM_ACTIVE_PROFILE=glx-modern"
+            echo "PICOM_EXPERIMENTAL_BACKENDS=true"
+            echo "PICOM_PID=${PICOM_PID}"
+            "$TMP_CI_DIR/cm_owner"
+          } > artifacts/ci-screenshots/compositor-modern-status.txt
+          launch_and_wait_demo \
+            artifacts/ci-screenshots/demo-glx-modern-x11.txt \
+            artifacts/ci-screenshots/xwininfo-glx-modern.txt \
+            artifacts/ci-screenshots/xprop-glx-modern.txt \
+            --theme dark --tier full --inspect-x11
+          grep -q '^GIRI_GLASS_COMPOSITOR=true$' artifacts/ci-screenshots/demo-glx-modern-x11.txt
+          grep -q '^GIRI_GLASS_WINDOW_ARGB=true$' artifacts/ci-screenshots/demo-glx-modern-x11.txt
+          grep -q '^GIRI_GLASS_WINDOW_DEPTH=32$' artifacts/ci-screenshots/demo-glx-modern-x11.txt
+          grep -q '^GIRI_GLASS_OPAQUE_FALLBACK=false$' artifacts/ci-screenshots/demo-glx-modern-x11.txt
+          verify_compositor_live "$PICOM_PID"
+          scrot -z artifacts/ci-screenshots/05-compositor-glx-modern-dark.png
+          verify_compositor_live "$PICOM_PID"
+          test -s artifacts/ci-screenshots/05-compositor-glx-modern-dark.png
+          file artifacts/ci-screenshots/05-compositor-glx-modern-dark.png | grep -qE 'PNG image data, 1920 x 1080,'
+          kill "$DEMO_PID"
+          wait "$DEMO_PID" || true
+          DEMO_PID=""
 
           kill "$PICOM_PID"
           wait "$PICOM_PID" || true
