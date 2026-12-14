@@ -122,11 +122,12 @@ jobs:
 
           DEMO_PID=""
           PICOM_PID=""
+          BACKDROP_PID=""
           OB_PID=""
           XVFB_PID=""
 
           cleanup() {
-            for pid in "$DEMO_PID" "$PICOM_PID" "$OB_PID" "$XVFB_PID"; do
+            for pid in "$DEMO_PID" "$PICOM_PID" "$BACKDROP_PID" "$OB_PID" "$XVFB_PID"; do
               if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
                 kill "$pid" 2>/dev/null || true
                 wait "$pid" 2>/dev/null || true
@@ -201,26 +202,32 @@ jobs:
 
           gcc -std=c17 -Wall -Wextra -Wpedantic -Werror "$TMP_CI_DIR/cm_owner.c" -lX11 -o "$TMP_CI_DIR/cm_owner"
 
-          cat << 'EOF' > "$TMP_CI_DIR/set_wallpaper.c"
+          cat << 'EOF' > "$TMP_CI_DIR/desktop_backdrop.c"
           #include <X11/Xatom.h>
           #include <X11/Xlib.h>
+          #include <signal.h>
           #include <stdio.h>
+          #include <unistd.h>
+
+          static volatile sig_atomic_t g_stop = 0;
+          static void on_sig(int sig) { (void)sig; g_stop = 1; }
 
           int main(void) {
+              signal(SIGTERM, on_sig);
+              signal(SIGINT, on_sig);
               Display *dpy = XOpenDisplay(NULL);
               if (!dpy) {
-                  fprintf(stderr, "ERROR: set_wallpaper failed to open X display\n");
+                  fprintf(stderr, "ERROR: desktop_backdrop failed to open X display\n");
                   return 1;
               }
               int screen = DefaultScreen(dpy);
               Window root = RootWindow(dpy, screen);
+              int w = DisplayWidth(dpy, screen);
+              int h = DisplayHeight(dpy, screen);
               unsigned int depth = (unsigned int)DefaultDepth(dpy, screen);
 
-              /* Retain Pixmap permanently after client exit so Picom can bind _XROOTPMAP_ID */
-              XSetCloseDownMode(dpy, RetainPermanent);
               Pixmap pm = XCreatePixmap(dpy, root, 64, 64, depth);
               GC gc = XCreateGC(dpy, pm, 0, NULL);
-
               XSetForeground(dpy, gc, 0x091124UL);
               XFillRectangle(dpy, pm, gc, 0, 0, 64, 64);
               XSetForeground(dpy, gc, 0x0EA5E9UL);
@@ -230,21 +237,54 @@ jobs:
               XFillRectangle(dpy, pm, gc, 32, 0, 32, 32);
               XFreeGC(dpy, gc);
 
-              Atom a_xroot = XInternAtom(dpy, "_XROOTPMAP_ID", False);
-              Atom a_eset = XInternAtom(dpy, "ESETROOT_PMAP_ID", False);
-              unsigned long pval = (unsigned long)pm;
-              XChangeProperty(dpy, root, a_xroot, XA_PIXMAP, 32, PropModeReplace,
-                              (const unsigned char *)&pval, 1);
-              XChangeProperty(dpy, root, a_eset, XA_PIXMAP, 32, PropModeReplace,
-                              (const unsigned char *)&pval, 1);
+              XSetWindowAttributes attrs;
+              attrs.background_pixmap = pm;
+              attrs.event_mask = ExposureMask | StructureNotifyMask;
+              Window win = XCreateWindow(dpy, root, 0, 0, (unsigned int)w, (unsigned int)h,
+                                         0, CopyFromParent, InputOutput, CopyFromParent,
+                                         CWBackPixmap | CWEventMask, &attrs);
+
+              Atom a_wt = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
+              Atom a_wt_desk = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DESKTOP", False);
+              XChangeProperty(dpy, win, a_wt, XA_ATOM, 32, PropModeReplace,
+                              (const unsigned char *)&a_wt_desk, 1);
+
+              Atom a_st = XInternAtom(dpy, "_NET_WM_STATE", False);
+              Atom a_st_below = XInternAtom(dpy, "_NET_WM_STATE_BELOW", False);
+              XChangeProperty(dpy, win, a_st, XA_ATOM, 32, PropModeReplace,
+                              (const unsigned char *)&a_st_below, 1);
+
+              XStoreName(dpy, win, "giri-ci-backdrop");
+              XChangeProperty(dpy, root, XInternAtom(dpy, "_XROOTPMAP_ID", False), XA_PIXMAP, 32,
+                              PropModeReplace, (const unsigned char *)&pm, 1);
+              XChangeProperty(dpy, root, XInternAtom(dpy, "ESETROOT_PMAP_ID", False), XA_PIXMAP, 32,
+                              PropModeReplace, (const unsigned char *)&pm, 1);
               XSetWindowBackgroundPixmap(dpy, root, pm);
-              XClearWindow(dpy, root);
+
+              XMapWindow(dpy, win);
+              XLowerWindow(dpy, win);
+              XClearWindow(dpy, win);
               XSync(dpy, False);
+              printf("BACKDROP_WIN_ID=0x%lx\n", (unsigned long)win);
+              fflush(stdout);
+
+              while (!g_stop) {
+                  while (XPending(dpy) > 0) {
+                      XEvent ev;
+                      XNextEvent(dpy, &ev);
+                      if (ev.type == Expose) {
+                          XClearWindow(dpy, win);
+                      }
+                  }
+                  usleep(50000);
+              }
+              XDestroyWindow(dpy, win);
+              XFreePixmap(dpy, pm);
               XCloseDisplay(dpy);
               return 0;
           }
           EOF
-          gcc -std=c17 -Wall -Wextra -Wpedantic -Werror "$TMP_CI_DIR/set_wallpaper.c" -lX11 -o "$TMP_CI_DIR/set_wallpaper"
+          gcc -std=c17 -Wall -Wextra -Wpedantic -Werror "$TMP_CI_DIR/desktop_backdrop.c" -lX11 -o "$TMP_CI_DIR/desktop_backdrop"
 
           mkdir -p "$TMP_CI_DIR/pngcheck"
           cat << 'EOF' > "$TMP_CI_DIR/pngcheck/CMakeLists.txt"
@@ -409,8 +449,18 @@ jobs:
             glxinfo -v | head -n 45 || true
           } > artifacts/ci-screenshots/glxinfo.optional.txt 2>&1
 
-          # Paint persistent _XROOTPMAP_ID + ESETROOT_PMAP_ID geometric wallpaper on X11 root
-          "$TMP_CI_DIR/set_wallpaper"
+          # Launch genuine _NET_WM_WINDOW_TYPE_DESKTOP tiled wallpaper window so real transparency & blur are measurable
+          "$TMP_CI_DIR/desktop_backdrop" > artifacts/ci-screenshots/backdrop.log 2>&1 &
+          BACKDROP_PID=$!
+          for _ in $(seq 1 25); do
+            if kill -0 "$BACKDROP_PID" 2>/dev/null && grep -q '^BACKDROP_WIN_ID=' artifacts/ci-screenshots/backdrop.log 2>/dev/null; then
+              break
+            fi
+            sleep 0.1
+          done
+          kill -0 "$BACKDROP_PID"
+          grep -q '^BACKDROP_WIN_ID=' artifacts/ci-screenshots/backdrop.log
+          sleep 0.2
 
           # 2. Generate clean temporary Openbox rc.xml (independent of untracked skel files)
           cat << 'EOF' > "$TMP_CI_DIR/rc.xml"
