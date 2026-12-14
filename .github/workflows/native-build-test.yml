@@ -201,6 +201,120 @@ jobs:
 
           gcc -std=c17 -Wall -Wextra -Wpedantic -Werror "$TMP_CI_DIR/cm_owner.c" -lX11 -o "$TMP_CI_DIR/cm_owner"
 
+          cat << 'EOF' > "$TMP_CI_DIR/set_wallpaper.c"
+          #include <X11/Xatom.h>
+          #include <X11/Xlib.h>
+          #include <stdio.h>
+
+          int main(void) {
+              Display *dpy = XOpenDisplay(NULL);
+              if (!dpy) {
+                  fprintf(stderr, "ERROR: set_wallpaper failed to open X display\n");
+                  return 1;
+              }
+              int screen = DefaultScreen(dpy);
+              Window root = RootWindow(dpy, screen);
+              unsigned int depth = (unsigned int)DefaultDepth(dpy, screen);
+
+              /* Retain Pixmap permanently after client exit so Picom can bind _XROOTPMAP_ID */
+              XSetCloseDownMode(dpy, RetainPermanent);
+              Pixmap pm = XCreatePixmap(dpy, root, 64, 64, depth);
+              GC gc = XCreateGC(dpy, pm, 0, NULL);
+
+              XSetForeground(dpy, gc, 0x091124UL);
+              XFillRectangle(dpy, pm, gc, 0, 0, 64, 64);
+              XSetForeground(dpy, gc, 0x0EA5E9UL);
+              XFillRectangle(dpy, pm, gc, 0, 0, 32, 32);
+              XFillRectangle(dpy, pm, gc, 32, 32, 32, 32);
+              XSetForeground(dpy, gc, 0x2563EBUL);
+              XFillRectangle(dpy, pm, gc, 32, 0, 32, 32);
+              XFreeGC(dpy, gc);
+
+              Atom a_xroot = XInternAtom(dpy, "_XROOTPMAP_ID", False);
+              Atom a_eset = XInternAtom(dpy, "ESETROOT_PMAP_ID", False);
+              unsigned long pval = (unsigned long)pm;
+              XChangeProperty(dpy, root, a_xroot, XA_PIXMAP, 32, PropModeReplace,
+                              (const unsigned char *)&pval, 1);
+              XChangeProperty(dpy, root, a_eset, XA_PIXMAP, 32, PropModeReplace,
+                              (const unsigned char *)&pval, 1);
+              XSetWindowBackgroundPixmap(dpy, root, pm);
+              XClearWindow(dpy, root);
+              XSync(dpy, False);
+              XCloseDisplay(dpy);
+              return 0;
+          }
+          EOF
+          gcc -std=c17 -Wall -Wextra -Wpedantic -Werror "$TMP_CI_DIR/set_wallpaper.c" -lX11 -o "$TMP_CI_DIR/set_wallpaper"
+
+          mkdir -p "$TMP_CI_DIR/pngcheck"
+          cat << 'EOF' > "$TMP_CI_DIR/pngcheck/CMakeLists.txt"
+          cmake_minimum_required(VERSION 3.20)
+          project(ci_png_verify LANGUAGES CXX)
+          set(CMAKE_CXX_STANDARD 20)
+          find_package(Qt6 REQUIRED COMPONENTS Gui)
+          add_executable(verify_png_visual verify_png_visual.cpp)
+          target_link_libraries(verify_png_visual PRIVATE Qt6::Gui)
+          EOF
+          cat << 'EOF' > "$TMP_CI_DIR/pngcheck/verify_png_visual.cpp"
+          #include <QColor>
+          #include <QImage>
+          #include <cstdio>
+          #include <cstdlib>
+          #include <unordered_set>
+
+          int main(int argc, char** argv) {
+              if (argc < 7) {
+                  std::fprintf(stderr, "Usage: verify_png_visual <png> <rx> <ry> <rw> <rh> <min_colors> [min_nonblack_pct]\n");
+                  return 2;
+              }
+              QImage img(QString::fromUtf8(argv[1]));
+              if (img.isNull() || img.width() != 1920 || img.height() != 1080) {
+                  std::fprintf(stderr, "ERROR: invalid PNG %s (%dx%d)\n", argv[1], img.width(), img.height());
+                  return 1;
+              }
+              const int rx = std::atoi(argv[2]);
+              const int ry = std::atoi(argv[3]);
+              const int rw = std::atoi(argv[4]);
+              const int rh = std::atoi(argv[5]);
+              const int minColors = std::atoi(argv[6]);
+              const double minNonBlackPct = (argc >= 8) ? std::atof(argv[7]) : 10.0;
+
+              int total = 0;
+              int nonBlack = 0;
+              std::unordered_set<unsigned int> distinct;
+              for (int y = ry; y < ry + rh && y < img.height(); y += 4) {
+                  for (int x = rx; x < rx + rw && x < img.width(); x += 4) {
+                      const QRgb p = img.pixel(x, y);
+                      const int r = qRed(p), g = qGreen(p), b = qBlue(p);
+                      ++total;
+                      if (r > 8 || g > 8 || b > 8) {
+                          ++nonBlack;
+                      }
+                      distinct.insert(((r >> 2) << 16) | ((g >> 2) << 8) | (b >> 2));
+                  }
+              }
+              const double pct = (total > 0) ? (100.0 * nonBlack / total) : 0.0;
+              const QRgb bg = img.pixel(16, 16);
+              const QRgb hdr = img.pixel(400, 170);
+              const QRgb l1 = img.pixel(450, 310);
+              const QRgb l4 = img.pixel(1100, 420);
+              std::printf("PNG_CHECK file=%s rect=%dx%d+%d+%d samples=%d nonblack_pct=%.1f distinct=%zu bg=#%02X%02X%02X hdr=#%02X%02X%02X l1=#%02X%02X%02X l4=#%02X%02X%02X\n",
+                          argv[1], rw, rh, rx, ry, total, pct, distinct.size(),
+                          qRed(bg), qGreen(bg), qBlue(bg),
+                          qRed(hdr), qGreen(hdr), qBlue(hdr),
+                          qRed(l1), qGreen(l1), qBlue(l1),
+                          qRed(l4), qGreen(l4), qBlue(l4));
+              if (static_cast<int>(distinct.size()) < minColors || pct < minNonBlackPct) {
+                  std::fprintf(stderr, "ERROR: visual check failed for %s (nonblack=%.1f%% < %.1f%% or distinct=%zu < %d)\n",
+                               argv[1], pct, minNonBlackPct, distinct.size(), minColors);
+                  return 1;
+              }
+              return 0;
+          }
+          EOF
+          cmake -S "$TMP_CI_DIR/pngcheck" -B "$TMP_CI_DIR/pngcheck/build" -G Ninja >/dev/null
+          cmake --build "$TMP_CI_DIR/pngcheck/build" --parallel >/dev/null
+
           verify_compositor_live() {
             local cpid="$1"
             test -n "$cpid"
@@ -266,6 +380,8 @@ jobs:
             grep -q 'Map State: IsViewable' "$wininfo_file"
             xprop -id "$wid" > "$xprop_file"
             grep -qE 'WM_NAME|_NET_WM_NAME' "$xprop_file"
+            # Allow Qt6 BackingStore initial Expose paint and Picom fade-in (~102ms) to settle before capture
+            sleep 0.5
           }
 
           # 1. Start Xvfb with Composite & RENDER and wait until display responds
@@ -293,30 +409,8 @@ jobs:
             glxinfo -v | head -n 45 || true
           } > artifacts/ci-screenshots/glxinfo.optional.txt 2>&1
 
-          # Paint high-contrast cyan/navy geometric backdrop on X11 root so real transparency & blur are distinguishable
-          cat << 'EOF' > "$TMP_CI_DIR/backdrop.xbm"
-          #define backdrop_width 32
-          #define backdrop_height 16
-          static unsigned char backdrop_bits[] = {
-             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
-             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
-             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
-             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
-             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
-             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
-             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
-             0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00,
-             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff,
-             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff,
-             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff,
-             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff,
-             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff,
-             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff,
-             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff,
-             0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff
-          };
-          EOF
-          xsetroot -bitmap "$TMP_CI_DIR/backdrop.xbm" -fg "#0EA5E9" -bg "#091124"
+          # Paint persistent _XROOTPMAP_ID + ESETROOT_PMAP_ID geometric wallpaper on X11 root
+          "$TMP_CI_DIR/set_wallpaper"
 
           # 2. Generate clean temporary Openbox rc.xml (independent of untracked skel files)
           cat << 'EOF' > "$TMP_CI_DIR/rc.xml"
@@ -369,6 +463,7 @@ jobs:
           scrot -z artifacts/ci-screenshots/00-desktop-openbox-root.png
           test -s artifacts/ci-screenshots/00-desktop-openbox-root.png
           file artifacts/ci-screenshots/00-desktop-openbox-root.png | grep -qE 'PNG image data, 1920 x 1080,'
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/00-desktop-openbox-root.png 0 0 1920 1080 3 40.0
 
           if "$TMP_CI_DIR/cm_owner"; then
             echo "ERROR: compositor selection unexpectedly owned before Picom started" >&2
@@ -411,6 +506,7 @@ jobs:
           verify_compositor_live "$PICOM_PID"
           test -s artifacts/ci-screenshots/03-compositor-solid-fallback.png
           file artifacts/ci-screenshots/03-compositor-solid-fallback.png | grep -qE 'PNG image data, 1920 x 1080,'
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/03-compositor-solid-fallback.png 330 170 1260 740 8 10.0
           kill "$DEMO_PID"
           wait "$DEMO_PID" || true
           DEMO_PID=""
@@ -469,6 +565,7 @@ jobs:
           verify_compositor_live "$PICOM_PID"
           test -s artifacts/ci-screenshots/01-compositor-glx-glass-dark.png
           file artifacts/ci-screenshots/01-compositor-glx-glass-dark.png | grep -qE 'PNG image data, 1920 x 1080,'
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/01-compositor-glx-glass-dark.png 330 170 1260 740 8 10.0
           kill "$DEMO_PID"
           wait "$DEMO_PID" || true
           DEMO_PID=""
@@ -488,6 +585,7 @@ jobs:
           verify_compositor_live "$PICOM_PID"
           test -s artifacts/ci-screenshots/02-compositor-glx-glass-light.png
           file artifacts/ci-screenshots/02-compositor-glx-glass-light.png | grep -qE 'PNG image data, 1920 x 1080,'
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/02-compositor-glx-glass-light.png 330 170 1260 740 8 10.0
           kill "$DEMO_PID"
           wait "$DEMO_PID" || true
           DEMO_PID=""
@@ -505,6 +603,7 @@ jobs:
           verify_compositor_live "$PICOM_PID"
           test -s artifacts/ci-screenshots/04-openbox-decorated-window.png
           file artifacts/ci-screenshots/04-openbox-decorated-window.png | grep -qE 'PNG image data, 1920 x 1080,'
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/04-openbox-decorated-window.png 330 170 1260 740 8 10.0
           kill "$DEMO_PID"
           wait "$DEMO_PID" || true
           DEMO_PID=""
@@ -566,6 +665,7 @@ jobs:
           verify_compositor_live "$PICOM_PID"
           test -s artifacts/ci-screenshots/05-compositor-glx-modern-dark.png
           file artifacts/ci-screenshots/05-compositor-glx-modern-dark.png | grep -qE 'PNG image data, 1920 x 1080,'
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/05-compositor-glx-modern-dark.png 330 170 1260 740 8 10.0
           kill "$DEMO_PID"
           wait "$DEMO_PID" || true
           DEMO_PID=""
