@@ -11,7 +11,7 @@
    ╚═════╝ ╚═╝╚═╝  ╚═╝╚═╝     ╚═════╝ ╚══════╝
 ```
 
-### **One System. Infinite Possibilities.**
+### **A new way to experience computing.**
 
 *An independent, open-source Linux operating system engineered for flexibility, modern aesthetics, hardware endurance, and deep application compatibility.*
 
