@@ -951,8 +951,8 @@ jobs:
             echo "=== ENVIRONMENT ==="
             uname -a
             grep -E '^(PRETTY_NAME|VERSION_ID)=' /etc/os-release || true
-            gcc --version | head -n1
-            ldd --version | head -n1
+            gcc --version | sed -n '1p'
+            ldd --version | sed -n '1p'
             echo "vm.mmap_rnd_bits=$(cat /proc/sys/vm/mmap_rnd_bits 2>/dev/null || echo unavailable)"
             echo "kernel.randomize_va_space=$(cat /proc/sys/kernel/randomize_va_space 2>/dev/null || echo unavailable)"
             dpkg -l | grep -E 'gcc-12|g\+\+-12|libasan8|libc6\b' || true
@@ -1049,6 +1049,12 @@ jobs:
 
           echo "=== DIAGNOSTIC ASAN SUMMARY ==="
           cat artifacts/diag-asan/matrix.tsv
+          if [ "$rc_b" -eq 0 ]; then
+            echo "=== FULL CTEST ON NON-PIE SANITIZER BUILD ==="
+            ASAN_OPTIONS="detect_leaks=1:abort_on_error=1:print_stats=1" \
+              UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
+              ctest --test-dir build-san-b --output-on-failure --timeout 10 | tee artifacts/diag-asan/config-b-ctest.log
+          fi
           if [ "$rc_a" -ne 0 ] || [ "$rc_b" -ne 0 ] || [ "$rc_c" -ne 0 ]; then
             echo "DIAG_RESULT: failures observed (rc_a=$rc_a, rc_b=$rc_b, rc_c=$rc_c)"
             exit 1
