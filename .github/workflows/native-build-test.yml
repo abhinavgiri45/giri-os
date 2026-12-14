@@ -136,11 +136,76 @@ jobs:
           }
           trap cleanup EXIT
 
+          cat << 'EOF' > "$TMP_CI_DIR/cm_owner.c"
+          #include <X11/Xlib.h>
+          #include <stdio.h>
+
+          static int g_x11_err = 0;
+
+          static int on_x11_error(Display *dpy, XErrorEvent *ev) {
+              (void)dpy;
+              (void)ev;
+              g_x11_err = 1;
+              return 0;
+          }
+
+          int main(void) {
+              Display *dpy = XOpenDisplay(NULL);
+              if (!dpy) {
+                  fprintf(stderr, "ERROR: cm_owner failed to open X display\n");
+                  return 2;
+              }
+
+              int screen = DefaultScreen(dpy);
+              char atom_name[64];
+              int n = snprintf(atom_name, sizeof(atom_name), "_NET_WM_CM_S%d", screen);
+              if (n < 0 || (size_t)n >= sizeof(atom_name)) {
+                  fprintf(stderr, "ERROR: cm_owner atom name overflow\n");
+                  XCloseDisplay(dpy);
+                  return 2;
+              }
+
+              Atom sel = XInternAtom(dpy, atom_name, True);
+              if (sel == None) {
+                  printf("COMPOSITOR_SELECTION=%s OWNER=None\n", atom_name);
+                  XCloseDisplay(dpy);
+                  return 1;
+              }
+
+              Window owner = XGetSelectionOwner(dpy, sel);
+              if (owner == None) {
+                  printf("COMPOSITOR_SELECTION=%s OWNER=None\n", atom_name);
+                  XCloseDisplay(dpy);
+                  return 1;
+              }
+
+              XWindowAttributes attrs;
+              int (*old_handler)(Display *, XErrorEvent *) = XSetErrorHandler(on_x11_error);
+              g_x11_err = 0;
+              Status st = XGetWindowAttributes(dpy, owner, &attrs);
+              XSync(dpy, False);
+              XSetErrorHandler(old_handler);
+
+              if (st == 0 || g_x11_err != 0) {
+                  fprintf(stderr, "ERROR: selection %s owner 0x%lx is invalid or stale\n",
+                          atom_name, (unsigned long)owner);
+                  XCloseDisplay(dpy);
+                  return 3;
+              }
+
+              printf("COMPOSITOR_SELECTION=%s OWNER=0x%lx\n", atom_name, (unsigned long)owner);
+              XCloseDisplay(dpy);
+              return 0;
+          }
+          EOF
+
+          gcc -std=c17 -Wall -Wextra -Wpedantic -Werror "$TMP_CI_DIR/cm_owner.c" -lX11 -o "$TMP_CI_DIR/cm_owner"
+
           verify_compositor_live() {
             local cpid="$1"
             test -n "$cpid"
             kill -0 "$cpid"
-            xprop -root _NET_WM_CM_S0 | grep -q 'window id #'
+            "$TMP_CI_DIR/cm_owner" >/dev/null
           }
 
           wait_for_compositor() {
@@ -149,11 +214,22 @@ jobs:
               if ! kill -0 "$cpid" 2>/dev/null; then
                 return 1
               fi
-              if xprop -root _NET_WM_CM_S0 2>/dev/null | grep -q 'window id #'; then
+              if "$TMP_CI_DIR/cm_owner" >/dev/null 2>&1; then
                 return 0
               fi
               sleep 0.2
             done
+            return 1
+          }
+
+          wait_for_compositor_release() {
+            for _ in $(seq 1 20); do
+              if ! "$TMP_CI_DIR/cm_owner" >/dev/null 2>&1; then
+                return 0
+              fi
+              sleep 0.2
+            done
+            echo "ERROR: _NET_WM_CM_S0 remained owned after compositor exit" >&2
             return 1
           }
 
@@ -261,6 +337,23 @@ jobs:
             exit 1
           '
 
+          # Verify desktop/root-window Openbox render and EWMH selection lifecycle baseline
+          scrot -z artifacts/ci-screenshots/00-desktop-openbox-root.png
+          test -s artifacts/ci-screenshots/00-desktop-openbox-root.png
+          file artifacts/ci-screenshots/00-desktop-openbox-root.png | grep -qE 'PNG image data, 1920 x 1080,'
+
+          if "$TMP_CI_DIR/cm_owner"; then
+            echo "ERROR: compositor selection unexpectedly owned before Picom started" >&2
+            exit 1
+          fi
+          xprop -root -f _NET_WM_CM_S0 8s -set _NET_WM_CM_S0 "unrelated-root-prop"
+          if "$TMP_CI_DIR/cm_owner" >/dev/null 2>&1; then
+            echo "ERROR: cm_owner triggered false positive on root property _NET_WM_CM_S0" >&2
+            xprop -root -remove _NET_WM_CM_S0 || true
+            exit 1
+          fi
+          xprop -root -remove _NET_WM_CM_S0
+
           # 4. Separate Honest SolidFallback Test under XRender Picom fallback profile
           picom --config system/skel/.config/picom/picom-fallback.conf \
             > artifacts/ci-screenshots/picom-fallback.log 2>&1 &
@@ -271,12 +364,18 @@ jobs:
             exit 1
           fi
           verify_compositor_live "$PICOM_PID"
+          {
+            echo "PICOM_ACTIVE_PROFILE=xrender-fallback"
+            echo "PICOM_PID=${PICOM_PID}"
+            "$TMP_CI_DIR/cm_owner"
+          } > artifacts/ci-screenshots/compositor-fallback-status.txt
 
           launch_and_wait_demo \
             artifacts/ci-screenshots/demo-solid-x11.txt \
             artifacts/ci-screenshots/xwininfo-solid.txt \
             artifacts/ci-screenshots/xprop-solid.txt \
             --theme dark --tier solid --inspect-x11
+          grep -q '^GIRI_GLASS_COMPOSITOR=true$' artifacts/ci-screenshots/demo-solid-x11.txt
           grep -q '^GIRI_GLASS_OPAQUE_FALLBACK=true$' artifacts/ci-screenshots/demo-solid-x11.txt
           grep -q '^GIRI_GLASS_WINDOW_ARGB=false$' artifacts/ci-screenshots/demo-solid-x11.txt
           verify_compositor_live "$PICOM_PID"
@@ -291,8 +390,13 @@ jobs:
           kill "$PICOM_PID"
           wait "$PICOM_PID" || true
           PICOM_PID=""
+          wait_for_compositor_release
 
           # 5. Mandatory GLX Full Glass Compositor & 32-bit ARGB Visual Verification
+          if "$TMP_CI_DIR/cm_owner" >/dev/null 2>&1; then
+            echo "ERROR: refusing to start GLX Picom while compositor selection is already owned" >&2
+            exit 1
+          fi
           picom --config system/skel/.config/picom/picom.conf \
             > artifacts/ci-screenshots/picom-glx.log 2>&1 &
           PICOM_PID=$!
@@ -305,7 +409,7 @@ jobs:
           {
             echo "PICOM_ACTIVE_PROFILE=glx-hd2000-safe"
             echo "PICOM_PID=${PICOM_PID}"
-            xprop -root _NET_WM_CM_S0
+            "$TMP_CI_DIR/cm_owner"
           } > artifacts/ci-screenshots/compositor-status.txt
 
           # Run live X11 GoogleTest requiring real 32-bit ARGB depth and bidirectional tier transitions
@@ -354,6 +458,23 @@ jobs:
           wait "$DEMO_PID" || true
           DEMO_PID=""
 
+          # Openbox-managed WM-decorated window verification capture
+          verify_compositor_live "$PICOM_PID"
+          launch_and_wait_demo \
+            artifacts/ci-screenshots/demo-openbox-decorated-x11.txt \
+            artifacts/ci-screenshots/xwininfo-openbox-decorated.txt \
+            artifacts/ci-screenshots/xprop-openbox-decorated.txt \
+            --theme dark --tier full --decorated --inspect-x11
+          grep -q '^GIRI_GLASS_OPAQUE_FALLBACK=true$' artifacts/ci-screenshots/demo-openbox-decorated-x11.txt
+          verify_compositor_live "$PICOM_PID"
+          scrot -z artifacts/ci-screenshots/04-openbox-decorated-window.png
+          verify_compositor_live "$PICOM_PID"
+          test -s artifacts/ci-screenshots/04-openbox-decorated-window.png
+          file artifacts/ci-screenshots/04-openbox-decorated-window.png | grep -qE 'PNG image data, 1920 x 1080,'
+          kill "$DEMO_PID"
+          wait "$DEMO_PID" || true
+          DEMO_PID=""
+
           # 6. Widget-rendering snapshots (QWidget::grab() geometry/layout checks; NOT compositor screenshots)
           for res in 800x600 1024x768 1280x720 1366x768 1920x1080; do
             w="${res%x*}"
@@ -366,6 +487,11 @@ jobs:
             test -s "artifacts/ci-screenshots/widget-grab-responsive-${res}.png"
             file "artifacts/ci-screenshots/widget-grab-responsive-${res}.png" | grep -qE "PNG image data, ${w} x ${h},"
           done
+
+          kill "$PICOM_PID"
+          wait "$PICOM_PID" || true
+          PICOM_PID=""
+          wait_for_compositor_release
 
       - name: Upload CI Verification Evidence Artifacts
         if: always()
