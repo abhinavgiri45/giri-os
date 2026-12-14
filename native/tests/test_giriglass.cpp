@@ -121,6 +121,7 @@ TEST(GiriGlassWidgetsTest, ExplicitLifecycleTransitionsAndArgbVerification) {
             EXPECT_EQ(rendered.width(), 800);
             EXPECT_FALSE(solidWin.windowHasRealArgbVisual());
             EXPECT_TRUE(solidWin.shouldRenderOpaqueFallback());
+            EXPECT_TRUE(solidWin.tierBadgeText().startsWith(QStringLiteral("SOLID FALLBACK")));
 
             // Transition Solid (initial 24-bit / offscreen) -> Full after native window creation:
             // must NEVER pretend real transparency when native window lacks ARGB depth 32.
@@ -128,14 +129,17 @@ TEST(GiriGlassWidgetsTest, ExplicitLifecycleTransitionsAndArgbVerification) {
             EXPECT_TRUE(solidWin.shouldRenderOpaqueFallback());
             if (mgr.compositorActive() && mgr.x11ScreenHasDepth32()) {
                 EXPECT_TRUE(solidWin.isGlassVisualDeferred());
+                EXPECT_EQ(solidWin.tierBadgeText(), QStringLiteral("OPAQUE FALLBACK (REOPEN FOR GLASS)"));
             } else {
                 EXPECT_FALSE(solidWin.isGlassVisualDeferred());
+                EXPECT_TRUE(solidWin.tierBadgeText().startsWith(QStringLiteral("SOLID FALLBACK")));
             }
 
             // Transition back to SolidFallback remains opaque cleanly.
             mgr.setManualTierOverride(GlassRenderTier::SolidFallback);
             EXPECT_TRUE(solidWin.shouldRenderOpaqueFallback());
             EXPECT_FALSE(solidWin.isGlassVisualDeferred());
+            EXPECT_TRUE(solidWin.tierBadgeText().startsWith(QStringLiteral("SOLID FALLBACK")));
 
             const QPixmap icon = icons::renderSymbolic(SymbolicIconId::HardwareCpu, QColor(0xF8, 0xFA, 0xFC), 24);
             EXPECT_FALSE(icon.isNull());
@@ -149,22 +153,36 @@ TEST(GiriGlassWidgetsTest, ExplicitLifecycleTransitionsAndArgbVerification) {
                 mgr.setManualTierOverride(GlassRenderTier::Full);
                 GlassWindow fullWin(QStringLiteral("Composited ARGB Window"), GlassLevel::Level2_Standard,
                                     WindowChromeMode::ClientGlassHeader);
+                int argbChangedSignals = 0;
+                QObject::connect(&fullWin, &GlassWindow::windowArgbStateChanged, [&argbChangedSignals]() {
+                    ++argbChangedSignals;
+                });
                 EXPECT_TRUE(fullWin.testAttribute(Qt::WA_TranslucentBackground));
+                EXPECT_TRUE(fullWin.tierBadgeText().startsWith(QStringLiteral("SOLID FALLBACK")));
                 fullWin.resize(800, 600);
                 fullWin.show();
                 QApplication::processEvents();
 
+                EXPECT_GE(argbChangedSignals, 1);
                 EXPECT_TRUE(fullWin.windowHasRealArgbVisual());
                 EXPECT_EQ(fullWin.actualX11Depth(), 32);
                 EXPECT_FALSE(fullWin.shouldRenderOpaqueFallback());
                 EXPECT_FALSE(fullWin.isGlassVisualDeferred());
+                EXPECT_EQ(fullWin.tierBadgeText(), QStringLiteral("FULL GLASS"));
 
-                // Bidirectional transition on native 32-bit ARGB window: Full -> SolidFallback -> Full.
+                // Verify Restrained HD 2000 tier badge updates live on ARGB window.
+                mgr.setManualTierOverride(GlassRenderTier::Restrained);
+                EXPECT_FALSE(fullWin.shouldRenderOpaqueFallback());
+                EXPECT_EQ(fullWin.tierBadgeText(), QStringLiteral("RESTRAINED HD2000"));
+
+                // Bidirectional transition on native 32-bit ARGB window: Restrained -> SolidFallback -> Full.
                 mgr.setManualTierOverride(GlassRenderTier::SolidFallback);
                 EXPECT_TRUE(fullWin.shouldRenderOpaqueFallback());
+                EXPECT_EQ(fullWin.tierBadgeText(), QStringLiteral("SOLID FALLBACK"));
                 mgr.setManualTierOverride(GlassRenderTier::Full);
                 EXPECT_FALSE(fullWin.shouldRenderOpaqueFallback());
                 EXPECT_FALSE(fullWin.isGlassVisualDeferred());
+                EXPECT_EQ(fullWin.tierBadgeText(), QStringLiteral("FULL GLASS"));
             }
         }  // All GlassWindow and GlassSurface widgets destroyed before explicit shutdown.
 

@@ -68,6 +68,8 @@ public:
         buildUi();
         refreshTelemetry();
 
+        connect(this, &GlassWindow::windowArgbStateChanged,
+                this, &GlassVerificationWindow::refreshTelemetry);
         connect(&GlassThemeManager::instance(), &GlassThemeManager::themeChanged,
                 this, &GlassVerificationWindow::refreshContrastAndIcons);
         refreshContrastAndIcons();
@@ -373,17 +375,24 @@ int main(int argc, char** argv) {
         QApplication::processEvents();
 
         if (parser.isSet(inspectOpt)) {
-            std::printf("GIRI_GLASS_WIN_ID=0x%llx\n", static_cast<unsigned long long>(win.winId()));
-            std::printf("GIRI_GLASS_SIZE=%dx%d\n", win.width(), win.height());
-            std::printf("GIRI_GLASS_COMPOSITOR=%s\n", mgr.compositorActive() ? "true" : "false");
-            std::printf("GIRI_GLASS_SCREEN_DEPTH32=%s\n", mgr.x11ScreenHasDepth32() ? "true" : "false");
-            std::printf("GIRI_GLASS_WINDOW_DEPTH=%d\n", win.actualX11Depth());
-            std::printf("GIRI_GLASS_WINDOW_ALPHA_BITS=%d\n", win.actualAlphaBits());
-            std::printf("GIRI_GLASS_WINDOW_ARGB=%s\n", win.windowHasRealArgbVisual() ? "true" : "false");
-            std::printf("GIRI_GLASS_OPAQUE_FALLBACK=%s\n", win.shouldRenderOpaqueFallback() ? "true" : "false");
-            std::printf("GIRI_GLASS_VISUAL_DEFERRED=%s\n", win.isGlassVisualDeferred() ? "true" : "false");
-            std::printf("GIRI_GLASS_EFFECTIVE_TIER=%s\n", qPrintable(tokens::tierDisplayName(mgr.effectiveTier())));
-            std::fflush(stdout);
+            // Wait until post-show Expose/paint and initial 140ms fade-in complete before reporting ready.
+            QTimer::singleShot(250, &win, [&win, &mgr]() {
+                win.update();
+                QApplication::processEvents();
+                std::printf("GIRI_GLASS_WIN_ID=0x%llx\n", static_cast<unsigned long long>(win.winId()));
+                std::printf("GIRI_GLASS_SIZE=%dx%d\n", win.width(), win.height());
+                std::printf("GIRI_GLASS_COMPOSITOR=%s\n", mgr.compositorActive() ? "true" : "false");
+                std::printf("GIRI_GLASS_SCREEN_DEPTH32=%s\n", mgr.x11ScreenHasDepth32() ? "true" : "false");
+                std::printf("GIRI_GLASS_WINDOW_DEPTH=%d\n", win.actualX11Depth());
+                std::printf("GIRI_GLASS_WINDOW_ALPHA_BITS=%d\n", win.actualAlphaBits());
+                std::printf("GIRI_GLASS_WINDOW_ARGB=%s\n", win.windowHasRealArgbVisual() ? "true" : "false");
+                std::printf("GIRI_GLASS_OPAQUE_FALLBACK=%s\n", win.shouldRenderOpaqueFallback() ? "true" : "false");
+                std::printf("GIRI_GLASS_VISUAL_DEFERRED=%s\n", win.isGlassVisualDeferred() ? "true" : "false");
+                std::printf("GIRI_GLASS_BADGE=%s\n", qPrintable(win.tierBadgeText()));
+                std::printf("GIRI_GLASS_EFFECTIVE_TIER=%s\n", qPrintable(tokens::tierDisplayName(mgr.effectiveTier())));
+                std::printf("GIRI_GLASS_READY=true\n");
+                std::fflush(stdout);
+            });
         }
 
         const QString snapshotPath = parser.value(snapshotOpt);

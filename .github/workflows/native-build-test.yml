@@ -12,6 +12,7 @@ on:
       - 'system/skel/.config/dunst/dunstrc'
       - 'system/skel/.config/gtk-3.0/gtk.css'
       - 'system/skel/.themes/Giri-Elegance/openbox-3/themerc'
+      - 'desktop/giri-space/session/giri-session'
       - '.github/workflows/native-build-test.yml'
   pull_request:
     paths:
@@ -21,6 +22,7 @@ on:
       - 'system/skel/.config/dunst/dunstrc'
       - 'system/skel/.config/gtk-3.0/gtk.css'
       - 'system/skel/.themes/Giri-Elegance/openbox-3/themerc'
+      - 'desktop/giri-space/session/giri-session'
       - '.github/workflows/native-build-test.yml'
   workflow_dispatch:
 
@@ -58,7 +60,9 @@ jobs:
           ctest --test-dir build-native --output-on-failure --verbose
 
       - name: Run ASan/UBSan Build & Pure C17 Library Leak Check
+        shell: bash
         run: |
+          set -euo pipefail
           cmake -S . -B build-san -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug \
             -DGIRI_BUILD_GLASS=OFF \
@@ -66,7 +70,26 @@ jobs:
             -DGIRI_WARNINGS_AS_ERRORS=ON \
             -DGIRI_ENABLE_SANITIZERS=ON
           cmake --build build-san --parallel
-          ctest --test-dir build-san --output-on-failure --verbose
+
+          echo "Kernel: $(uname -r) | arch: $(uname -m) | GCC: $(gcc -dumpversion)"
+          echo "Host vm.mmap_rnd_bits: $(cat /proc/sys/vm/mmap_rnd_bits 2>/dev/null || echo unavailable)"
+
+          RUN_PREFIX=""
+          if setarch "$(uname -m)" -R true >/dev/null 2>&1; then
+            RUN_PREFIX="setarch $(uname -m) -R"
+            echo "ASLR disabled per-process for ASan shadow compatibility ($RUN_PREFIX)"
+          else
+            echo "setarch -R unavailable under container seccomp; running directly"
+          fi
+
+          export ASAN_OPTIONS="detect_leaks=1:abort_on_error=1:print_stats=0"
+          export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
+
+          for iter in 1 2 3; do
+            echo "=== ASan/UBSan CTest iteration ${iter}/3 ==="
+            $RUN_PREFIX ctest --test-dir build-san --output-on-failure --timeout 5 \
+              --test-output-size-failed 65536 --test-output-size-passed 8192
+          done
 
       - name: Execute & Structurally Validate giri-hw-native JSON Output
         run: |
@@ -99,7 +122,8 @@ jobs:
             libsystemd-dev libpulse-dev libx11-dev libxrandr-dev libxcb1-dev \
             libvulkan-dev libgl1-mesa-dri mesa-utils \
             xvfb openbox picom dunst dbus-daemon dbus-bin \
-            x11-utils x11-xserver-utils scrot procps file
+            x11-utils x11-xserver-utils scrot procps file \
+            python3-tk python3-pil python3-pil.imagetk xdotool
 
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -121,13 +145,14 @@ jobs:
           TMP_CI_DIR="$(mktemp -d)"
 
           DEMO_PID=""
+          SHELL_PID=""
           PICOM_PID=""
           BACKDROP_PID=""
           OB_PID=""
           XVFB_PID=""
 
           cleanup() {
-            for pid in "$DEMO_PID" "$PICOM_PID" "$BACKDROP_PID" "$OB_PID" "$XVFB_PID"; do
+            for pid in "$SHELL_PID" "$DEMO_PID" "$PICOM_PID" "$BACKDROP_PID" "$OB_PID" "$XVFB_PID"; do
               if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
                 kill "$pid" 2>/dev/null || true
                 wait "$pid" 2>/dev/null || true
@@ -288,6 +313,34 @@ jobs:
           EOF
           gcc -std=c17 -Wall -Wextra -Wpedantic -Werror "$TMP_CI_DIR/desktop_backdrop.c" -lX11 -o "$TMP_CI_DIR/desktop_backdrop"
 
+          cat << 'EOF' > "$TMP_CI_DIR/x11_win_ctrl.c"
+          #include <X11/Xlib.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+
+          int main(int argc, char **argv) {
+              if (argc != 6) {
+                  fprintf(stderr, "Usage: x11_win_ctrl <win_hex> <x> <y> <w> <h>\n");
+                  return 2;
+              }
+              Window w = (Window)strtoul(argv[1], NULL, 0);
+              int x = atoi(argv[2]);
+              int y = atoi(argv[3]);
+              unsigned int width = (unsigned int)atoi(argv[4]);
+              unsigned int height = (unsigned int)atoi(argv[5]);
+              Display *dpy = XOpenDisplay(NULL);
+              if (!dpy || w == 0 || width < 100 || height < 100) {
+                  if (dpy) XCloseDisplay(dpy);
+                  return 1;
+              }
+              XMoveResizeWindow(dpy, w, x, y, width, height);
+              XSync(dpy, False);
+              XCloseDisplay(dpy);
+              return 0;
+          }
+          EOF
+          gcc -std=c17 -Wall -Wextra -Wpedantic -Werror "$TMP_CI_DIR/x11_win_ctrl.c" -lX11 -o "$TMP_CI_DIR/x11_win_ctrl"
+
           mkdir -p "$TMP_CI_DIR/pngcheck"
           cat << 'EOF' > "$TMP_CI_DIR/pngcheck/CMakeLists.txt"
           cmake_minimum_required(VERSION 3.20)
@@ -306,7 +359,7 @@ jobs:
 
           int main(int argc, char** argv) {
               if (argc < 7) {
-                  std::fprintf(stderr, "Usage: verify_png_visual <png> <rx> <ry> <rw> <rh> <min_colors> [min_nonblack_pct]\n");
+                  std::fprintf(stderr, "Usage: verify_png_visual <png> <rx> <ry> <rw> <rh> <min_colors> [min_nonblack_pct] [baseline_png] [min_diff_pct] [min_mean_luma]\n");
                   return 2;
               }
               QImage img(QString::fromUtf8(argv[1]));
@@ -320,35 +373,59 @@ jobs:
               const int rh = std::atoi(argv[5]);
               const int minColors = std::atoi(argv[6]);
               const double minNonBlackPct = (argc >= 8) ? std::atof(argv[7]) : 10.0;
+              QImage baseline;
+              const double minDiffPct = (argc >= 10) ? std::atof(argv[9]) : 0.0;
+              const double minMeanLuma = (argc >= 11) ? std::atof(argv[10]) : -1.0;
+              if (argc >= 9) {
+                  baseline.load(QString::fromUtf8(argv[8]));
+                  if (baseline.isNull() || baseline.size() != img.size()) {
+                      std::fprintf(stderr, "ERROR: invalid baseline PNG %s\n", argv[8]);
+                      return 1;
+                  }
+              }
 
               int total = 0;
               int nonBlack = 0;
+              int diffCount = 0;
+              double sumLuma = 0.0;
               std::unordered_set<unsigned int> distinct;
               for (int y = ry; y < ry + rh && y < img.height(); y += 4) {
                   for (int x = rx; x < rx + rw && x < img.width(); x += 4) {
                       const QRgb p = img.pixel(x, y);
                       const int r = qRed(p), g = qGreen(p), b = qBlue(p);
                       ++total;
+                      sumLuma += (0.2126 * r + 0.7152 * g + 0.0722 * b);
                       if (r > 8 || g > 8 || b > 8) {
                           ++nonBlack;
                       }
                       distinct.insert(((r >> 2) << 16) | ((g >> 2) << 8) | (b >> 2));
+                      if (!baseline.isNull()) {
+                          const QRgb bp = baseline.pixel(x, y);
+                          const int d = std::abs(r - qRed(bp)) + std::abs(g - qGreen(bp)) + std::abs(b - qBlue(bp));
+                          if (d >= 12) {
+                              ++diffCount;
+                          }
+                      }
                   }
               }
               const double pct = (total > 0) ? (100.0 * nonBlack / total) : 0.0;
+              const double diffPct = (total > 0) ? (100.0 * diffCount / total) : 0.0;
+              const double meanLuma = (total > 0) ? (sumLuma / total) : 0.0;
               const QRgb bg = img.pixel(16, 16);
-              const QRgb hdr = img.pixel(400, 170);
-              const QRgb l1 = img.pixel(450, 310);
-              const QRgb l4 = img.pixel(1100, 420);
-              std::printf("PNG_CHECK file=%s rect=%dx%d+%d+%d samples=%d nonblack_pct=%.1f distinct=%zu bg=#%02X%02X%02X hdr=#%02X%02X%02X l1=#%02X%02X%02X l4=#%02X%02X%02X\n",
-                          argv[1], rw, rh, rx, ry, total, pct, distinct.size(),
+              const QRgb hdr = img.pixel(rx + rw / 4, ry + 16);
+              const QRgb l1 = img.pixel(rx + rw / 4, ry + rh / 4);
+              const QRgb l4 = img.pixel(rx + (3 * rw) / 4, ry + rh / 2);
+              std::printf("PNG_CHECK file=%s rect=%dx%d+%d+%d samples=%d nonblack_pct=%.1f diff_pct=%.1f mean_luma=%.1f distinct=%zu bg=#%02X%02X%02X hdr=#%02X%02X%02X l1=#%02X%02X%02X l4=#%02X%02X%02X\n",
+                          argv[1], rw, rh, rx, ry, total, pct, diffPct, meanLuma, distinct.size(),
                           qRed(bg), qGreen(bg), qBlue(bg),
                           qRed(hdr), qGreen(hdr), qBlue(hdr),
                           qRed(l1), qGreen(l1), qBlue(l1),
                           qRed(l4), qGreen(l4), qBlue(l4));
-              if (static_cast<int>(distinct.size()) < minColors || pct < minNonBlackPct) {
-                  std::fprintf(stderr, "ERROR: visual check failed for %s (nonblack=%.1f%% < %.1f%% or distinct=%zu < %d)\n",
-                               argv[1], pct, minNonBlackPct, distinct.size(), minColors);
+              if (static_cast<int>(distinct.size()) < minColors || pct < minNonBlackPct ||
+                  (!baseline.isNull() && diffPct < minDiffPct) ||
+                  (minMeanLuma >= 0.0 && meanLuma < minMeanLuma)) {
+                  std::fprintf(stderr, "ERROR: visual check failed for %s (nonblack=%.1f%% < %.1f%% or diff=%.1f%% < %.1f%% or luma=%.1f < %.1f or distinct=%zu < %d)\n",
+                               argv[1], pct, minNonBlackPct, diffPct, minDiffPct, meanLuma, minMeanLuma, distinct.size(), minColors);
                   return 1;
               }
               return 0;
@@ -404,26 +481,28 @@ jobs:
                 return 1
               fi
               wid="$(sed -n 's/^GIRI_GLASS_WIN_ID=//p' "$log_file" | head -n1)"
-              if [ -n "$wid" ]; then
+              if [ -n "$wid" ] && grep -q '^GIRI_GLASS_READY=true$' "$log_file" 2>/dev/null; then
                 break
               fi
-              sleep 0.2
+              sleep 0.1
             done
             test -n "$wid"
+            grep -q '^GIRI_GLASS_READY=true$' "$log_file"
+            DEMO_WID="$wid"
             kill -0 "$DEMO_PID"
             xwininfo -id "$wid" > "$wininfo_file"
             for _ in $(seq 1 15); do
               if grep -q 'Map State: IsViewable' "$wininfo_file"; then
                 break
               fi
-              sleep 0.2
+              sleep 0.1
               xwininfo -id "$wid" > "$wininfo_file"
             done
             grep -q 'Map State: IsViewable' "$wininfo_file"
             xprop -id "$wid" > "$xprop_file"
             grep -qE 'WM_NAME|_NET_WM_NAME' "$xprop_file"
-            # Allow Qt6 BackingStore initial Expose paint and Picom fade-in (~102ms) to settle before capture
-            sleep 0.5
+            # Allow Picom damage-rebind and compositor frame flush to settle before scrot capture
+            sleep 0.4
           }
 
           # 1. Start Xvfb with Composite & RENDER and wait until display responds
@@ -553,12 +632,13 @@ jobs:
           grep -q '^GIRI_GLASS_COMPOSITOR=true$' artifacts/ci-screenshots/demo-solid-x11.txt
           grep -q '^GIRI_GLASS_OPAQUE_FALLBACK=true$' artifacts/ci-screenshots/demo-solid-x11.txt
           grep -q '^GIRI_GLASS_WINDOW_ARGB=false$' artifacts/ci-screenshots/demo-solid-x11.txt
+          grep -q '^GIRI_GLASS_BADGE=SOLID FALLBACK$' artifacts/ci-screenshots/demo-solid-x11.txt
           verify_compositor_live "$PICOM_PID"
           scrot -z artifacts/ci-screenshots/03-compositor-solid-fallback.png
           verify_compositor_live "$PICOM_PID"
           test -s artifacts/ci-screenshots/03-compositor-solid-fallback.png
           file artifacts/ci-screenshots/03-compositor-solid-fallback.png | grep -qE 'PNG image data, 1920 x 1080,'
-          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/03-compositor-solid-fallback.png 330 170 1260 740 8 10.0
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/03-compositor-solid-fallback.png 330 170 1260 740 8 10.0 artifacts/ci-screenshots/00-desktop-openbox-root.png 40.0
           kill "$DEMO_PID"
           wait "$DEMO_PID" || true
           DEMO_PID=""
@@ -609,6 +689,7 @@ jobs:
           grep -q '^GIRI_GLASS_WINDOW_ARGB=true$' artifacts/ci-screenshots/demo-glx-dark-x11.txt
           grep -q '^GIRI_GLASS_WINDOW_DEPTH=32$' artifacts/ci-screenshots/demo-glx-dark-x11.txt
           grep -q '^GIRI_GLASS_OPAQUE_FALLBACK=false$' artifacts/ci-screenshots/demo-glx-dark-x11.txt
+          grep -q '^GIRI_GLASS_BADGE=FULL GLASS$' artifacts/ci-screenshots/demo-glx-dark-x11.txt
           grep -qE 'Depth:[[:space:]]*32' artifacts/ci-screenshots/xwininfo-glx-dark.txt
           ps -p "$DEMO_PID" -o pid=,rss=,vsz=,comm= > artifacts/ci-screenshots/demo-rss.txt
           test -s artifacts/ci-screenshots/demo-rss.txt
@@ -617,7 +698,19 @@ jobs:
           verify_compositor_live "$PICOM_PID"
           test -s artifacts/ci-screenshots/01-compositor-glx-glass-dark.png
           file artifacts/ci-screenshots/01-compositor-glx-glass-dark.png | grep -qE 'PNG image data, 1920 x 1080,'
-          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/01-compositor-glx-glass-dark.png 330 170 1260 740 8 10.0
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/01-compositor-glx-glass-dark.png 330 170 1260 740 8 10.0 artifacts/ci-screenshots/00-desktop-openbox-root.png 40.0
+          # Live window move + resize repaint verification under active GLX compositor
+          "$TMP_CI_DIR/x11_win_ctrl" "$DEMO_WID" 120 80 960 640
+          sleep 0.5
+          xwininfo -id "$DEMO_WID" > artifacts/ci-screenshots/xwininfo-glx-resized.txt
+          grep -q 'Width: 960' artifacts/ci-screenshots/xwininfo-glx-resized.txt
+          grep -q 'Height: 640' artifacts/ci-screenshots/xwininfo-glx-resized.txt
+          verify_compositor_live "$PICOM_PID"
+          scrot -z artifacts/ci-screenshots/06-compositor-glx-resize-move.png
+          test -s artifacts/ci-screenshots/06-compositor-glx-resize-move.png
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/06-compositor-glx-resize-move.png 140 100 920 600 8 10.0 artifacts/ci-screenshots/00-desktop-openbox-root.png 40.0
+          # Also confirm newly occupied moved region differs from pre-move capture 01
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/06-compositor-glx-resize-move.png 140 100 160 160 8 10.0 artifacts/ci-screenshots/01-compositor-glx-glass-dark.png 40.0
           kill "$DEMO_PID"
           wait "$DEMO_PID" || true
           DEMO_PID=""
@@ -632,12 +725,13 @@ jobs:
           grep -q '^GIRI_GLASS_WINDOW_ARGB=true$' artifacts/ci-screenshots/demo-glx-light-x11.txt
           grep -q '^GIRI_GLASS_WINDOW_DEPTH=32$' artifacts/ci-screenshots/demo-glx-light-x11.txt
           grep -q '^GIRI_GLASS_OPAQUE_FALLBACK=false$' artifacts/ci-screenshots/demo-glx-light-x11.txt
+          grep -q '^GIRI_GLASS_BADGE=FULL GLASS$' artifacts/ci-screenshots/demo-glx-light-x11.txt
           verify_compositor_live "$PICOM_PID"
           scrot -z artifacts/ci-screenshots/02-compositor-glx-glass-light.png
           verify_compositor_live "$PICOM_PID"
           test -s artifacts/ci-screenshots/02-compositor-glx-glass-light.png
           file artifacts/ci-screenshots/02-compositor-glx-glass-light.png | grep -qE 'PNG image data, 1920 x 1080,'
-          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/02-compositor-glx-glass-light.png 330 170 1260 740 8 10.0
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/02-compositor-glx-glass-light.png 330 170 1260 740 8 10.0 artifacts/ci-screenshots/00-desktop-openbox-root.png 40.0 120.0
           kill "$DEMO_PID"
           wait "$DEMO_PID" || true
           DEMO_PID=""
@@ -655,7 +749,7 @@ jobs:
           verify_compositor_live "$PICOM_PID"
           test -s artifacts/ci-screenshots/04-openbox-decorated-window.png
           file artifacts/ci-screenshots/04-openbox-decorated-window.png | grep -qE 'PNG image data, 1920 x 1080,'
-          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/04-openbox-decorated-window.png 330 170 1260 740 8 10.0
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/04-openbox-decorated-window.png 330 170 1260 740 8 10.0 artifacts/ci-screenshots/00-desktop-openbox-root.png 40.0
           kill "$DEMO_PID"
           wait "$DEMO_PID" || true
           DEMO_PID=""
@@ -712,12 +806,105 @@ jobs:
           grep -q '^GIRI_GLASS_WINDOW_ARGB=true$' artifacts/ci-screenshots/demo-glx-modern-x11.txt
           grep -q '^GIRI_GLASS_WINDOW_DEPTH=32$' artifacts/ci-screenshots/demo-glx-modern-x11.txt
           grep -q '^GIRI_GLASS_OPAQUE_FALLBACK=false$' artifacts/ci-screenshots/demo-glx-modern-x11.txt
+          grep -q '^GIRI_GLASS_BADGE=FULL GLASS$' artifacts/ci-screenshots/demo-glx-modern-x11.txt
           verify_compositor_live "$PICOM_PID"
           scrot -z artifacts/ci-screenshots/05-compositor-glx-modern-dark.png
           verify_compositor_live "$PICOM_PID"
           test -s artifacts/ci-screenshots/05-compositor-glx-modern-dark.png
           file artifacts/ci-screenshots/05-compositor-glx-modern-dark.png | grep -qE 'PNG image data, 1920 x 1080,'
-          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/05-compositor-glx-modern-dark.png 330 170 1260 740 8 10.0
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/05-compositor-glx-modern-dark.png 330 170 1260 740 8 10.0 artifacts/ci-screenshots/00-desktop-openbox-root.png 40.0
+          kill "$DEMO_PID"
+          wait "$DEMO_PID" || true
+          DEMO_PID=""
+
+          # 8. Giri Space Dock & Launcher Visual Verification under GLX Modern Compositor
+          verify_compositor_live "$PICOM_PID"
+          python3 desktop/giri-space/shell/giri_space.py --profile modern > artifacts/ci-screenshots/giri-space.log 2>&1 &
+          SHELL_PID=$!
+          SHELL_WID=""
+          for _ in $(seq 1 40); do
+            if ! kill -0 "$SHELL_PID" 2>/dev/null; then
+              echo "ERROR: giri_space.py terminated unexpectedly" >&2
+              cat artifacts/ci-screenshots/giri-space.log >&2
+              exit 1
+            fi
+            SHELL_WID="$(xdotool search --name "Giri Space" 2>/dev/null | head -n1 || true)"
+            if [ -n "$SHELL_WID" ] && xwininfo -id "$SHELL_WID" 2>/dev/null | grep -q 'Map State: IsViewable'; then
+              break
+            fi
+            sleep 0.2
+          done
+          test -n "$SHELL_WID"
+          sleep 0.6
+          scrot -z artifacts/ci-screenshots/08-desktop-shell-dock.png
+          test -s artifacts/ci-screenshots/08-desktop-shell-dock.png
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/08-desktop-shell-dock.png 740 1014 440 46 8 20.0
+
+          # Open Launcher via topbar GIRI button and capture layered overlay
+          xdotool windowactivate --sync "$SHELL_WID" 2>/dev/null || true
+          sleep 0.2
+          xdotool mousemove 45 19 click 1
+          sleep 0.5
+          scrot -z artifacts/ci-screenshots/09-desktop-shell-launcher.png
+          test -s artifacts/ci-screenshots/09-desktop-shell-launcher.png
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/09-desktop-shell-launcher.png 20 56 396 492 12 15.0 artifacts/ci-screenshots/08-desktop-shell-dock.png 20.0
+
+          kill "$SHELL_PID"
+          wait "$SHELL_PID" || true
+          SHELL_PID=""
+
+          kill "$PICOM_PID"
+          wait "$PICOM_PID" || true
+          PICOM_PID=""
+          wait_for_compositor_release
+
+          # 9. Desktop Session Compositor Startup & GLX -> XRender Recovery Verification (giri-session)
+          mkdir -p "$TMP_CI_DIR/fakebin"
+          cat << 'EOF' > "$TMP_CI_DIR/fakebin/picom"
+          #!/bin/sh
+          for arg in "$@"; do
+            case "$arg" in
+              --experimental-backends|*picom-modern.conf|*picom.conf)
+                echo "FATAL ERROR: simulated GLX failure for recovery validation" >&2
+                exit 1
+                ;;
+            esac
+          done
+          exec /usr/bin/picom "$@"
+          EOF
+          chmod +x "$TMP_CI_DIR/fakebin/picom"
+
+          SESSION_OUT="$(PATH="$TMP_CI_DIR/fakebin:$PATH" XDG_DATA_HOME="$TMP_CI_DIR/xdg-data" GIRI_SESSION_COMPOSITOR_ONLY=1 sh desktop/giri-space/session/giri-session --profile modern)"
+          echo "$SESSION_OUT"
+          cp "$TMP_CI_DIR/xdg-data/giri/logs/session.log" artifacts/ci-screenshots/giri-session-recovery.log
+          PICOM_PID="$(printf '%s\n' "$SESSION_OUT" | sed -n 's/^GIRI_SESSION_PICOM_PID=//p' | head -n1)"
+          test -n "$PICOM_PID"
+          verify_compositor_live "$PICOM_PID"
+          grep -q 'xrender-fallback' artifacts/ci-screenshots/giri-session-recovery.log
+          {
+            echo "PICOM_ACTIVE_PROFILE=session-glx-to-xrender-recovery"
+            echo "PICOM_PID=${PICOM_PID}"
+            "$TMP_CI_DIR/cm_owner"
+          } > artifacts/ci-screenshots/compositor-recovery-status.txt
+
+          # Verify duplicate compositor guard leaves existing owner untouched
+          DUP_OUT="$(XDG_DATA_HOME="$TMP_CI_DIR/xdg-data" GIRI_SESSION_COMPOSITOR_ONLY=1 sh desktop/giri-space/session/giri-session --profile modern)"
+          echo "$DUP_OUT"
+          test -z "$(printf '%s\n' "$DUP_OUT" | sed -n 's/^GIRI_SESSION_PICOM_PID=//p')"
+          verify_compositor_live "$PICOM_PID"
+
+          launch_and_wait_demo \
+            artifacts/ci-screenshots/demo-recovery-x11.txt \
+            artifacts/ci-screenshots/xwininfo-recovery.txt \
+            artifacts/ci-screenshots/xprop-recovery.txt \
+            --theme dark --tier auto --inspect-x11
+          grep -q '^GIRI_GLASS_COMPOSITOR=true$' artifacts/ci-screenshots/demo-recovery-x11.txt
+          grep -q '^GIRI_GLASS_OPAQUE_FALLBACK=true$' artifacts/ci-screenshots/demo-recovery-x11.txt
+          grep -q '^GIRI_GLASS_WINDOW_ARGB=false$' artifacts/ci-screenshots/demo-recovery-x11.txt
+          verify_compositor_live "$PICOM_PID"
+          scrot -z artifacts/ci-screenshots/07-compositor-recovery-fallback.png
+          test -s artifacts/ci-screenshots/07-compositor-recovery-fallback.png
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/07-compositor-recovery-fallback.png 330 170 1260 740 8 10.0 artifacts/ci-screenshots/00-desktop-openbox-root.png 40.0
           kill "$DEMO_PID"
           wait "$DEMO_PID" || true
           DEMO_PID=""

@@ -130,10 +130,17 @@ void GlassWindow::setBackingLevel(GlassLevel level) {
         return;
     }
     m_backingLevel = level;
-    updateWindowArgbState();
+    const bool argbChanged = updateWindowArgbState();
     updateChromeColors();
     syncCompositorProperties();
+    if (argbChanged) {
+        emit windowArgbStateChanged();
+    }
     update();
+}
+
+QString GlassWindow::tierBadgeText() const {
+    return m_tierBadge ? m_tierBadge->text() : QString();
 }
 
 bool GlassWindow::shouldRenderOpaqueFallback() const noexcept {
@@ -173,13 +180,22 @@ void GlassWindow::toggleMaximizeRestore() {
 }
 
 void GlassWindow::handleThemeChanged() {
-    updateWindowArgbState();
+    const bool argbChanged = updateWindowArgbState();
     updateChromeColors();
     syncCompositorProperties();
+    if (argbChanged) {
+        emit windowArgbStateChanged();
+    }
     update();
 }
 
-void GlassWindow::updateWindowArgbState() {
+bool GlassWindow::updateWindowArgbState() {
+    const bool prevWants = m_wantsTranslucentBg;
+    const bool prevVerified = m_verifiedWindowArgb;
+    const bool prevDeferred = m_visualChangeDeferred;
+    const int prevDepth = m_actualX11Depth;
+    const int prevAlpha = m_actualAlphaBits;
+
     m_wantsTranslucentBg = computeDesiredTranslucent();
 
     if (!testAttribute(Qt::WA_WState_Created)) {
@@ -188,16 +204,21 @@ void GlassWindow::updateWindowArgbState() {
         m_visualChangeDeferred = false;
         m_actualX11Depth = 0;
         m_actualAlphaBits = 0;
-        return;
+    } else {
+        // Native X11 window visual/depth is fixed at creation time; re-probe actual window state.
+        m_verifiedWindowArgb = GlassThemeManager::probeWindowArgbVisual(
+            this, &m_actualX11Depth, &m_actualAlphaBits);
+
+        // If user promoted to Full/Restrained Glass after native creation on a 24-bit opaque visual,
+        // defer safely to opaque rendering rather than recreating the native X11 window mid-session.
+        m_visualChangeDeferred = m_wantsTranslucentBg && !m_verifiedWindowArgb;
     }
 
-    // Native X11 window visual/depth is fixed at creation time; re-probe actual window state.
-    m_verifiedWindowArgb = GlassThemeManager::probeWindowArgbVisual(
-        this, &m_actualX11Depth, &m_actualAlphaBits);
-
-    // If user promoted to Full/Restrained Glass after native creation on a 24-bit opaque visual,
-    // defer safely to opaque rendering rather than recreating the native X11 window mid-session.
-    m_visualChangeDeferred = m_wantsTranslucentBg && !m_verifiedWindowArgb;
+    return (m_wantsTranslucentBg != prevWants) ||
+           (m_verifiedWindowArgb != prevVerified) ||
+           (m_visualChangeDeferred != prevDeferred) ||
+           (m_actualX11Depth != prevDepth) ||
+           (m_actualAlphaBits != prevAlpha);
 }
 
 void GlassWindow::updateChromeColors() {
@@ -315,8 +336,12 @@ void GlassWindow::syncCompositorProperties() {
 
 void GlassWindow::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
-    updateWindowArgbState();
+    const bool argbChanged = updateWindowArgbState();
+    updateChromeColors();
     syncCompositorProperties();
+    if (argbChanged) {
+        emit windowArgbStateChanged();
+    }
 
     if (!m_firstShowDone) {
         m_firstShowDone = true;

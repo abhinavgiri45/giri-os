@@ -193,6 +193,29 @@ class TestGraphicsAndBootStabilization(unittest.TestCase):
         self.assertIn("plymouth --quit", content)
         self.assertIn("giri_space.py", content)
 
+    def test_10b_giri_session_compositor_policy_and_exit_propagation(self):
+        session_path = os.path.join(ROOT_DIR, "desktop", "giri-space", "session", "giri-session")
+        with open(session_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        # Modern uses GLX profiles with fallback to picom-fallback.conf (XRender)
+        self.assertIn("picom-modern.conf", content)
+        self.assertIn("picom.conf", content)
+        self.assertIn("picom-fallback.conf", content)
+        self.assertIn("--experimental-backends", content)
+
+        # Intel legacy (HD 2000) must default to XRender until physical GLX/crocus is validated
+        intel_block = re.search(r"intel_legacy\)(.*?);;", content, re.DOTALL)
+        self.assertIsNotNone(intel_block)
+        self.assertNotIn("try_start_picom", intel_block.group(1))
+        self.assertNotIn("picom.conf", intel_block.group(1))
+        self.assertNotIn("picom-modern.conf", intel_block.group(1))
+        self.assertIn("xrender", intel_block.group(1).lower())
+
+        # Recovery disables compositor and shell launch must preserve non-zero crash codes directly
+        self.assertIn('if [ "$PROFILE" = "recovery" ]; then', content)
+        self.assertNotIn('| tee -a "$SESSION_LOG"', content)
+
     def test_11_desktop_dependency_availability(self):
         desktop_list_path = os.path.join(ROOT_DIR, "build", "live-build", "config", "package-lists", "giri-desktop.list.chroot")
         with open(desktop_list_path, "r", encoding="utf-8") as f:

@@ -9,12 +9,19 @@
 # Automatically adapts to Intel HD 2000, VirtualBox, and Modern GPUs.
 # ====================================================================
 
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
 PROFILE="classic"
 if [ "$1" = "--profile" ] && [ -n "$2" ]; then
     PROFILE="$2"
 else
     # Automatically query universal graphics detector
-    if command -v giri-hw >/dev/null 2>&1; then
+    if command -v giri-hw-native >/dev/null 2>&1; then
+        GFX_PROF=$(giri-hw-native --graphics-profile 2>/dev/null || true)
+        if [ -n "$GFX_PROF" ]; then
+            PROFILE="$GFX_PROF"
+        fi
+    elif command -v giri-hw >/dev/null 2>&1; then
         GFX_PROF=$(giri-hw --graphics-profile 2>/dev/null || true)
         if [ -n "$GFX_PROF" ]; then
             PROFILE="$GFX_PROF"
@@ -27,6 +34,190 @@ else
     fi
 fi
 
+# Ensure diagnostic log directory exists early so compositor decisions are recorded
+LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/giri/logs"
+mkdir -p "$LOG_DIR"
+SESSION_LOG="$LOG_DIR/session.log"
+PICOM_LOG="$LOG_DIR/picom.log"
+PICOM_PID=""
+
+log_session() {
+    printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1" >> "$SESSION_LOG"
+}
+
+resolve_picom_conf() {
+    conf_name="$1"
+    for candidate in \
+        "${XDG_CONFIG_HOME:-$HOME/.config}/picom/$conf_name" \
+        "/etc/skel/.config/picom/$conf_name" \
+        "/etc/xdg/picom/$conf_name" \
+        "$SCRIPT_DIR/../../../system/skel/.config/picom/$conf_name"
+    do
+        if [ -f "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+compositor_selection_owned() {
+    if [ -z "${DISPLAY:-}" ]; then
+        return 1
+    fi
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - << 'PY' >/dev/null 2>&1
+import ctypes
+import ctypes.util
+import sys
+
+lib_name = ctypes.util.find_library("X11") or "libX11.so.6"
+try:
+    x11 = ctypes.cdll.LoadLibrary(lib_name)
+except OSError:
+    sys.exit(2)
+
+x11.XOpenDisplay.restype = ctypes.c_void_p
+x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+x11.XDefaultScreen.restype = ctypes.c_int
+x11.XDefaultScreen.argtypes = [ctypes.c_void_p]
+x11.XInternAtom.restype = ctypes.c_ulong
+x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+x11.XGetSelectionOwner.restype = ctypes.c_ulong
+x11.XGetSelectionOwner.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+
+dpy = x11.XOpenDisplay(None)
+if not dpy:
+    sys.exit(1)
+try:
+    scr = x11.XDefaultScreen(dpy)
+    atom_name = f"_NET_WM_CM_S{scr}".encode("ascii")
+    atom = x11.XInternAtom(dpy, atom_name, 1)
+    if atom == 0:
+        sys.exit(1)
+    owner = x11.XGetSelectionOwner(dpy, atom)
+    sys.exit(0 if owner != 0 else 1)
+finally:
+    x11.XCloseDisplay(dpy)
+PY
+        rc=$?
+        if [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; then
+            return "$rc"
+        fi
+    fi
+    pgrep -x picom >/dev/null 2>&1
+}
+
+wait_for_cm_selection() {
+    target_pid="$1"
+    i=0
+    while [ "$i" -lt 25 ]; do
+        if ! kill -0 "$target_pid" 2>/dev/null; then
+            return 1
+        fi
+        if grep -qE 'Dual-kawase blur is not implemented|FATAL ERROR|Failed to initialize backend' "$PICOM_LOG" 2>/dev/null; then
+            return 1
+        fi
+        if compositor_selection_owned; then
+            return 0
+        fi
+        sleep 0.1
+        i=$((i + 1))
+    done
+    return 1
+}
+
+try_start_picom() {
+    mode_label="$1"
+    conf_path="$2"
+    extra_flag="$3"
+
+    if [ ! -f "$conf_path" ]; then
+        log_session "Compositor config not found for $mode_label: $conf_path"
+        return 1
+    fi
+
+    : > "$PICOM_LOG"
+    if [ -n "$extra_flag" ]; then
+        picom "$extra_flag" --config "$conf_path" >> "$PICOM_LOG" 2>&1 &
+    else
+        picom --config "$conf_path" >> "$PICOM_LOG" 2>&1 &
+    fi
+    PICOM_PID=$!
+
+    if wait_for_cm_selection "$PICOM_PID"; then
+        log_session "Compositor started ($mode_label, pid=$PICOM_PID, conf=$conf_path)."
+        return 0
+    fi
+
+    log_session "WARNING: Compositor $mode_label failed health/selection check; stopping pid=$PICOM_PID."
+    if kill -0 "$PICOM_PID" 2>/dev/null; then
+        kill "$PICOM_PID" 2>/dev/null || true
+        wait "$PICOM_PID" 2>/dev/null || true
+    fi
+    PICOM_PID=""
+    return 1
+}
+
+start_session_compositor() {
+    if [ "$PROFILE" = "recovery" ]; then
+        log_session "Recovery profile active: compositor intentionally disabled."
+        return 0
+    fi
+    if ! command -v picom >/dev/null 2>&1; then
+        log_session "WARNING: picom binary not found; running uncomposited."
+        return 0
+    fi
+    if compositor_selection_owned; then
+        log_session "Compositor selection already owned; skipping duplicate picom launch."
+        return 0
+    fi
+
+    exp_flag=""
+    if picom --help 2>&1 | grep -q -- '--experimental-backends'; then
+        exp_flag="--experimental-backends"
+    fi
+
+    fallback_conf=$(resolve_picom_conf "picom-fallback.conf" || true)
+
+    case "$PROFILE" in
+        modern)
+            modern_conf=$(resolve_picom_conf "picom-modern.conf" || true)
+            if [ -n "$modern_conf" ] && try_start_picom "glx-modern" "$modern_conf" "$exp_flag"; then
+                return 0
+            fi
+            safe_conf=$(resolve_picom_conf "picom.conf" || true)
+            if [ -n "$safe_conf" ] && try_start_picom "glx-safe" "$safe_conf" "$exp_flag"; then
+                return 0
+            fi
+            ;;
+        intel_legacy)
+            log_session "Intel legacy profile (HD 2000/3000): defaulting to XRender compositor (GLX/crocus unvalidated on physical hardware)."
+            ;;
+        *)
+            # virtualbox / software_rendering / classic -> lightweight XRender fallback preserves glass geometry cleanly
+            ;;
+    esac
+
+    if [ -n "$fallback_conf" ] && try_start_picom "xrender-fallback" "$fallback_conf" ""; then
+        return 0
+    fi
+
+    log_session "WARNING: Compositor unavailable after fallback; continuing uncomposited for desktop availability."
+    return 0
+}
+
+log_session "Giri Space session initializing (profile: $PROFILE)..."
+
+if [ "${GIRI_SESSION_COMPOSITOR_ONLY:-0}" = "1" ]; then
+    start_session_compositor
+    if [ -n "$PICOM_PID" ]; then
+        printf 'GIRI_SESSION_PICOM_PID=%s\n' "$PICOM_PID"
+    fi
+    exit 0
+fi
+
 # 0. Ensure Plymouth boot screen releases the display buffer
 if command -v plymouth >/dev/null 2>&1; then
     plymouth --quit || true
@@ -34,32 +225,19 @@ fi
 
 # 1. Start X11 Window Manager (Openbox) in background to manage window frames
 if command -v openbox >/dev/null 2>&1; then
-    openbox --sm-disable &
+    if ! pidof openbox >/dev/null 2>&1; then
+        openbox --sm-disable &
+    fi
 fi
 
-# 2. Start Compositor dynamically based on detected graphics capabilities
-# - modern: Full GLX backend with VSync
-# - intel_legacy: Lightweight XRender backend (avoids GLX overhead on Intel HD 2000)
-# - virtualbox / software_rendering / recovery / classic: Disabled to prevent dropped 3D commands
-case "$PROFILE" in
-    modern)
-        if command -v picom >/dev/null 2>&1; then
-            picom -b --backend glx --vsync &
-        fi
-        ;;
-    intel_legacy)
-        if command -v picom >/dev/null 2>&1; then
-            picom -b --backend xrender &
-        fi
-        ;;
-    *)
-        # Compositor disabled for VirtualBox and software rendering
-        ;;
-esac
+# 2. Start Compositor dynamically based on detected graphics capabilities with automatic GLX -> XRender fallback
+start_session_compositor
 
 # 3. Start Notification Daemon
 if command -v dunst >/dev/null 2>&1; then
-    dunst &
+    if ! pidof dunst >/dev/null 2>&1; then
+        dunst &
+    fi
 fi
 
 # 4. Set Default Background via feh if available
@@ -88,11 +266,7 @@ if [ "$PROFILE" = "modern" ]; then
     SHELL_TIER="modern"
 fi
 
-# Ensure diagnostic log directory exists
-LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/giri/logs"
-mkdir -p "$LOG_DIR"
-SESSION_LOG="$LOG_DIR/session.log"
-echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] Giri Space session starting (profile: $PROFILE, tier: $SHELL_TIER)..." >> "$SESSION_LOG"
+log_session "Giri Space shell starting (profile: $PROFILE, tier: $SHELL_TIER)..."
 
 # Locate shell script
 SHELL_SCRIPT=""
@@ -111,16 +285,20 @@ elif [ -f "$(dirname "$0")/giri_recovery.py" ]; then
 fi
 
 if [ -n "$SHELL_SCRIPT" ]; then
-    # Launch desktop shell and capture execution
+    # Launch desktop shell and capture exit status directly (without pipe masking)
     START_TIME=$(date +%s)
-    python3 "$SHELL_SCRIPT" --profile "$SHELL_TIER" 2>&1 | tee -a "$SESSION_LOG"
+    python3 "$SHELL_SCRIPT" --profile "$SHELL_TIER" >> "$SESSION_LOG" 2>&1
     SHELL_EXIT=$?
     END_TIME=$(date +%s)
     RUNTIME=$((END_TIME - START_TIME))
 
     # If exit code is 0, user intentionally exited/logged out
     if [ "$SHELL_EXIT" -eq 0 ]; then
-        echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] Giri Space session exited cleanly." >> "$SESSION_LOG"
+        log_session "Giri Space session exited cleanly."
+        if [ -n "$PICOM_PID" ] && kill -0 "$PICOM_PID" 2>/dev/null; then
+            kill "$PICOM_PID" 2>/dev/null || true
+            wait "$PICOM_PID" 2>/dev/null || true
+        fi
         exit 0
     fi
 
@@ -143,8 +321,8 @@ if [ -n "$SHELL_SCRIPT" ]; then
         RECOVERY_EXIT=$?
         # Exit code 42 indicates user requested Safe Graphics retry
         if [ "$RECOVERY_EXIT" -eq 42 ]; then
-            echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] User requested Safe Graphics retry." >> "$SESSION_LOG"
-            exec python3 "$SHELL_SCRIPT" --profile classic 2>&1 | tee -a "$SESSION_LOG"
+            log_session "User requested Safe Graphics retry."
+            exec python3 "$SHELL_SCRIPT" --profile classic >> "$SESSION_LOG" 2>&1
         fi
     fi
 

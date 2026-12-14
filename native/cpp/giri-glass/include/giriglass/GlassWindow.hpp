@@ -38,9 +38,13 @@ public:
     bool wantsTranslucentSurface() const noexcept { return m_wantsTranslucentBg; }
     bool isGlassVisualDeferred() const noexcept { return m_visualChangeDeferred; }
     bool shouldRenderOpaqueFallback() const noexcept;
+    QString tierBadgeText() const;
 
     // Responsive minimum/recommended sizing verified for 800x600 .. 1920x1080 screens.
     static QSize recommendedWindowSize(const QSize& availableScreenSize);
+
+signals:
+    void windowArgbStateChanged();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -55,7 +59,7 @@ private slots:
 private:
     bool computeDesiredTranslucent() const noexcept;
     void syncCompositorProperties();
-    void updateWindowArgbState();
+    bool updateWindowArgbState();
     void updateChromeColors();
 
     QString m_title;
