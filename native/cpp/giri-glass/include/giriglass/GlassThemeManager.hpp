@@ -36,6 +36,9 @@ public:
     void setThemeMode(ThemeMode mode);
     void setManualTierOverride(GlassRenderTier tier);
     void clearTierOverride();
+    void setManualCompositorOverride(bool active);
+    void clearCompositorOverride();
+    bool hasManualCompositorOverride() const noexcept { return m_hasManualCompositor; }
     void setReducedMotion(bool enabled);
 
     // Re-probes libgirihw + libgirisys compositor status and emits themeChanged().
@@ -62,6 +65,8 @@ private:
     GlassRenderTier m_effectiveTier{GlassRenderTier::Full};
     bool m_hasManualTier{false};
     GlassRenderTier m_manualTier{GlassRenderTier::Full};
+    bool m_hasManualCompositor{false};
+    bool m_manualCompositorActive{false};
     bool m_reducedMotion{false};
     bool m_compositorActive{false};
     bool m_screenHasDepth32{false};

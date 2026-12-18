@@ -38,6 +38,9 @@ public:
     bool wantsTranslucentSurface() const noexcept { return m_wantsTranslucentBg; }
     bool isGlassVisualDeferred() const noexcept { return m_visualChangeDeferred; }
     bool shouldRenderOpaqueFallback() const noexcept;
+    bool shouldScheduleGlxPostMapSync() const noexcept;
+    bool isGlxPostMapSyncPending() const noexcept { return m_glxSyncScheduled; }
+    int glxPostMapSyncCount() const noexcept { return m_glxSyncCount; }
     QString tierBadgeText() const;
 
     // Responsive minimum/recommended sizing verified for 800x600 .. 1920x1080 screens.
@@ -84,6 +87,7 @@ private:
     int m_actualAlphaBits{0};
     WId m_glxSyncedWinId{0};
     bool m_glxSyncScheduled{false};
+    int m_glxSyncCount{0};
 };
 
 }  // namespace giri::glass

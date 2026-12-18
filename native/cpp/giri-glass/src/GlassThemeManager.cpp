@@ -201,6 +201,9 @@ void GlassThemeManager::refreshEnvironmentInternal(
     } else {
         m_compositorActive = false;
     }
+    if (m_hasManualCompositor) {
+        m_compositorActive = m_manualCompositorActive;
+    }
 
     m_screenHasDepth32 = probeX11ScreenDepth32();
     m_hardwareTier = tokens::mapHardwareTier(m_hwProfile.glass_tier, m_compositorActive);
@@ -232,6 +235,20 @@ void GlassThemeManager::clearTierOverride() {
     m_hasManualTier = false;
     recomputeEffectiveTier();
     emit themeChanged();
+}
+
+void GlassThemeManager::setManualCompositorOverride(bool active) {
+    m_hasManualCompositor = true;
+    m_manualCompositorActive = active;
+    m_compositorActive = active;
+    m_hardwareTier = tokens::mapHardwareTier(m_hwProfile.glass_tier, m_compositorActive);
+    recomputeEffectiveTier();
+    emit themeChanged();
+}
+
+void GlassThemeManager::clearCompositorOverride() {
+    m_hasManualCompositor = false;
+    refreshEnvironmentInternal(nullptr, true, true);
 }
 
 void GlassThemeManager::setReducedMotion(bool enabled) {

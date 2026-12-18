@@ -351,12 +351,32 @@ void GlassWindow::syncX11Connection() const noexcept {
 #endif
 }
 
+bool GlassWindow::shouldScheduleGlxPostMapSync() const noexcept {
+    if (!GlassThemeManager::hasInstance()) {
+        return false;
+    }
+    const auto& mgr = GlassThemeManager::instance();
+    if (!mgr.compositorActive()) {
+        return false;
+    }
+    if (!isWindow() || isMaximized() || isFullScreen()) {
+        return false;
+    }
+    return true;
+}
+
 void GlassWindow::scheduleGlxPostMapSync() {
-#if defined(GIRI_HAVE_XCB) && QT_CONFIG(xcb)
-    if (!qGuiApp || !testAttribute(Qt::WA_WState_Created) || shouldRenderOpaqueFallback()) {
+    if (!qGuiApp || !testAttribute(Qt::WA_WState_Created) || !shouldScheduleGlxPostMapSync()) {
         return;
     }
-    if (!qGuiApp->nativeInterface<QNativeInterface::QX11Application>()) {
+    const bool hasX11Native =
+#if defined(GIRI_HAVE_XCB) && QT_CONFIG(xcb)
+        (qGuiApp->nativeInterface<QNativeInterface::QX11Application>() != nullptr);
+#else
+        false;
+#endif
+    const bool compositorOverride = GlassThemeManager::instance().hasManualCompositorOverride();
+    if (!hasX11Native && !compositorOverride) {
         return;
     }
     const WId targetWin = winId();
@@ -365,13 +385,13 @@ void GlassWindow::scheduleGlxPostMapSync() {
     }
 
     m_glxSyncScheduled = true;
-    // Picom 9.1 GLX (verified on Xvfb + Mesa llvmpipe) can bind an empty pre-map ARGB pixmap
-    // until a post-map ConfigureNotify occurs. A one-shot queued 1 px resize nudge and
-    // immediate restore emits ConfigureNotify and syncs XCompositeNameWindowPixmap cleanly.
+    // Picom 9.1 GLX (--experimental-backends on Xvfb + Mesa llvmpipe) can bind an empty
+    // pre-map XComposite pixmap for both translucent ARGB and 24-bit WM-decorated windows
+    // until a post-map ConfigureNotify arrives. Queue a guarded one-shot 1 px resize nudge
+    // and immediate restore whenever an active compositor is present.
     QTimer::singleShot(45, this, [this, targetWin]() {
         if (!testAttribute(Qt::WA_WState_Created) || !isVisible() || winId() != targetWin ||
-            m_glxSyncedWinId == targetWin || shouldRenderOpaqueFallback() ||
-            isMaximized() || isFullScreen()) {
+            m_glxSyncedWinId == targetWin || !shouldScheduleGlxPostMapSync()) {
             m_glxSyncScheduled = false;
             return;
         }
@@ -390,6 +410,7 @@ void GlassWindow::scheduleGlxPostMapSync() {
 
         const QSize nudgedSize(nudgedWidth, origSize.height());
         m_glxSyncedWinId = targetWin;
+        ++m_glxSyncCount;
         resize(nudgedSize);
         update();
         syncX11Connection();
@@ -406,7 +427,6 @@ void GlassWindow::scheduleGlxPostMapSync() {
             }
         });
     });
-#endif
 }
 
 void GlassWindow::changeEvent(QEvent* event) {
