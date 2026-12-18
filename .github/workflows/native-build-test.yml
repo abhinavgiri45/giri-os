@@ -127,7 +127,7 @@ jobs:
             libvulkan-dev libgl1-mesa-dri mesa-utils \
             xvfb openbox picom dunst dbus-daemon dbus-bin \
             x11-utils x11-xserver-utils scrot procps file \
-            python3-tk python3-pil python3-pil.imagetk xdotool
+            python3-tk python3-pil python3-pil.imagetk xdotool wmctrl
 
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -823,31 +823,130 @@ jobs:
 
           # 8. Giri Space Genuine Desktop, Panel, Stacking, Dock & Launcher Verification under GLX Modern Compositor
           verify_compositor_live "$PICOM_PID"
-          python3 desktop/giri-space/shell/giri_space.py --profile modern > artifacts/ci-screenshots/giri-space.log 2>&1 &
+          SHELL_LAUNCH_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          python3 -u desktop/giri-space/shell/giri_space.py --profile modern > artifacts/ci-screenshots/giri-space.log 2>&1 &
           SHELL_PID=$!
+          SHELL_EXIT_INFO="still_running"
+          POLL_LAST_STATE=""
           SHELL_WID=""
           TOPBAR_WID=""
           DOCK_WID=""
-          for _ in $(seq 1 40); do
+
+          capture_step8_diagnostics() {
+            local reason="$1"
+            local debug_file="artifacts/ci-screenshots/giri-space-debug.txt"
+            set +e
+            {
+              echo "=== STEP 8 FAILURE DIAGNOSTICS ==="
+              echo "reason=${reason}"
+              echo "timestamp_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              echo ""
+              echo "=== ENVIRONMENT ==="
+              echo "LANG=${LANG-<unset>}"
+              echo "LC_ALL=${LC_ALL-<unset>}"
+              echo "DISPLAY=${DISPLAY-<unset>}"
+              echo "PWD=$(pwd)"
+              locale 2>&1
+              echo "locale_exit=$?"
+              echo ""
+              echo "=== PROCESS ==="
+              echo "SHELL_PID=${SHELL_PID}"
+              echo "SHELL_LAUNCH_TIME=${SHELL_LAUNCH_TIME}"
+              echo "SHELL_EXIT_INFO=${SHELL_EXIT_INFO}"
+              echo "POLL_LAST_STATE=${POLL_LAST_STATE}"
+              ps -p "$SHELL_PID" -o pid,ppid,stat,etime,args 2>&1
+              echo "ps_exit=$?"
+              echo "--- giri-space.log ---"
+              if [ -s artifacts/ci-screenshots/giri-space.log ]; then
+                cat artifacts/ci-screenshots/giri-space.log 2>&1
+              else
+                echo "<giri-space.log is empty or missing>"
+              fi
+              echo ""
+              echo "=== WINDOW DISCOVERY ==="
+              echo "SHELL_WID=${SHELL_WID}"
+              echo "TOPBAR_WID=${TOPBAR_WID}"
+              echo "DOCK_WID=${DOCK_WID}"
+              echo "--- xdotool search --onlyvisible --name '.' ---"
+              XDO_VIS_OUT="$(xdotool search --onlyvisible --name "." 2>&1)"
+              XDO_VIS_RC=$?
+              echo "exit=${XDO_VIS_RC}"
+              echo "${XDO_VIS_OUT}"
+              echo "--- xdotool search --name '.' ---"
+              XDO_ALL_OUT="$(xdotool search --name "." 2>&1)"
+              XDO_ALL_RC=$?
+              echo "exit=${XDO_ALL_RC}"
+              echo "${XDO_ALL_OUT}"
+              echo ""
+              echo "=== X11 WINDOW TREE ==="
+              echo "--- xwininfo -root -tree ---"
+              XWIN_TREE_OUT="$(xwininfo -root -tree 2>&1)"
+              echo "exit=$?"
+              echo "${XWIN_TREE_OUT}"
+              echo "--- wmctrl -lpG ---"
+              WMCTRL_OUT="$(wmctrl -lpG 2>&1)"
+              echo "exit=$?"
+              echo "${WMCTRL_OUT}"
+              echo "--- xprop -root (_NET_CLIENT_LIST, _NET_CLIENT_LIST_STACKING, _NET_ACTIVE_WINDOW) ---"
+              ROOT_PROPS_OUT="$(xprop -root _NET_CLIENT_LIST _NET_CLIENT_LIST_STACKING _NET_ACTIVE_WINDOW 2>&1)"
+              echo "exit=$?"
+              echo "${ROOT_PROPS_OUT}"
+              echo ""
+              echo "=== INDIVIDUAL WINDOWS ==="
+              CANDIDATE_WIDS="$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' \
+                "$SHELL_WID" "$TOPBAR_WID" "$DOCK_WID" \
+                "$XDO_VIS_OUT" "$XDO_ALL_OUT" \
+                "$(printf '%s\n%s\n' "$ROOT_PROPS_OUT" "$XWIN_TREE_OUT" | grep -oE '0x[0-9a-fA-F]+')" \
+                | grep -E '^(0x[0-9a-fA-F]+|[0-9]+)$' | sort -u)"
+              for wid in $CANDIDATE_WIDS; do
+                echo "--- WINDOW ${wid} ---"
+                xwininfo -id "$wid" 2>&1
+                echo "xwininfo_exit=$?"
+                xprop -id "$wid" 2>&1
+                echo "xprop_exit=$?"
+              done
+            } > "$debug_file" 2>&1
+            set -e
+            echo "ERROR: Step 8 diagnostic capture triggered (${reason}); wrote ${debug_file}" >&2
+            cat "$debug_file" >&2 || true
+          }
+
+          for poll_i in $(seq 1 40); do
             if ! kill -0 "$SHELL_PID" 2>/dev/null; then
-              echo "ERROR: giri_space.py terminated unexpectedly" >&2
-              cat artifacts/ci-screenshots/giri-space.log >&2
+              SHELL_RC=0
+              wait "$SHELL_PID" || SHELL_RC=$?
+              SHELL_EXIT_INFO="exited_with_code_${SHELL_RC}"
+              POLL_LAST_STATE="iter=${poll_i} process_exited rc=${SHELL_RC}"
+              echo "ERROR: giri_space.py terminated unexpectedly (PID=${SHELL_PID}, rc=${SHELL_RC})" >&2
+              cat artifacts/ci-screenshots/giri-space.log >&2 || true
+              capture_step8_diagnostics "process_terminated_rc_${SHELL_RC}"
               exit 1
             fi
             SHELL_WID="$(xdotool search --onlyvisible --name "^Giri Space — Desktop Environment$" 2>/dev/null | head -n1 || true)"
             TOPBAR_WID="$(xdotool search --onlyvisible --name "^Giri Top Bar$" 2>/dev/null | head -n1 || true)"
             DOCK_WID="$(xdotool search --onlyvisible --name "^Giri Floating Dock$" 2>/dev/null | head -n1 || true)"
+            POLL_LAST_STATE="iter=${poll_i} SHELL_WID=${SHELL_WID:-<empty>} TOPBAR_WID=${TOPBAR_WID:-<empty>} DOCK_WID=${DOCK_WID:-<empty>}"
             if [ -n "$SHELL_WID" ] && [ -n "$TOPBAR_WID" ] && [ -n "$DOCK_WID" ] && \
                xwininfo -id "$SHELL_WID" 2>/dev/null | grep -q 'Map State: IsViewable' && \
                xwininfo -id "$TOPBAR_WID" 2>/dev/null | grep -q 'Map State: IsViewable' && \
                xwininfo -id "$DOCK_WID" 2>/dev/null | grep -q 'Map State: IsViewable'; then
+              echo "Step 8 windows discovered at iter=${poll_i}: SHELL=${SHELL_WID} TOPBAR=${TOPBAR_WID} DOCK=${DOCK_WID}"
               break
             fi
             sleep 0.2
           done
+          if [ -z "$SHELL_WID" ] || [ -z "$TOPBAR_WID" ] || [ -z "$DOCK_WID" ]; then
+            capture_step8_diagnostics "missing_window_id"
+          fi
           test -n "$SHELL_WID"
           test -n "$TOPBAR_WID"
           test -n "$DOCK_WID"
+          if ! xwininfo -id "$SHELL_WID" 2>/dev/null | grep -q 'Map State: IsViewable' || \
+             ! xwininfo -id "$TOPBAR_WID" 2>/dev/null | grep -q 'Map State: IsViewable' || \
+             ! xwininfo -id "$DOCK_WID" 2>/dev/null | grep -q 'Map State: IsViewable'; then
+            capture_step8_diagnostics "window_not_viewable"
+            exit 1
+          fi
           sleep 0.6
 
           {
