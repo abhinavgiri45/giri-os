@@ -7,7 +7,7 @@
     monitor = 0
     follow = mouse
     width = 360
-    height = (0, 220)
+    height = 220
     origin = top-right
     offset = 18x46
     notification_limit = 5

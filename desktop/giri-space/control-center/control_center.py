@@ -41,7 +41,14 @@ elif os.path.isfile(SYS_WALLPAPER_CONFIG):
 else:
     WALLPAPER_CONFIG = os.path.join(ROOT_DIR, "system", "etc", "giri-wallpaper.json")
 
-DESKTOP_CONFIG = os.path.join(ROOT_DIR, "system", "etc", "giri-desktop-prefs.json")
+USER_DESKTOP_CONFIG = os.path.expanduser("~/.config/giri/desktop-prefs.json")
+SYS_DESKTOP_CONFIG = "/etc/giri-desktop-prefs.json"
+if os.path.isfile(USER_DESKTOP_CONFIG):
+    DESKTOP_CONFIG = USER_DESKTOP_CONFIG
+elif os.path.isfile(SYS_DESKTOP_CONFIG):
+    DESKTOP_CONFIG = SYS_DESKTOP_CONFIG
+else:
+    DESKTOP_CONFIG = os.path.join(ROOT_DIR, "system", "etc", "giri-desktop-prefs.json")
 
 # Import local subsystem modules
 sys.path.insert(0, ROOT_DIR)
@@ -133,11 +140,11 @@ class GiriControlCenter(tk.Toplevel):
 
     def _default_hw_profile(self):
         return {
-            "cpu": {"model": "Intel Core i5-2400 @ 3.10GHz", "cores_logical": 4},
-            "ram": {"total_gb": 8.0, "estimated_free_gb": 4.5},
-            "gpu": {"model": "Intel HD Graphics 2000", "driver": "i915/crocus", "vulkan_supported": False},
-            "storage": {"free_space_gb": 35.0},
-            "tier": {"profile_name": "Giri Classic", "code": "classic"}
+            "cpu": {"model": "Unavailable", "cores_logical": 0},
+            "ram": {"total_gb": 0.0, "estimated_free_gb": 0.0},
+            "gpu": {"model": "Unavailable", "driver": "Unavailable", "vulkan_supported": False},
+            "storage": {"free_space_gb": 0.0},
+            "tier": {"profile_name": "Unknown", "code": "classic"}
         }
 
     def _load_wallpaper_config(self):
@@ -199,12 +206,12 @@ class GiriControlCenter(tk.Toplevel):
         }
 
     def _save_desktop_prefs(self):
-        os.makedirs(os.path.dirname(DESKTOP_CONFIG), exist_ok=True)
+        os.makedirs(os.path.dirname(USER_DESKTOP_CONFIG), exist_ok=True)
         try:
-            with open(DESKTOP_CONFIG, "w", encoding="utf-8") as f:
+            with open(USER_DESKTOP_CONFIG, "w", encoding="utf-8") as f:
                 json.dump(self.desktop_prefs, f, indent=2)
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"Warning: Could not save desktop preferences: {e}")
 
     def _load_wallpapers_manifest(self):
         meta_file = os.path.join(WALLPAPER_DIR, "wallpaper-metadata.json")

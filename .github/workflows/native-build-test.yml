@@ -127,7 +127,7 @@ jobs:
             libvulkan-dev libgl1-mesa-dri mesa-utils \
             xvfb openbox picom dunst dbus-daemon dbus-bin \
             x11-utils x11-xserver-utils scrot procps file \
-            python3-tk python3-pil python3-pil.imagetk xdotool wmctrl
+            python3-tk python3-psutil python3-pil python3-pil.imagetk xdotool wmctrl i3lock xss-lock
 
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -832,8 +832,52 @@ jobs:
           wait "$DEMO_PID" || true
           DEMO_PID=""
 
-          # 8. Giri Space Genuine Desktop, Panel, Stacking, Dock & Launcher Verification under GLX Modern Compositor
+          # 8. Giri Space Genuine Desktop, Panel, Stacking, Dock, Launcher & Quick Settings Verification under GLX Modern Compositor
           verify_compositor_live "$PICOM_PID"
+          # Stop CI test backdrop before launching Giri Space so the genuine _NET_WM_WINDOW_TYPE_DESKTOP
+          # canvas is never occluded by the opaque checkerboard test window.
+          if [ -n "${BACKDROP_PID:-}" ] && kill -0 "$BACKDROP_PID" 2>/dev/null; then
+            kill "$BACKDROP_PID" 2>/dev/null || true
+            wait "$BACKDROP_PID" 2>/dev/null || true
+            BACKDROP_PID=""
+          fi
+          chmod +x desktop/giri-space/session/giri-lock
+          sh desktop/giri-space/session/giri-lock --verify > artifacts/ci-screenshots/giri-lock-verify.txt
+          grep -q '^GIRI_LOCK_AVAILABLE=true$' artifacts/ci-screenshots/giri-lock-verify.txt
+          # Fail-closed wrapper checks (does NOT replace live PAM authentication validation)
+          LOCK_TEST_HOME="$TMP_CI_DIR/lock-test-home"
+          mkdir -p "$LOCK_TEST_HOME"
+          set +e
+          HOME="$LOCK_TEST_HOME" XDG_RUNTIME_DIR="$LOCK_TEST_HOME" GIRI_LOCKER_BIN=/nonexistent/i3lock sh desktop/giri-space/session/giri-lock >/dev/null 2>&1
+          LOCK_MISSING_RC=$?
+          HOME="$LOCK_TEST_HOME" XDG_RUNTIME_DIR="$LOCK_TEST_HOME" env -u DISPLAY sh desktop/giri-space/session/giri-lock >/dev/null 2>&1
+          LOCK_NODISPLAY_RC=$?
+          set -e
+          test "$LOCK_MISSING_RC" -eq 127
+          test "$LOCK_NODISPLAY_RC" -eq 2
+          {
+            echo "GIRI_LOCK_MISSING_BINARY_RC=${LOCK_MISSING_RC}"
+            echo "GIRI_LOCK_UNSET_DISPLAY_RC=${LOCK_NODISPLAY_RC}"
+            cat "$LOCK_TEST_HOME/.local/share/giri/logs/lock.log" 2>/dev/null || true
+          } > artifacts/ci-screenshots/giri-lock-failclosed.txt
+          # Duplicate concurrent lock guard check via flock -n with harmless sleep stub
+          cat << 'EOF' > "$TMP_CI_DIR/fake_locker.sh"
+          #!/bin/sh
+          sleep 1
+          exit 0
+          EOF
+          chmod +x "$TMP_CI_DIR/fake_locker.sh"
+          HOME="$LOCK_TEST_HOME" XDG_RUNTIME_DIR="$LOCK_TEST_HOME" GIRI_LOCKER_BIN="$TMP_CI_DIR/fake_locker.sh" sh desktop/giri-space/session/giri-lock &
+          FAKE_LOCK_PID=$!
+          sleep 0.2
+          HOME="$LOCK_TEST_HOME" XDG_RUNTIME_DIR="$LOCK_TEST_HOME" GIRI_LOCKER_BIN="$TMP_CI_DIR/fake_locker.sh" sh desktop/giri-space/session/giri-lock
+          wait "$FAKE_LOCK_PID"
+          grep -q 'ignoring duplicate lock request' "$LOCK_TEST_HOME/.local/share/giri/logs/lock.log"
+          if grep -q "No digits found" artifacts/ci-screenshots/dunst.log 2>/dev/null; then
+            echo "ERROR: Dunst 1.9 emitted config parse warning:" >&2
+            cat artifacts/ci-screenshots/dunst.log >&2
+            exit 1
+          fi
           SHELL_LAUNCH_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           python3 -u desktop/giri-space/shell/giri_space.py --profile modern > artifacts/ci-screenshots/giri-space.log 2>&1 &
           SHELL_PID=$!
@@ -907,7 +951,7 @@ jobs:
               CANDIDATE_WIDS="$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' \
                 "$SHELL_WID" "$TOPBAR_WID" "$DOCK_WID" \
                 "$XDO_VIS_OUT" "$XDO_ALL_OUT" \
-                "$(printf '%s\n%s\n' "$ROOT_PROPS_OUT" "$XWIN_TREE_OUT" | grep -oE '0x[0-9a-fA-F]+')" \
+                "$(printf '%s\n%s\n' "$ROOT_PROPS_OUT" "$XWIN_TREE_OUT" | grep -oE '(^|[^0-9a-zA-Z])0x[0-9a-fA-F]+' | grep -oE '0x[0-9a-fA-F]+')" \
                 | grep -E '^(0x[0-9a-fA-F]+|[0-9]+)$' | grep -vE '^0x0+$|^0+$' | sort -u)"
               for wid in $CANDIDATE_WIDS; do
                 echo "--- WINDOW ${wid} ---"
@@ -933,7 +977,9 @@ jobs:
               capture_step8_diagnostics "process_terminated_rc_${SHELL_RC}"
               exit 1
             fi
-            SHELL_WID="$(xdotool search --onlyvisible --name "^Giri Space — Desktop Environment$" 2>/dev/null | head -n1 || true)"
+            # Discover SHELL_WID via wmctrl (_NET_WM_NAME UTF-8) matching exact PID + title
+            # because Tk 8.6 writes mojibake to legacy WM_NAME(STRING) for U+2014 em-dash.
+            SHELL_WID="$(wmctrl -lpG 2>/dev/null | awk -v pid="$SHELL_PID" '$3 == pid && $0 ~ /Giri Space — Desktop Environment$/ {print $1; exit}' || true)"
             TOPBAR_WID="$(xdotool search --onlyvisible --name "^Giri Top Bar$" 2>/dev/null | head -n1 || true)"
             DOCK_WID="$(xdotool search --onlyvisible --name "^Giri Floating Dock$" 2>/dev/null | head -n1 || true)"
             POLL_LAST_STATE="iter=${poll_i} SHELL_WID=${SHELL_WID:-<empty>} TOPBAR_WID=${TOPBAR_WID:-<empty>} DOCK_WID=${DOCK_WID:-<empty>}"
@@ -1013,6 +1059,10 @@ jobs:
           assert act_ids and act_ids[0] == app_id, f"Desktop stole focus from app window: {act_out}"
           print(f"STACKING_OK desk=0x{desk_id:x}@idx={desk_idx} app=0x{app_id:x}@idx={app_idx} active=0x{act_ids[0]:x}")
           PY
+          # Capture genuine desktop with live application window stacked above Giri Space
+          scrot -z artifacts/ci-screenshots/11-desktop-shell-app-window.png
+          test -s artifacts/ci-screenshots/11-desktop-shell-app-window.png
+          file artifacts/ci-screenshots/11-desktop-shell-app-window.png | grep -qE 'PNG image data, 1920 x 1080,'
           kill "$DEMO_PID"
           wait "$DEMO_PID" || true
           DEMO_PID=""
@@ -1049,6 +1099,35 @@ jobs:
             exit 1
           fi
 
+          # Open Quick Settings via topbar Settings button and capture overlay screenshot
+          xdotool mousemove 1814 19 click 1
+          QS_WID=""
+          for _ in $(seq 1 25); do
+            QS_WID="$(xdotool search --onlyvisible --name "^Giri Quick Settings$" 2>/dev/null | head -n1 || true)"
+            if [ -n "$QS_WID" ] && xwininfo -id "$QS_WID" < /dev/null 2>/dev/null | grep -q 'Map State: IsViewable'; then
+              break
+            fi
+            sleep 0.1
+          done
+          test -n "$QS_WID"
+          sleep 0.3
+          scrot -z artifacts/ci-screenshots/10-desktop-shell-quick-settings.png
+          test -s artifacts/ci-screenshots/10-desktop-shell-quick-settings.png
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/10-desktop-shell-quick-settings.png 1548 50 344 480 8 15.0 artifacts/ci-screenshots/08-desktop-shell-dock.png 20.0
+          xdotool key Escape
+          sleep 0.2
+
+          # Verify EWMH workspace switching via Topbar button "2 Dev" (click around x=205, y=19)
+          xdotool mousemove 205 19 click 1
+          sleep 0.4
+          CUR_DESK="$(xprop -root _NET_CURRENT_DESKTOP | sed -n 's/.*= //p' | tr -d '[:space:]')"
+          echo "EWMH_AFTER_SPACE2_CLICK=${CUR_DESK}" > artifacts/ci-screenshots/giri-space-workspace.txt
+          test "$CUR_DESK" = "1"
+          scrot -z artifacts/ci-screenshots/12-desktop-shell-workspace-2.png
+          test -s artifacts/ci-screenshots/12-desktop-shell-workspace-2.png
+          xdotool mousemove 140 19 click 1
+          sleep 0.3
+
           kill "$SHELL_PID"
           wait "$SHELL_PID" || true
           SHELL_PID=""
@@ -1063,6 +1142,16 @@ jobs:
           wait_for_compositor_release
 
           # 9. Desktop Session Compositor Startup & GLX -> XRender Recovery Verification (giri-session)
+          # Restart CI test backdrop for recovery screenshot parity with baseline 00.
+          "$TMP_CI_DIR/desktop_backdrop" > artifacts/ci-screenshots/backdrop-recovery.log 2>&1 &
+          BACKDROP_PID=$!
+          for _ in $(seq 1 25); do
+            if kill -0 "$BACKDROP_PID" 2>/dev/null && grep -q '^BACKDROP_WIN_ID=' artifacts/ci-screenshots/backdrop-recovery.log 2>/dev/null; then
+              break
+            fi
+            sleep 0.1
+          done
+          sleep 0.2
           mkdir -p "$TMP_CI_DIR/fakebin"
           cat << 'EOF' > "$TMP_CI_DIR/fakebin/picom"
           #!/bin/sh

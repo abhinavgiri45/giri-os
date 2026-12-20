@@ -40,6 +40,147 @@ mkdir -p "$LOG_DIR"
 SESSION_LOG="$LOG_DIR/session.log"
 PICOM_LOG="$LOG_DIR/picom.log"
 PICOM_PID=""
+OB_PID=""
+DUNST_PID=""
+POLKIT_PID=""
+NM_PID=""
+XSSLOCK_PID=""
+
+cleanup_session_daemons() {
+    for pid in "$XSSLOCK_PID" "$NM_PID" "$POLKIT_PID" "$DUNST_PID" "$PICOM_PID" "$OB_PID"; do
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+        fi
+    done
+}
+
+resolve_wallpaper_path() {
+    for cfg in "${XDG_CONFIG_HOME:-$HOME/.config}/giri/wallpaper.json" "/etc/giri-wallpaper.json"; do
+        if [ -f "$cfg" ] && command -v python3 >/dev/null 2>&1; then
+            wp=$(python3 - "$cfg" << 'PY' 2>/dev/null || true
+import json, os, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        data = json.load(f)
+    p = data.get("current_wallpaper", "")
+    if p and os.path.isfile(p):
+        print(p)
+except Exception:
+    pass
+PY
+)
+            if [ -n "$wp" ] && [ -f "$wp" ]; then
+                printf '%s\n' "$wp"
+                return 0
+            fi
+        fi
+    done
+    for fallback in /usr/share/backgrounds/giri-os-default-dark.png /usr/share/backgrounds/giri-origin.png; do
+        if [ -f "$fallback" ]; then
+            printf '%s\n' "$fallback"
+            return 0
+        fi
+    done
+    return 1
+}
+
+read_lock_timeout_seconds() {
+    default_s=600
+    for cfg in "${XDG_CONFIG_HOME:-$HOME/.config}/giri/desktop-prefs.json" "/etc/giri-desktop-prefs.json"; do
+        if [ -f "$cfg" ] && command -v python3 >/dev/null 2>&1; then
+            val=$(python3 - "$cfg" << 'PY' 2>/dev/null || true
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        data = json.load(f)
+    t = int(data.get("lock_timeout_seconds", 600))
+    if t == 0 or 30 <= t <= 7200:
+        print(t)
+except Exception:
+    pass
+PY
+)
+            if [ -n "$val" ]; then
+                printf '%s\n' "$val"
+                return 0
+            fi
+        fi
+    done
+    printf '%s\n' "$default_s"
+}
+
+resolve_giri_lock() {
+    if command -v giri-lock >/dev/null 2>&1; then
+        command -v giri-lock
+        return 0
+    fi
+    for candidate in "$SCRIPT_DIR/giri-lock" "/usr/share/giri-space/session/giri-lock"; do
+        if [ -x "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+start_polkit_agent() {
+    for agent in \
+        /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 \
+        /usr/libexec/polkit-gnome-authentication-agent-1 \
+        /usr/bin/lxpolkit
+    do
+        if [ -x "$agent" ]; then
+            if ! pgrep -f "$(basename "$agent")" >/dev/null 2>&1; then
+                "$agent" >> "$SESSION_LOG" 2>&1 &
+                POLKIT_PID=$!
+                log_session "PolicyKit agent started ($agent, pid=$POLKIT_PID)."
+            fi
+            return 0
+        fi
+    done
+    log_session "INFO: No PolicyKit authentication agent found."
+    return 0
+}
+
+start_network_applet() {
+    if command -v nm-applet >/dev/null 2>&1; then
+        if ! pgrep -x nm-applet >/dev/null 2>&1; then
+            nm-applet >> "$SESSION_LOG" 2>&1 &
+            NM_PID=$!
+            log_session "NetworkManager applet started (pid=$NM_PID)."
+        fi
+    else
+        log_session "INFO: nm-applet not installed."
+    fi
+    return 0
+}
+
+start_idle_locker() {
+    lock_cmd=$(resolve_giri_lock || true)
+    if [ -z "$lock_cmd" ]; then
+        log_session "WARNING: giri-lock not found; automatic idle locking disabled."
+        return 0
+    fi
+    timeout_s=$(read_lock_timeout_seconds)
+    if [ "$timeout_s" -gt 0 ] && command -v xset >/dev/null 2>&1; then
+        xset s "$timeout_s" "$timeout_s" 2>/dev/null || true
+        log_session "Configured X11 idle lock timeout: ${timeout_s}s."
+    elif [ "$timeout_s" -eq 0 ] && command -v xset >/dev/null 2>&1; then
+        xset s off 2>/dev/null || true
+        log_session "X11 idle lock timeout disabled by user preference."
+    fi
+    if command -v xss-lock >/dev/null 2>&1; then
+        if ! pgrep -x xss-lock >/dev/null 2>&1; then
+            xss-lock --transfer-sleep-lock -- "$lock_cmd" --from-xss >> "$SESSION_LOG" 2>&1 &
+            XSSLOCK_PID=$!
+            log_session "xss-lock idle/logind hook started (pid=$XSSLOCK_PID, lock=$lock_cmd)."
+        fi
+    else
+        log_session "WARNING: xss-lock not installed; logind/idle automatic locking unavailable."
+    fi
+    return 0
+}
 
 log_session() {
     printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1" >> "$SESSION_LOG"
@@ -226,7 +367,12 @@ fi
 # 1. Start X11 Window Manager (Openbox) in background to manage window frames
 if command -v openbox >/dev/null 2>&1; then
     if ! pidof openbox >/dev/null 2>&1; then
-        openbox --sm-disable &
+        if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/openbox/rc.xml" ]; then
+            openbox --sm-disable --config-file "${XDG_CONFIG_HOME:-$HOME/.config}/openbox/rc.xml" &
+        else
+            openbox --sm-disable &
+        fi
+        OB_PID=$!
         # Wait briefly so Openbox owns _NET_SUPPORTING_WM_CHECK before Giri Space maps DESKTOP/DOCK windows
         if command -v xprop >/dev/null 2>&1; then
             _ob_i=0
@@ -244,17 +390,25 @@ fi
 # 2. Start Compositor dynamically based on detected graphics capabilities with automatic GLX -> XRender fallback
 start_session_compositor
 
-# 3. Start Notification Daemon
+# 3. Start Notification Daemon (Dunst)
 if command -v dunst >/dev/null 2>&1; then
     if ! pidof dunst >/dev/null 2>&1; then
-        dunst &
+        dunst >> "$SESSION_LOG" 2>&1 &
+        DUNST_PID=$!
+        log_session "Notification daemon (dunst) started (pid=$DUNST_PID)."
     fi
 fi
 
-# 4. Set Default Background via feh if available
+# 3b. Start PolicyKit authentication agent, NetworkManager applet, and secure idle lock hook
+start_polkit_agent
+start_network_applet
+start_idle_locker
+
+# 4. Set Default Background via feh using configured wallpaper (not hardcoded)
 if command -v feh >/dev/null 2>&1; then
-    if [ -f /usr/share/backgrounds/giri-origin.png ]; then
-        feh --bg-fill /usr/share/backgrounds/giri-origin.png &
+    WALLPAPER_PATH=$(resolve_wallpaper_path || true)
+    if [ -n "$WALLPAPER_PATH" ] && [ -f "$WALLPAPER_PATH" ]; then
+        feh --bg-fill "$WALLPAPER_PATH" >> "$SESSION_LOG" 2>&1 &
     fi
 fi
 
@@ -306,10 +460,7 @@ if [ -n "$SHELL_SCRIPT" ]; then
     # If exit code is 0, user intentionally exited/logged out
     if [ "$SHELL_EXIT" -eq 0 ]; then
         log_session "Giri Space session exited cleanly."
-        if [ -n "$PICOM_PID" ] && kill -0 "$PICOM_PID" 2>/dev/null; then
-            kill "$PICOM_PID" 2>/dev/null || true
-            wait "$PICOM_PID" 2>/dev/null || true
-        fi
+        cleanup_session_daemons
         exit 0
     fi
 

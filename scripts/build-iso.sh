@@ -189,6 +189,9 @@ chmod +x "${INCLUDES_CHROOT}/usr/lib/giri/first-boot/"*.py 2>/dev/null || true
 cp -f "${PROJECT_ROOT}/desktop/giri-space/session/giri-session" "${INCLUDES_CHROOT}/usr/bin/giri-session" 2>/dev/null || true
 chmod 0755 "${INCLUDES_CHROOT}/usr/bin/giri-session" 2>/dev/null || true
 chmod 0755 "${INCLUDES_CHROOT}/usr/share/giri-space/session/giri-session" 2>/dev/null || true
+cp -f "${PROJECT_ROOT}/desktop/giri-space/session/giri-lock" "${INCLUDES_CHROOT}/usr/bin/giri-lock" 2>/dev/null || true
+chmod 0755 "${INCLUDES_CHROOT}/usr/bin/giri-lock" 2>/dev/null || true
+chmod 0755 "${INCLUDES_CHROOT}/usr/share/giri-space/session/giri-lock" 2>/dev/null || true
 ln -sf /usr/share/xsessions/giri-space-classic.desktop "${INCLUDES_CHROOT}/usr/share/xsessions/default.desktop" 2>/dev/null || true
 ln -sf /usr/share/giri-space/shell/giri_space.py "${INCLUDES_CHROOT}/usr/bin/giri-space" 2>/dev/null || true
 ln -sf /usr/lib/giri/hardware/giri-hw/detector.py "${INCLUDES_CHROOT}/usr/bin/giri-hw" 2>/dev/null || true

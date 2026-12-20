@@ -352,7 +352,7 @@ class TestGraphicsAndBootStabilization(unittest.TestCase):
             self.assertEqual(app._topbar_geometry(), (1920, 38, 0, 0))
             self.assertEqual(app._dock_geometry(), (460, 58, 730, 1008))
             self.assertEqual(app._launcher_geometry(), (420, 520, 8, 42))
-            self.assertEqual(app._qs_geometry(), (320, 360, 1580, 42))
+            self.assertEqual(app._qs_geometry(), (360, 500, 1540, 42))
 
             app._query_screen_size = lambda: (800, 600)
             self.assertEqual(app._topbar_geometry(), (800, 38, 0, 0))

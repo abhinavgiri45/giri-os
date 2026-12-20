@@ -14,6 +14,8 @@ Features:
 - Non-blocking execution and full keyboard navigation (Up, Down, Enter, Escape)
 """
 
+import ast
+import operator
 import sys
 import os
 import math
@@ -31,37 +33,68 @@ except ImportError:
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../"))
 
 
+_SAFE_BIN_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+_SAFE_UNARY_OPS = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+_SAFE_FUNCS = {
+    "sqrt": math.sqrt,
+    "sin": math.sin,
+    "cos": math.cos,
+    "tan": math.tan,
+    "log": math.log10,
+    "ln": math.log,
+    "abs": abs,
+}
+_SAFE_CONSTS = {
+    "pi": math.pi,
+    "e": math.e,
+}
+
+
+def _eval_math_ast(node):
+    if isinstance(node, ast.Expression):
+        return _eval_math_ast(node.body)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        return node.value
+    if isinstance(node, ast.BinOp) and type(node.op) in _SAFE_BIN_OPS:
+        left = _eval_math_ast(node.left)
+        right = _eval_math_ast(node.right)
+        if isinstance(node.op, ast.Pow) and abs(right) > 1000:
+            raise ValueError("Exponent out of safe bounds")
+        return _SAFE_BIN_OPS[type(node.op)](left, right)
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _SAFE_UNARY_OPS:
+        return _SAFE_UNARY_OPS[type(node.op)](_eval_math_ast(node.operand))
+    if isinstance(node, ast.Name) and node.id in _SAFE_CONSTS:
+        return _SAFE_CONSTS[node.id]
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _SAFE_FUNCS:
+        if node.keywords or len(node.args) != 1:
+            raise ValueError("Unsupported function arguments")
+        return _SAFE_FUNCS[node.func.id](_eval_math_ast(node.args[0]))
+    raise ValueError("Disallowed expression node")
+
+
 def safe_calculate(expr):
-    """Safely evaluates basic mathematical expressions without arbitrary code execution."""
-    cleaned = expr.strip().lower()
-    # Allowed tokens
-    allowed_chars = set("0123456789+-*/()., %^ e pi sqrt sin cos tan log abs")
-    # Simple sanity check
-    if not all(c in allowed_chars for c in cleaned):
+    """Safely evaluates arithmetic expressions via a restricted AST walker."""
+    if not isinstance(expr, str):
         return None
-
-    # Replace syntax tokens
+    cleaned = expr.strip().lower()
+    if not cleaned or len(cleaned) > 128:
+        return None
     calc_expr = cleaned.replace("^", "**")
-    
-    # Safe namespace
-    safe_dict = {
-        "__builtins__": None,
-        "pi": math.pi,
-        "e": math.e,
-        "sqrt": math.sqrt,
-        "sin": math.sin,
-        "cos": math.cos,
-        "tan": math.tan,
-        "log": math.log10,
-        "ln": math.log,
-        "abs": abs
-    }
-
     try:
-        # Evaluate within isolated math scope
-        val = eval(calc_expr, {"__builtins__": None}, safe_dict)
-        if isinstance(val, (int, float)):
-            # Format nicely
+        tree = ast.parse(calc_expr, mode="eval")
+        val = _eval_math_ast(tree)
+        if isinstance(val, (int, float)) and math.isfinite(val):
             if isinstance(val, float) and val.is_integer():
                 val = int(val)
             return f"= {val}"
@@ -134,7 +167,7 @@ def get_installed_applications():
         {"name": "Giri Compatibility Bridge", "cmd": "giri-bridge", "type": "Compatibility Tool", "comment": "Windows PE runner & Wine prefix manager"},
         {"name": "Giri Screen Snip", "cmd": "giri-snip", "type": "Utility", "comment": "Screen capture, active window & region snip"},
         {"name": "Giri Night Light", "cmd": "giri-nightlight", "type": "Display", "comment": "Circadian blue light filter & eye comfort"},
-        {"name": "Lock Screen", "cmd": "xflock4", "type": "Session Action", "comment": "Lock desktop display session"},
+        {"name": "Lock Screen", "cmd": "giri-lock", "type": "Session Action", "comment": "Lock desktop display session"},
         {"name": "Reboot System", "cmd": "systemctl reboot", "type": "Session Action", "comment": "Restart computer"},
         {"name": "Power Off System", "cmd": "systemctl poweroff", "type": "Session Action", "comment": "Shut down computer"}
     ]
@@ -363,8 +396,10 @@ class GiriQuickSearch(tk.Tk):
         if cmd:
             self.destroy()
             try:
-                # Launch asynchronously
-                subprocess.Popen(cmd, shell=True)
+                import shlex
+                argv = shlex.split(cmd, posix=True)
+                if argv:
+                    subprocess.Popen(argv, shell=False)
             except Exception as e:
                 print(f"Error launching {cmd}: {e}")
 

@@ -1,0 +1,105 @@
+#!/bin/sh
+# ====================================================================
+# Giri OS — Fail-Closed Secure Session Lock Wrapper (giri-lock)
+# Author: Abhinav Giri / Giri OS Core Engineering Team
+# License: GPL-3.0-or-later
+#
+# Integrates i3lock (X11 keyboard/pointer grab + PAM authentication)
+# with xss-lock and systemd-logind without ever falling back to an
+# insecure/dismissible GUI dialog.
+# Never accepts, stores, or logs passwords or credentials.
+# ====================================================================
+
+set -u
+umask 077
+
+LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/giri/logs"
+mkdir -p "$LOG_DIR" 2>/dev/null || true
+LOCK_LOG="$LOG_DIR/lock.log"
+
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+UID_NUM="$(id -u 2>/dev/null || printf '0')"
+LOCK_FILE="$RUNTIME_DIR/giri-lock-${UID_NUM}.lock"
+
+log_lock() {
+    printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1" >> "$LOCK_LOG" 2>/dev/null || true
+}
+
+MODE="lock"
+for arg in "$@"; do
+    case "$arg" in
+        --verify) MODE="verify" ;;
+        --from-xss) MODE="from-xss" ;;
+        --help|-h)
+            printf 'Usage: giri-lock [--verify | --from-xss]\n'
+            exit 0
+            ;;
+    esac
+done
+
+LOCKER_BIN="${GIRI_LOCKER_BIN:-}"
+if [ -z "$LOCKER_BIN" ]; then
+    LOCKER_BIN="$(command -v i3lock 2>/dev/null || true)"
+fi
+
+if [ "$MODE" = "verify" ]; then
+    printf 'GIRI_LOCK_BINARY=%s\n' "${LOCKER_BIN:-MISSING}"
+    printf 'GIRI_XSS_LOCK=%s\n' "$(command -v xss-lock 2>/dev/null || printf 'MISSING')"
+    printf 'GIRI_FLOCK=%s\n' "$(command -v flock 2>/dev/null || printf 'MISSING')"
+    if [ -n "$LOCKER_BIN" ]; then
+        printf 'GIRI_LOCK_AVAILABLE=true\n'
+        exit 0
+    fi
+    printf 'GIRI_LOCK_AVAILABLE=false\n'
+    exit 127
+fi
+
+if [ -z "${DISPLAY:-}" ]; then
+    log_lock "ERROR: DISPLAY is unset; refusing to report session as locked."
+    printf 'ERROR: DISPLAY is unset; cannot lock X11 session.\n' >&2
+    exit 2
+fi
+
+if [ -z "$LOCKER_BIN" ] || [ ! -x "$LOCKER_BIN" ]; then
+    log_lock "ERROR: Secure locker (i3lock) is missing or not executable. Session NOT locked."
+    printf 'ERROR: Secure locker (i3lock) is unavailable. Session was NOT locked.\n' >&2
+    exit 127
+fi
+
+# Prevent duplicate concurrent locker instances using flock if available.
+if command -v flock >/dev/null 2>&1; then
+    if [ -L "$LOCK_FILE" ]; then
+        log_lock "ERROR: Lock file path is a symlink; refusing to open."
+        printf 'ERROR: Unsafe lock file symlink detected.\n' >&2
+        exit 3
+    fi
+    exec 9>"$LOCK_FILE"
+    if ! flock -n 9; then
+        log_lock "INFO: Lock already active; ignoring duplicate lock request."
+        exit 0
+    fi
+else
+    if pgrep -x i3lock >/dev/null 2>&1; then
+        log_lock "INFO: i3lock already running; ignoring duplicate lock request."
+        exit 0
+    fi
+fi
+
+# If launched manually (not by xss-lock) and xss-lock is actively guarding logind,
+# let the lock proceed directly via i3lock --nofork so exit status is always honest.
+if [ -n "${GIRI_LOCKER_BIN:-}" ]; then
+    log_lock "INFO: Custom GIRI_LOCKER_BIN override active."
+fi
+log_lock "INFO: Engaging session lock via $LOCKER_BIN (mode=$MODE)."
+
+"$LOCKER_BIN" -n -c 050811 -e
+RC=$?
+
+if [ "$RC" -eq 0 ]; then
+    log_lock "INFO: Session unlocked after successful authentication."
+    exit 0
+fi
+
+log_lock "ERROR: Locker exited unexpectedly with code $RC."
+printf 'ERROR: Session locker exited with status %s.\n' "$RC" >&2
+exit "$RC"

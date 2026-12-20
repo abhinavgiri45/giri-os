@@ -19,10 +19,15 @@
     </item>
     <item label="Install Giri OS">
       <action name="Execute">
-        <command>sudo calamares</command>
+        <command>pkexec calamares</command>
       </action>
     </item>
     <separator label="Recovery &amp; System"/>
+    <item label="Lock Session">
+      <action name="Execute">
+        <command>giri-lock</command>
+      </action>
+    </item>
     <item label="Session Recovery &amp; Diagnostics">
       <action name="Execute">
         <command>python3 /usr/share/giri-space/session/giri_recovery.py</command>
@@ -30,7 +35,7 @@
     </item>
     <item label="Restart Giri Space Desktop">
       <action name="Execute">
-        <command>/usr/bin/giri-session --profile classic</command>
+        <command>/usr/bin/giri-session</command>
       </action>
     </item>
     <separator/>

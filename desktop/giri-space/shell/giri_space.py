@@ -371,12 +371,26 @@ def resolve_wallpaper_path(path_or_filename):
     return None
 
 
-# Import local control center
+# Import local control center and real system/X11 modules
 sys.path.insert(0, ROOT_DIR)
+_SHELL_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SHELL_DIR not in sys.path:
+    sys.path.insert(0, _SHELL_DIR)
+
+try:
+    import system_status as sys_status
+except Exception:
+    sys_status = None
+
+try:
+    from x11_windows import X11WindowTracker
+except Exception:
+    X11WindowTracker = None
+
 try:
     import importlib.util
 
-    cc_path = os.path.join(os.path.dirname(__file__), "..", "control-center", "control_center.py")
+    cc_path = os.path.join(_SHELL_DIR, "..", "control-center", "control_center.py")
     spec = importlib.util.spec_from_file_location("control_center", cc_path)
     cc_mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cc_mod)
@@ -392,8 +406,8 @@ class GiriSpaceDesktop(tk.Tk):
     DOCK_BOTTOM_MARGIN = 14
     LAUNCHER_WIDTH = 420
     LAUNCHER_HEIGHT = 520
-    QS_WIDTH = 320
-    QS_HEIGHT = 360
+    QS_WIDTH = 360
+    QS_HEIGHT = 500
 
     def __init__(self, profile="classic", non_interactive=False):
         super().__init__()
@@ -401,8 +415,11 @@ class GiriSpaceDesktop(tk.Tk):
         self.non_interactive = non_interactive
         self._shutting_down = False
         self._clock_after_id = None
+        self._telemetry_after_id = None
+        self._window_after_id = None
         self._pending_sync_ids = set()
         self._x11 = _X11EwmhHelper()
+        self._win_tracker = X11WindowTracker() if X11WindowTracker else None
         self._last_canvas_size = (0, 0)
         self._desktop_wm_wid = 0
 
@@ -419,14 +436,20 @@ class GiriSpaceDesktop(tk.Tk):
         self.configure(bg="#050811")
         self.protocol("WM_DELETE_WINDOW", self.action_logout)
 
-        # System state
+        # System state (no hardcoded fake running apps)
         self.active_space = 1
         self.launcher_open = False
         self.quick_settings_open = False
-        self.running_apps = {"Giri Files", "Giri Control"}
+        self.running_windows = []
+        self.active_wid = 0
+        self.running_apps = set()
         self.selected_category = "All"
+        self.filtered_apps = []
+        self.launcher_selected_index = 0
+        self.launcher_row_buttons = []
+        self.dnd_active = False
 
-        # Palette definition
+        # Palette definition (midnight navy, electric blue & cyan accents)
         self.colors = {
             "bg_dark": "#050811",
             "topbar_bg": "#0a1020",
@@ -434,10 +457,12 @@ class GiriSpaceDesktop(tk.Tk):
             "dock_border": "#1c2b4d",
             "pane_tl": "#00d2ff",
             "pane_tr": "#0066ff",
-            "pane_bl": "#7928ca",
-            "pane_br": "#a855f7",
             "text_light": "#e2e8f0",
             "text_muted": "#8ea4c8",
+            "surface": "#0f172a",
+            "surface_active": "#1b2a47",
+            "accent_cyan": "#00d2ff",
+            "accent_blue": "#2563eb",
         }
 
         self.wallpaper_config = self._load_wallpaper_config()
@@ -446,6 +471,9 @@ class GiriSpaceDesktop(tk.Tk):
         self.setup_desktop()
         self.setup_keyboard_shortcuts()
         self.start_clock_timer()
+        if not self.non_interactive:
+            self.start_telemetry_timer()
+            self.start_window_tracker_timer()
 
         if self.non_interactive:
             for win in (self.topbar_win, self.dock_win, self.launcher_win, self.qs_win, self):
@@ -928,23 +956,62 @@ class GiriSpaceDesktop(tk.Tk):
         self.lbl_tier.pack(side="left", padx=6)
 
         self.lbl_cpu = tk.Label(
-            self.right_frame, text="CPU: 5%", font=("Segoe UI", 9), fg="#8ea4c8", bg=self.colors["topbar_bg"]
+            self.right_frame, text="CPU: N/A", font=("Segoe UI", 9), fg="#8ea4c8", bg=self.colors["topbar_bg"]
         )
-        self.lbl_cpu.pack(side="left", padx=6)
+        self.lbl_cpu.pack(side="left", padx=5)
 
         self.lbl_ram = tk.Label(
-            self.right_frame, text="RAM: 410 MB", font=("Segoe UI", 9), fg="#8ea4c8", bg=self.colors["topbar_bg"]
+            self.right_frame, text="RAM: N/A", font=("Segoe UI", 9), fg="#8ea4c8", bg=self.colors["topbar_bg"]
         )
-        self.lbl_ram.pack(side="left", padx=6)
+        self.lbl_ram.pack(side="left", padx=5)
+
+        self.lbl_net = tk.Label(
+            self.right_frame, text="Net: N/A", font=("Segoe UI", 9), fg="#8ea4c8", bg=self.colors["topbar_bg"]
+        )
+        self.lbl_net.pack(side="left", padx=5)
+
+        self.btn_audio = tk.Button(
+            self.right_frame,
+            text="Vol: N/A",
+            font=("Segoe UI", 9),
+            bg=self.colors["topbar_bg"],
+            fg="#8ea4c8",
+            activebackground="#1a274c",
+            relief="flat",
+            padx=4,
+            takefocus=0,
+            command=self._topbar_audio_click,
+        )
+        self.btn_audio.pack(side="left", padx=4)
+
+        self.lbl_battery = tk.Label(
+            self.right_frame, text="", font=("Segoe UI", 9), fg="#8ea4c8", bg=self.colors["topbar_bg"]
+        )
+        # Packed dynamically only when a real battery is present.
+
+        self.btn_dnd = tk.Button(
+            self.right_frame,
+            text="Alerts",
+            font=("Segoe UI", 8),
+            bg="#101a33",
+            fg="#8ea4c8",
+            activebackground="#1a274c",
+            relief="flat",
+            padx=6,
+            takefocus=0,
+            command=self.toggle_dnd,
+        )
+        self.btn_dnd.pack(side="left", padx=4)
 
         self.btn_qs = tk.Button(
             self.right_frame,
-            text=" ⚙️ ",
-            font=("Segoe UI", 10),
+            text="Settings",
+            font=("Segoe UI", 8, "bold"),
             bg="#101a33",
             fg=self.colors["pane_tl"],
             activebackground="#1a274c",
             relief="flat",
+            padx=6,
             takefocus=0,
             command=self.toggle_quick_settings,
         )
@@ -985,17 +1052,20 @@ class GiriSpaceDesktop(tk.Tk):
         self.dock_frame.pack(fill="both", expand=True)
 
         self.dock_items = [
-            ("G", "Giri Launch", self.toggle_launcher),
-            ("📁", "Giri Files", lambda: self.launch_app("Giri Files")),
-            ("🌉", "Giri Bridge", lambda: self.launch_app("Giri Bridge")),
-            ("🎮", "Giri Gaming", lambda: self.launch_app("Giri Gaming")),
-            ("💻", "Terminal", lambda: self.launch_app("Terminal")),
-            ("⚙️", "Giri Control", self.open_control_center),
-            ("🔄", "Giri Update", lambda: self.launch_app("Giri Update")),
+            ("G", "Giri Launch", self.toggle_launcher, None),
+            ("📁", "Giri Files", lambda: self.dock_activate_or_launch("Giri Files", ["thunar", "pcmanfm", "nautilus"]), ["thunar", "pcmanfm", "nautilus", "files"]),
+            ("💻", "Terminal", lambda: self.dock_activate_or_launch("Terminal", ["kitty", "xterm", "xfce4-terminal"]), ["kitty", "xterm", "xfce4-terminal", "gnome-terminal", "terminal"]),
+            ("📝", "Text Editor", lambda: self.dock_activate_or_launch("Text Editor", ["mousepad", "gedit", "featherpad"]), ["mousepad", "gedit", "featherpad"]),
+            ("🖼️", "Images", lambda: self.dock_activate_or_launch("Image Viewer", ["viewnior", "eog", "feh"]), ["viewnior", "eog"]),
+            ("📊", "Monitor", lambda: self.dock_activate_or_launch("System Monitor", ["xfce4-taskmanager", "gnome-system-monitor"]), ["htop", "xfce4-taskmanager", "gnome-system-monitor"]),
+            ("⚙️", "Giri Control", self.open_control_center, ["giri control", "control center"]),
         ]
 
         self.dock_dots = {}
-        for icon, name, action in self.dock_items:
+        self.dock_buttons = {}
+        self.dock_frames = {}
+        self.dock_matchers = {}
+        for icon, name, action, matchers in self.dock_items:
             f = tk.Frame(self.dock_frame, bg=self.colors["dock_bg"])
             f.pack(side="left", expand=True, fill="both", padx=3, pady=4)
 
@@ -1012,22 +1082,117 @@ class GiriSpaceDesktop(tk.Tk):
                 command=action,
             )
             btn.pack(side="top")
+            if matchers:
+                btn.bind("<Button-3>", lambda ev, n=name, m=matchers: self._show_dock_context_menu(ev, n, m))
 
-            is_running = name in self.running_apps
             dot = tk.Label(
                 f,
-                text="•" if is_running else " ",
-                font=("Segoe UI", 8),
+                text=" ",
+                font=("Segoe UI", 8, "bold"),
                 fg=self.colors["pane_tl"],
                 bg=self.colors["dock_bg"],
             )
             dot.pack(side="bottom")
             self.dock_dots[name] = dot
+            self.dock_buttons[name] = btn
+            self.dock_frames[name] = f
+            if matchers:
+                self.dock_matchers[name] = matchers
+
+    def _find_matching_window(self, matchers):
+        """Returns matching tracked X11 window dict (prefers active match) or None."""
+        keys = [m.lower() for m in (matchers or [])]
+        matches = []
+        for win in self.running_windows:
+            hay = " ".join([
+                str(win.get("title", "")),
+                str(win.get("wm_class", "")),
+                str(win.get("wm_instance", "")),
+            ]).lower()
+            if any(k in hay for k in keys):
+                matches.append(win)
+        for m in matches:
+            if m.get("active"):
+                return m
+        return matches[0] if matches else None
+
+    def dock_activate_or_launch(self, name, candidates):
+        """Focuses an existing matching X11 window; launches an installed executable only if none is running."""
+        matchers = self.dock_matchers.get(name, [name.lower()])
+        existing = self._find_matching_window(matchers)
+        if existing and self._win_tracker and self._win_tracker.available:
+            self._win_tracker.activate_window(existing["wid"])
+            return
+        self.launch_app(name, candidates=candidates)
+
+    def _show_dock_context_menu(self, event, name, matchers):
+        existing = self._find_matching_window(matchers)
+        if not existing or not self._win_tracker or not self._win_tracker.available:
+            return
+        menu = tk.Menu(self.dock_win, tearoff=0, bg="#0c1428", fg="#e2e8f0", activebackground="#1b2a47", activeforeground="#00d2ff")
+        menu.add_command(
+            label=f"Switch to {existing.get('title', name)[:32]}",
+            command=lambda w=existing["wid"]: self._win_tracker.activate_window(w),
+        )
+        menu.add_separator()
+        menu.add_command(
+            label=f"Close {existing.get('title', name)[:32]}",
+            command=lambda w=existing["wid"]: self._win_tracker.close_window(w),
+        )
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def refresh_running_windows(self):
+        """Updates Dock running/active indicators strictly from real X11 EWMH properties."""
+        if not self._win_tracker or not self._win_tracker.available:
+            return
+        state = self._win_tracker.list_windows(exclude_pids={os.getpid()})
+        self.running_windows = state.get("windows", [])
+        self.active_wid = state.get("active_wid", 0)
+        cur_desk = state.get("current_desktop", 0)
+        if isinstance(cur_desk, int) and 0 <= cur_desk <= 3 and (cur_desk + 1) != self.active_space:
+            self.active_space = cur_desk + 1
+            for n, btn in self.space_btns:
+                btn.config(
+                    bg="#16223d" if n == self.active_space else self.colors["topbar_bg"],
+                    fg="#ffffff" if n == self.active_space else "#8ea4c8",
+                )
+            self.draw_wallpaper()
+
+        self.running_apps = {w.get("title", "") for w in self.running_windows if w.get("title")}
+        self.update_dock_indicators()
 
     def update_dock_indicators(self):
         for name, dot in self.dock_dots.items():
-            is_running = name in self.running_apps
-            dot.config(text="•" if is_running else " ")
+            matchers = self.dock_matchers.get(name)
+            btn = self.dock_buttons.get(name)
+            frame = self.dock_frames.get(name)
+            if not matchers:
+                continue
+            win = self._find_matching_window(matchers)
+            if win and win.get("active"):
+                dot.config(text="●", fg="#00d2ff")
+                if frame:
+                    frame.config(bg="#162647")
+                if btn:
+                    btn.config(bg="#162647")
+                dot.config(bg="#162647")
+            elif win:
+                dot.config(text="•", fg="#8ea4c8")
+                if frame:
+                    frame.config(bg=self.colors["dock_bg"])
+                if btn:
+                    btn.config(bg=self.colors["dock_bg"])
+                dot.config(bg=self.colors["dock_bg"])
+            else:
+                dot.config(text=" ", fg=self.colors["pane_tl"])
+                if frame:
+                    frame.config(bg=self.colors["dock_bg"])
+                if btn:
+                    btn.config(bg=self.colors["dock_bg"])
+                dot.config(bg=self.colors["dock_bg"])
 
     def setup_launcher(self):
         sw, _ = self._query_screen_size()
@@ -1069,12 +1234,15 @@ class GiriSpaceDesktop(tk.Tk):
             relief="flat",
         )
         self.search_entry.pack(fill="x", pady=(4, 8))
-        self.search_entry.bind("<KeyRelease>", self.filter_apps)
+        self.search_entry.bind("<KeyRelease>", self._on_launcher_key)
+        self.search_entry.bind("<Down>", lambda _e: self._launcher_move_selection(1))
+        self.search_entry.bind("<Up>", lambda _e: self._launcher_move_selection(-1))
+        self.search_entry.bind("<Return>", lambda _e: self._launcher_activate_selected())
 
         cat_frame = tk.Frame(self.launcher_frame, bg="#0a1020")
         cat_frame.pack(fill="x", pady=(0, 8))
 
-        self.categories = ["All", "System", "Dev", "Media", "Settings", "Bridge"]
+        self.categories = ["All", "System", "Dev", "Media", "Settings", "Office"]
         self.cat_buttons = {}
         for cat in self.categories:
             btn = tk.Button(
@@ -1095,41 +1263,81 @@ class GiriSpaceDesktop(tk.Tk):
         self.app_list_frame = tk.Frame(self.launcher_frame, bg="#0a1020")
         self.app_list_frame.pack(fill="both", expand=True)
 
-        self.apps = [
-            ("📁 Giri Files", "File Manager & Storage Browser", "System"),
-            ("🌉 Giri Bridge", "Windows Application Compatibility (.exe)", "Bridge"),
-            ("🎮 Giri Gaming Dashboard", "Steam, GameMode & Controller Manager", "Media"),
-            ("⚙️ Giri Control", "System Settings, Display & Hardware", "Settings"),
-            ("🔄 Giri Update", "Debian Package & Kernel Updater", "System"),
-            ("💻 Giri Terminal", "Bash Console & Shell Utilities", "Dev"),
-            ("🌐 Giri Browser", "Secure Web Browser", "Media"),
-            ("📝 Text Editor", "Lightweight Code & Document Editor", "Dev"),
-            ("📊 System Monitor", "Live CPU, Memory & Disk Activity", "System"),
-            ("📦 Software Center", "Install & Manage Debian Packages", "System"),
-        ]
+        self.apps = self._discover_launcher_apps()
         self.populate_apps(self.apps)
 
         pwr_footer = tk.Frame(self.launcher_frame, bg="#060c18", pady=6)
         pwr_footer.pack(fill="x", side="bottom")
 
         tk.Button(
-            pwr_footer, text="🔒 Lock", font=("Segoe UI", 8), bg="#0f172a", fg="#c2d5ee", relief="flat", command=self.action_lock
+            pwr_footer, text="Lock", font=("Segoe UI", 8), bg="#0f172a", fg="#c2d5ee", relief="flat", command=self.action_lock
         ).pack(side="left", expand=True, fill="x", padx=2)
         tk.Button(
-            pwr_footer, text="🚪 Log Out", font=("Segoe UI", 8), bg="#0f172a", fg="#c2d5ee", relief="flat", command=self.action_logout
+            pwr_footer, text="Log Out", font=("Segoe UI", 8), bg="#0f172a", fg="#c2d5ee", relief="flat", command=self.action_logout
         ).pack(side="left", expand=True, fill="x", padx=2)
         tk.Button(
-            pwr_footer, text="↺ Reboot", font=("Segoe UI", 8), bg="#0f172a", fg="#ffaa44", relief="flat", command=self.action_reboot
+            pwr_footer, text="Reboot", font=("Segoe UI", 8), bg="#0f172a", fg="#ffaa44", relief="flat", command=self.action_reboot
         ).pack(side="left", expand=True, fill="x", padx=2)
         tk.Button(
             pwr_footer,
-            text="⏻ Shut Down",
+            text="Shut Down",
             font=("Segoe UI", 8, "bold"),
             bg="#1a1216",
             fg="#ff5555",
             relief="flat",
             command=self.action_shutdown,
         ).pack(side="left", expand=True, fill="x", padx=2)
+
+    def _discover_launcher_apps(self):
+        """Discovers genuine installed XDG .desktop applications; never fabricates missing apps."""
+        discovered = []
+        if sys_status is not None:
+            try:
+                discovered = sys_status.discover_applications()
+            except Exception:
+                discovered = []
+        return discovered
+
+    def _on_launcher_key(self, event=None):
+        if event is not None and event.keysym in ("Up", "Down", "Return", "Escape"):
+            return
+        self.filter_apps()
+
+    def _launcher_move_selection(self, delta):
+        if not self.filtered_apps:
+            return "break"
+        self.launcher_selected_index = (self.launcher_selected_index + delta) % len(self.filtered_apps)
+        self._update_launcher_selection_highlight()
+        return "break"
+
+    def _launcher_activate_selected(self):
+        if not self.filtered_apps:
+            return "break"
+        idx = max(0, min(self.launcher_selected_index, len(self.filtered_apps) - 1))
+        entry = self.filtered_apps[idx]
+        self._launch_desktop_entry(entry)
+        return "break"
+
+    def _update_launcher_selection_highlight(self):
+        for i, btn in enumerate(self.launcher_row_buttons):
+            if not btn.winfo_exists():
+                continue
+            if i == self.launcher_selected_index:
+                btn.config(bg="#1b2a47", fg="#00d2ff")
+            else:
+                btn.config(bg="#0f172a", fg="#c2d5ee")
+
+    def _launch_desktop_entry(self, entry):
+        if self.launcher_open:
+            self.toggle_launcher()
+        argv = entry.get("argv") if isinstance(entry, dict) else None
+        if argv and sys_status is not None:
+            ok, msg = sys_status.launch_argv_safely(argv)
+            if not ok:
+                messagebox.showerror("Launch Failed", f"Could not launch {entry.get('name', 'application')}:\n{msg}")
+            return
+        if isinstance(entry, dict):
+            self.launch_app(entry.get("name", ""))
 
     def select_category(self, cat):
         self.selected_category = cat
@@ -1144,30 +1352,50 @@ class GiriSpaceDesktop(tk.Tk):
         for w in self.app_list_frame.winfo_children():
             w.destroy()
 
-        for item in app_list:
-            name, desc = item[0], item[1]
+        visible = list(app_list)[:12]
+        self.filtered_apps = visible
+        self.launcher_row_buttons = []
+        self.launcher_selected_index = 0
+
+        if not visible:
+            tk.Label(
+                self.app_list_frame,
+                text="No matching installed applications found.",
+                font=("Segoe UI", 9, "italic"),
+                fg="#8ea4c8",
+                bg="#0a1020",
+                pady=18,
+            ).pack(fill="x")
+            return
+
+        for i, item in enumerate(visible):
+            name = item.get("name", "Application")
+            desc = item.get("comment", "Installed Application")
             btn = tk.Button(
                 self.app_list_frame,
                 text=f"{name}\n   {desc}",
                 font=("Segoe UI", 9),
                 justify="left",
                 anchor="w",
-                bg="#0f172a",
-                fg="#c2d5ee",
+                bg="#1b2a47" if i == 0 else "#0f172a",
+                fg="#00d2ff" if i == 0 else "#c2d5ee",
                 activebackground="#162447",
                 activeforeground="#00d2ff",
                 relief="flat",
                 padx=8,
                 pady=4,
-                command=lambda n=name: self.launch_app(n),
+                command=lambda ent=item: self._launch_desktop_entry(ent),
             )
             btn.pack(fill="x", pady=2)
+            self.launcher_row_buttons.append(btn)
 
     def filter_apps(self, event=None):
         query = self.search_entry.get().lower().strip()
         filtered = []
         for item in self.apps:
-            name, desc, cat = item[0], item[1], item[2]
+            name = item.get("name", "")
+            desc = item.get("comment", "")
+            cat = item.get("category", "Other")
             if self.selected_category != "All" and cat != self.selected_category:
                 continue
             if query and query not in name.lower() and query not in desc.lower():
@@ -1193,92 +1421,241 @@ class GiriSpaceDesktop(tk.Tk):
             highlightbackground="#223359",
             highlightthickness=1,
             padx=16,
-            pady=16,
+            pady=14,
         )
         self.qs_frame.pack(fill="both", expand=True)
 
         tk.Label(self.qs_frame, text="Quick Settings", font=("Segoe UI", 12, "bold"), fg="#ffffff", bg="#0c1428").pack(
-            anchor="w", pady=(0, 10)
+            anchor="w", pady=(0, 8)
         )
 
-        toggles = [
-            ("📶 Wi-Fi: Connected", True),
-            ("🎮 Game Mode: Ready", True),
-            ("🌙 Night Light", False),
-            ("⚡ High Performance", False),
-        ]
         grid_f = tk.Frame(self.qs_frame, bg="#0c1428")
-        grid_f.pack(fill="x", pady=4)
+        grid_f.pack(fill="x", pady=2)
 
-        for i, (text, active) in enumerate(toggles):
-            btn = tk.Button(
-                grid_f,
-                text=text,
-                font=("Segoe UI", 9, "bold" if active else "normal"),
-                bg="#0066ff" if active else "#16223d",
-                fg="#ffffff" if active else "#8ea4c8",
-                activebackground="#0088ff",
-                relief="flat",
-                padx=8,
-                pady=8,
-            )
-            btn.grid(row=i // 2, column=i % 2, sticky="ew", padx=4, pady=4)
+        self.btn_qs_wifi = tk.Button(
+            grid_f, text="Wi-Fi: N/A", font=("Segoe UI", 8, "bold"), bg="#16223d", fg="#8ea4c8",
+            relief="flat", padx=8, pady=7, command=self._qs_toggle_wifi,
+        )
+        self.btn_qs_wifi.grid(row=0, column=0, sticky="ew", padx=3, pady=3)
+
+        self.btn_qs_bt = tk.Button(
+            grid_f, text="Bluetooth: N/A", font=("Segoe UI", 8, "bold"), bg="#16223d", fg="#8ea4c8",
+            relief="flat", padx=8, pady=7, command=self._qs_toggle_bt,
+        )
+        self.btn_qs_bt.grid(row=0, column=1, sticky="ew", padx=3, pady=3)
+
+        self.btn_qs_night = tk.Button(
+            grid_f, text="Night Light", font=("Segoe UI", 8, "bold"), bg="#16223d", fg="#c2d5ee",
+            relief="flat", padx=8, pady=7, command=self._qs_toggle_nightlight,
+        )
+        self.btn_qs_night.grid(row=1, column=0, sticky="ew", padx=3, pady=3)
+
+        self.btn_qs_dnd = tk.Button(
+            grid_f, text="DND: N/A", font=("Segoe UI", 8, "bold"), bg="#16223d", fg="#8ea4c8",
+            relief="flat", padx=8, pady=7, command=self._qs_toggle_dnd,
+        )
+        self.btn_qs_dnd.grid(row=1, column=1, sticky="ew", padx=3, pady=3)
+
         grid_f.grid_columnconfigure(0, weight=1)
         grid_f.grid_columnconfigure(1, weight=1)
 
-        tk.Label(self.qs_frame, text="Visual Profile:", font=("Segoe UI", 10, "bold"), fg="#8ea4c8", bg="#0c1428").pack(
-            anchor="w", pady=(10, 4)
+        tk.Label(
+            self.qs_frame,
+            text="Game Mode / Performance profiles: Unavailable (deferred)",
+            font=("Segoe UI", 7),
+            fg="#64748b",
+            bg="#0c1428",
+        ).pack(anchor="w", pady=(4, 6))
+
+        aud_hdr = tk.Frame(self.qs_frame, bg="#0c1428")
+        aud_hdr.pack(fill="x", pady=(4, 0))
+        self.lbl_qs_vol = tk.Label(aud_hdr, text="Volume: N/A", font=("Segoe UI", 8, "bold"), fg="#8ea4c8", bg="#0c1428")
+        self.lbl_qs_vol.pack(side="left")
+        self.btn_qs_mute = tk.Button(
+            aud_hdr, text="Mute", font=("Segoe UI", 7), bg="#16223d", fg="#c2d5ee",
+            relief="flat", padx=6, command=self._qs_toggle_mute,
+        )
+        self.btn_qs_mute.pack(side="right")
+        self.qs_vol_scale = tk.Scale(
+            self.qs_frame, from_=0, to=100, orient="horizontal", showvalue=False,
+            bg="#0c1428", fg="#00d2ff", troughcolor="#16223d", highlightthickness=0,
+            command=self._qs_set_volume,
+        )
+        self.qs_vol_scale.pack(fill="x")
+
+        self.lbl_qs_bri = tk.Label(self.qs_frame, text="Brightness: N/A", font=("Segoe UI", 8, "bold"), fg="#8ea4c8", bg="#0c1428")
+        self.lbl_qs_bri.pack(anchor="w", pady=(6, 0))
+        self.qs_bri_scale = tk.Scale(
+            self.qs_frame, from_=5, to=100, orient="horizontal", showvalue=False,
+            bg="#0c1428", fg="#00d2ff", troughcolor="#16223d", highlightthickness=0,
+            command=self._qs_set_brightness,
+        )
+        self.qs_bri_scale.pack(fill="x")
+
+        tk.Label(self.qs_frame, text="Visual Profile:", font=("Segoe UI", 9, "bold"), fg="#8ea4c8", bg="#0c1428").pack(
+            anchor="w", pady=(8, 3)
         )
         p_frame = tk.Frame(self.qs_frame, bg="#0c1428")
         p_frame.pack(fill="x")
 
         tk.Button(
-            p_frame,
-            text="Giri Classic",
-            font=("Segoe UI", 9),
+            p_frame, text="Giri Classic", font=("Segoe UI", 8),
             bg="#1b2a47" if self.profile == "classic" else "#10182c",
             fg="#00d2ff" if self.profile == "classic" else "#8ea4c8",
-            relief="flat",
-            command=lambda: self.switch_profile("classic"),
+            relief="flat", command=lambda: self.switch_profile("classic"),
         ).pack(side="left", expand=True, fill="x", padx=2)
         tk.Button(
-            p_frame,
-            text="Giri Modern",
-            font=("Segoe UI", 9),
+            p_frame, text="Giri Modern", font=("Segoe UI", 8),
             bg="#0066ff" if self.profile == "modern" else "#10182c",
             fg="#ffffff" if self.profile == "modern" else "#8ea4c8",
-            relief="flat",
-            command=lambda: self.switch_profile("modern"),
+            relief="flat", command=lambda: self.switch_profile("modern"),
         ).pack(side="left", expand=True, fill="x", padx=2)
 
-        tk.Label(self.qs_frame, text="Theme Mode:", font=("Segoe UI", 10, "bold"), fg="#8ea4c8", bg="#0c1428").pack(
-            anchor="w", pady=(10, 4)
+        tk.Label(self.qs_frame, text="Theme Mode:", font=("Segoe UI", 9, "bold"), fg="#8ea4c8", bg="#0c1428").pack(
+            anchor="w", pady=(8, 3)
         )
         t_frame = tk.Frame(self.qs_frame, bg="#0c1428")
         t_frame.pack(fill="x")
 
         cur_theme = self.wallpaper_config.get("theme", "dark")
         self.btn_theme_dark = tk.Button(
-            t_frame,
-            text="🌙 Dark",
-            font=("Segoe UI", 9, "bold" if cur_theme == "dark" else "normal"),
+            t_frame, text="Dark", font=("Segoe UI", 8, "bold" if cur_theme == "dark" else "normal"),
             bg="#1b2a47" if cur_theme == "dark" else "#10182c",
             fg="#00d2ff" if cur_theme == "dark" else "#8ea4c8",
-            relief="flat",
-            command=lambda: self.switch_theme("dark"),
+            relief="flat", command=lambda: self.switch_theme("dark"),
         )
         self.btn_theme_dark.pack(side="left", expand=True, fill="x", padx=2)
 
         self.btn_theme_light = tk.Button(
-            t_frame,
-            text="☀ Light",
-            font=("Segoe UI", 9, "bold" if cur_theme == "light" else "normal"),
+            t_frame, text="Light", font=("Segoe UI", 8, "bold" if cur_theme == "light" else "normal"),
             bg="#e2e8f0" if cur_theme == "light" else "#10182c",
             fg="#0f172a" if cur_theme == "light" else "#8ea4c8",
-            relief="flat",
-            command=lambda: self.switch_theme("light"),
+            relief="flat", command=lambda: self.switch_theme("light"),
         )
         self.btn_theme_light.pack(side="left", expand=True, fill="x", padx=2)
+
+        pwr_f = tk.Frame(self.qs_frame, bg="#0c1428")
+        pwr_f.pack(fill="x", side="bottom", pady=(8, 0))
+        tk.Button(pwr_f, text="Lock", font=("Segoe UI", 8), bg="#0f172a", fg="#c2d5ee", relief="flat", command=self.action_lock).pack(side="left", expand=True, fill="x", padx=2)
+        tk.Button(pwr_f, text="Log Out", font=("Segoe UI", 8), bg="#0f172a", fg="#c2d5ee", relief="flat", command=self.action_logout).pack(side="left", expand=True, fill="x", padx=2)
+        tk.Button(pwr_f, text="Reboot", font=("Segoe UI", 8), bg="#0f172a", fg="#ffaa44", relief="flat", command=self.action_reboot).pack(side="left", expand=True, fill="x", padx=2)
+        tk.Button(pwr_f, text="Power", font=("Segoe UI", 8, "bold"), bg="#2a1418", fg="#ff5555", relief="flat", command=self.action_shutdown).pack(side="left", expand=True, fill="x", padx=2)
+
+        self._qs_updating = False
+        if not self.non_interactive:
+            self.refresh_quick_settings()
+
+    def refresh_quick_settings(self):
+        """Refreshes Quick Settings controls from real system state; never fakes unavailable hardware."""
+        if sys_status is None:
+            return
+        self._qs_updating = True
+        try:
+            net = sys_status.get_network_status()
+            if not net["available"]:
+                self.btn_qs_wifi.config(text="Wi-Fi: Unavailable", bg="#10182c", fg="#64748b", state="disabled")
+            elif net.get("wifi_enabled") is False:
+                self.btn_qs_wifi.config(text="Wi-Fi: Off", bg="#16223d", fg="#8ea4c8", state="normal")
+            elif net["connected"]:
+                self.btn_qs_wifi.config(text=f"Net: {net['name'][:12]}", bg="#0066ff", fg="#ffffff", state="normal")
+            else:
+                self.btn_qs_wifi.config(text="Wi-Fi: Disconnected", bg="#16223d", fg="#c2d5ee", state="normal")
+
+            bt = sys_status.get_bluetooth_status()
+            if not bt["available"]:
+                self.btn_qs_bt.config(text="BT: Unavailable", bg="#10182c", fg="#64748b", state="disabled")
+            elif bt["powered"]:
+                self.btn_qs_bt.config(text="Bluetooth: On", bg="#0066ff", fg="#ffffff", state="normal")
+            else:
+                self.btn_qs_bt.config(text="Bluetooth: Off", bg="#16223d", fg="#c2d5ee", state="normal")
+
+            dnd = sys_status.get_dnd_status()
+            if not dnd["available"]:
+                self.btn_qs_dnd.config(text="DND: Unavailable", bg="#10182c", fg="#64748b", state="disabled")
+            else:
+                self.dnd_active = bool(dnd["paused"])
+                self.btn_qs_dnd.config(
+                    text="DND: On" if self.dnd_active else "DND: Off",
+                    bg="#0066ff" if self.dnd_active else "#16223d",
+                    fg="#ffffff" if self.dnd_active else "#c2d5ee",
+                    state="normal",
+                )
+
+            aud = sys_status.get_audio_status()
+            if not aud["available"]:
+                self.lbl_qs_vol.config(text="Volume: Unavailable")
+                self.qs_vol_scale.config(state="disabled")
+                self.btn_qs_mute.config(state="disabled")
+            else:
+                label = "Muted" if aud["muted"] else f"{aud['volume']}%"
+                self.lbl_qs_vol.config(text=f"Volume: {label}")
+                self.qs_vol_scale.config(state="normal")
+                self.qs_vol_scale.set(min(100, aud["volume"]))
+                self.btn_qs_mute.config(state="normal", text="Unmute" if aud["muted"] else "Mute")
+
+            bri = sys_status.get_brightness_status()
+            if not bri["available"]:
+                self.lbl_qs_bri.config(text="Brightness: Unavailable")
+                self.qs_bri_scale.config(state="disabled")
+            else:
+                self.lbl_qs_bri.config(text=f"Brightness: {bri['percent']}%")
+                self.qs_bri_scale.config(state="normal")
+                self.qs_bri_scale.set(bri["percent"])
+        finally:
+            self._qs_updating = False
+
+    def _qs_toggle_wifi(self):
+        if sys_status is None:
+            return
+        net = sys_status.get_network_status()
+        if not net["available"] or net.get("wifi_enabled") is None:
+            return
+        sys_status.set_wifi_enabled(not net["wifi_enabled"])
+        self.refresh_quick_settings()
+        self.refresh_telemetry()
+
+    def _qs_toggle_bt(self):
+        if sys_status is None:
+            return
+        bt = sys_status.get_bluetooth_status()
+        if not bt["available"]:
+            return
+        sys_status.set_bluetooth_enabled(not bt["powered"])
+        self.refresh_quick_settings()
+
+    def _qs_toggle_nightlight(self):
+        self.toggle_night_light()
+
+    def _qs_toggle_dnd(self):
+        self.toggle_dnd()
+        self.refresh_quick_settings()
+
+    def _qs_toggle_mute(self):
+        if sys_status is None:
+            return
+        sys_status.toggle_audio_mute()
+        self.refresh_quick_settings()
+        self.refresh_telemetry()
+
+    def _qs_set_volume(self, value):
+        if getattr(self, "_qs_updating", False) or sys_status is None:
+            return
+        sys_status.set_audio_volume(int(float(value)))
+        self.lbl_qs_vol.config(text=f"Volume: {int(float(value))}%")
+
+    def _qs_set_brightness(self, value):
+        if getattr(self, "_qs_updating", False) or sys_status is None:
+            return
+        ok, _ = sys_status.set_brightness_percent(int(float(value)))
+        if ok:
+            self.lbl_qs_bri.config(text=f"Brightness: {int(float(value))}%")
+
+    def _topbar_audio_click(self):
+        if sys_status is not None and sys_status.get_audio_status()["available"]:
+            sys_status.toggle_audio_mute()
+            self.refresh_telemetry()
+        else:
+            self.toggle_quick_settings()
 
     def _withdraw_overlay(self, win):
         if win and win.winfo_exists():
@@ -1324,6 +1701,8 @@ class GiriSpaceDesktop(tk.Tk):
         else:
             if self.launcher_open:
                 self.toggle_launcher()
+            if not self.non_interactive:
+                self.refresh_quick_settings()
             self._present_overlay(self.qs_win, "quick_settings", self._qs_geometry)
             self.quick_settings_open = True
 
@@ -1344,6 +1723,8 @@ class GiriSpaceDesktop(tk.Tk):
                 btn.config(bg="#16223d", fg="#ffffff")
             else:
                 btn.config(bg=self.colors["topbar_bg"], fg="#8ea4c8")
+        if not self.non_interactive and self._win_tracker and self._win_tracker.available:
+            self._win_tracker.switch_desktop(num - 1)
         self.draw_wallpaper()
 
     def switch_profile(self, profile):
@@ -1391,10 +1772,7 @@ class GiriSpaceDesktop(tk.Tk):
         if self.quick_settings_open:
             self.toggle_quick_settings()
 
-    def launch_app(self, name):
-        clean_name = name.split(" ", 1)[-1]
-        self.running_apps.add(clean_name)
-        self.update_dock_indicators()
+    def launch_app(self, name, candidates=None):
         if self.launcher_open:
             self.toggle_launcher()
 
@@ -1412,32 +1790,37 @@ class GiriSpaceDesktop(tk.Tk):
             return
 
         app_commands = {
-            "Terminal": ["kitty", "xterm", "xfce4-terminal", "gnome-terminal", "powershell.exe", "cmd.exe"],
-            "Files": ["thunar", "pcmanfm", "nautilus", "explorer.exe"],
-            "Text Editor": ["mousepad", "gedit", "featherpad", "notepad.exe"],
-            "System Monitor": ["gnome-system-monitor", "htop", "taskmgr.exe"],
-            "Browser": ["firefox", "chromium", "google-chrome"],
+            "Terminal": ["kitty", "xterm", "xfce4-terminal", "gnome-terminal"],
+            "Files": ["thunar", "pcmanfm", "nautilus"],
+            "Text Editor": ["mousepad", "gedit", "featherpad"],
+            "System Monitor": ["xfce4-taskmanager", "gnome-system-monitor"],
+            "Image Viewer": ["viewnior", "eog"],
         }
 
-        matched = False
-        for key, cmds in app_commands.items():
-            if key.lower() in name.lower():
-                for cmd in cmds:
-                    if shutil.which(cmd):
-                        try:
-                            subprocess.Popen([cmd])
-                            matched = True
-                            break
-                        except Exception:
-                            pass
-                if matched:
+        cmds = list(candidates) if candidates else []
+        if not cmds:
+            for key, c_list in app_commands.items():
+                if key.lower() in name.lower():
+                    cmds = c_list
                     break
 
-        if not matched:
-            messagebox.showinfo(
-                "Giri Space Application",
-                f"Application: {name}\nProfile: Giri {self.profile.capitalize()}\nStatus: Launched or registered in session.",
-            )
+        for cmd in cmds:
+            if shutil.which(cmd):
+                if sys_status is not None:
+                    ok, _ = sys_status.launch_argv_safely([cmd])
+                    if ok:
+                        return
+                else:
+                    try:
+                        subprocess.Popen([cmd], shell=False)
+                        return
+                    except OSError:
+                        pass
+
+        messagebox.showwarning(
+            "Application Unavailable",
+            f"{name} is not installed or no matching executable was found.",
+        )
 
     def open_control_center(self):
         if GiriControlCenter:
@@ -1473,15 +1856,30 @@ class GiriSpaceDesktop(tk.Tk):
                 print(f"Error toggling night light: {e}")
 
     def toggle_dnd(self):
-        """Toggles Do Not Disturb (Focus Mode) to mute desktop notifications."""
+        """Toggles Do Not Disturb via dunstctl; reports honestly if unavailable."""
+        if sys_status is not None:
+            cur = sys_status.get_dnd_status()
+            if not cur["available"]:
+                if hasattr(self, "btn_dnd") and self.btn_dnd.winfo_exists():
+                    self.btn_dnd.config(text="DND: N/A", fg="#64748b")
+                return
+            target = not bool(cur["paused"])
+            ok, _ = sys_status.set_dnd_enabled(target)
+            if ok:
+                self.dnd_active = target
+                if hasattr(self, "btn_dnd") and self.btn_dnd.winfo_exists():
+                    self.btn_dnd.config(
+                        text="DND" if self.dnd_active else "Alerts",
+                        bg="#0066ff" if self.dnd_active else "#101a33",
+                        fg="#ffffff" if self.dnd_active else "#8ea4c8",
+                    )
+            return
         self.dnd_active = not getattr(self, "dnd_active", False)
         if shutil.which("dunstctl"):
             try:
                 subprocess.run(["dunstctl", "set-paused", "true" if self.dnd_active else "false"], check=False)
             except Exception:
                 pass
-        mode_str = "Enabled (Notifications Paused)" if self.dnd_active else "Disabled (Notifications Active)"
-        print(f"[+] Do Not Disturb: {mode_str}")
 
     # =========================================================================
     # Session Management & Power Actions
@@ -1550,25 +1948,51 @@ class GiriSpaceDesktop(tk.Tk):
             command=dialog.destroy,
         ).pack(pady=(8, 0))
 
+    def _resolve_giri_lock(self):
+        candidates = [
+            shutil.which("giri-lock"),
+            os.path.join(ROOT_DIR, "desktop", "giri-space", "session", "giri-lock"),
+            "/usr/share/giri-space/session/giri-lock",
+        ]
+        for path in candidates:
+            if path and os.path.isfile(path) and os.access(path, os.X_OK):
+                return path
+        return None
+
     def action_lock(self):
-        for cmd in [["loginctl", "lock-session"], ["xflock4"], ["slock"], ["i3lock"]]:
-            if shutil.which(cmd[0]):
-                try:
-                    subprocess.run(cmd, check=True)
+        """Engages fail-closed secure session locking via giri-lock / i3lock (PAM). Never shows fake locked dialog."""
+        lock_bin = self._resolve_giri_lock()
+        if lock_bin:
+            try:
+                res = subprocess.run([lock_bin], check=False)
+                if res.returncode == 0:
                     return
-                except Exception:
-                    pass
-        messagebox.showinfo("Session Locked", "Giri OS session locked.")
+                messagebox.showerror(
+                    "Session Lock Failed",
+                    f"Secure locker exited with error code {res.returncode}.\nThe session was NOT locked.",
+                )
+                return
+            except OSError as exc:
+                messagebox.showerror(
+                    "Session Lock Failed",
+                    f"Failed to invoke secure locker:\n{exc}\nThe session was NOT locked.",
+                )
+                return
+        messagebox.showerror(
+            "Session Lock Unavailable",
+            "No secure locker (giri-lock / i3lock) is installed.\nThe session was NOT locked.",
+        )
 
     def action_logout(self):
         if messagebox.askyesno("Confirm Log Out", "Are you sure you want to log out of Giri OS?"):
-            for cmd in [["loginctl", "terminate-user", os.environ.get("USER", "")], ["xfce4-session-logout", "--logout"]]:
-                if cmd[0] and shutil.which(cmd[0]):
-                    try:
-                        subprocess.run(cmd, check=True)
+            session_id = os.environ.get("XDG_SESSION_ID", "").strip()
+            if session_id and shutil.which("loginctl"):
+                try:
+                    res = subprocess.run(["loginctl", "terminate-session", session_id], check=False)
+                    if res.returncode == 0:
                         return
-                    except Exception:
-                        pass
+                except OSError:
+                    pass
             self.destroy()
 
     def action_reboot(self):
@@ -1576,22 +2000,85 @@ class GiriSpaceDesktop(tk.Tk):
             for cmd in [["systemctl", "reboot"], ["reboot"]]:
                 if shutil.which(cmd[0]):
                     try:
-                        subprocess.run(cmd, check=True)
-                        return
-                    except Exception:
+                        res = subprocess.run(cmd, check=False)
+                        if res.returncode == 0:
+                            return
+                    except OSError:
                         pass
-            messagebox.showinfo("System Reboot", "Reboot requested via systemctl.")
+            messagebox.showerror("Restart Failed", "Could not initiate system restart via systemctl.")
 
     def action_shutdown(self):
         if messagebox.askyesno("Confirm Shut Down", "Are you sure you want to shut down Giri OS?"):
             for cmd in [["systemctl", "poweroff"], ["poweroff"], ["shutdown", "-h", "now"]]:
                 if shutil.which(cmd[0]):
                     try:
-                        subprocess.run(cmd, check=True)
-                        return
-                    except Exception:
+                        res = subprocess.run(cmd, check=False)
+                        if res.returncode == 0:
+                            return
+                    except OSError:
                         pass
-            messagebox.showinfo("System Shutdown", "Shutdown requested via systemctl.")
+            messagebox.showerror("Shutdown Failed", "Could not initiate system shutdown via systemctl.")
+
+    def refresh_telemetry(self):
+        """Updates Topbar with real CPU, RAM, network, audio, and battery readings."""
+        if sys_status is None:
+            return
+        cpu = sys_status.get_cpu_percent()
+        if hasattr(self, "lbl_cpu") and self.lbl_cpu.winfo_exists():
+            self.lbl_cpu.config(text=f"CPU: {cpu:.0f}%" if cpu is not None else "CPU: N/A")
+
+        ram = sys_status.get_ram_usage()
+        if hasattr(self, "lbl_ram") and self.lbl_ram.winfo_exists():
+            if ram is not None:
+                used_mb, total_mb, _ = ram
+                self.lbl_ram.config(text=f"RAM: {used_mb}/{total_mb} MB")
+            else:
+                self.lbl_ram.config(text="RAM: N/A")
+
+        net = sys_status.get_network_status()
+        if hasattr(self, "lbl_net") and self.lbl_net.winfo_exists():
+            if not net["available"]:
+                self.lbl_net.config(text="Net: N/A", fg="#64748b")
+            elif net["connected"]:
+                self.lbl_net.config(text=f"Net: {net['name'][:12]}", fg="#00d2ff")
+            else:
+                self.lbl_net.config(text="Net: Off", fg="#8ea4c8")
+
+        aud = sys_status.get_audio_status()
+        if hasattr(self, "btn_audio") and self.btn_audio.winfo_exists():
+            if not aud["available"]:
+                self.btn_audio.config(text="Vol: N/A", fg="#64748b")
+            elif aud["muted"]:
+                self.btn_audio.config(text="Vol: Muted", fg="#ffaa44")
+            else:
+                self.btn_audio.config(text=f"Vol: {aud['volume']}%", fg="#c2d5ee")
+
+        bat = sys_status.get_battery_status()
+        if hasattr(self, "lbl_battery") and self.lbl_battery.winfo_exists():
+            if bat["available"]:
+                self.lbl_battery.config(text=f"Bat: {bat['percent']}%", fg="#c2d5ee")
+                if not self.lbl_battery.winfo_manager():
+                    self.lbl_battery.pack(side="left", padx=4, before=self.btn_dnd)
+            elif self.lbl_battery.winfo_manager():
+                self.lbl_battery.pack_forget()
+
+    def start_telemetry_timer(self):
+        def _tick():
+            if self._shutting_down or not self.winfo_exists():
+                return
+            self.refresh_telemetry()
+            self._telemetry_after_id = self.after(3000, _tick)
+
+        _tick()
+
+    def start_window_tracker_timer(self):
+        def _tick():
+            if self._shutting_down or not self.winfo_exists():
+                return
+            self.refresh_running_windows()
+            self._window_after_id = self.after(1000, _tick)
+
+        _tick()
 
     def start_clock_timer(self):
         def update():
@@ -1606,12 +2093,14 @@ class GiriSpaceDesktop(tk.Tk):
 
     def destroy(self):
         self._shutting_down = True
-        if self._clock_after_id is not None:
-            try:
-                self.after_cancel(self._clock_after_id)
-            except Exception:
-                pass
-            self._clock_after_id = None
+        for attr in ("_clock_after_id", "_telemetry_after_id", "_window_after_id"):
+            aid = getattr(self, attr, None)
+            if aid is not None:
+                try:
+                    self.after_cancel(aid)
+                except Exception:
+                    pass
+                setattr(self, attr, None)
         for win, aid in list(self._pending_sync_ids):
             try:
                 if win.winfo_exists():

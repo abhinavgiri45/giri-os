@@ -46,6 +46,11 @@ rofi
 dunst
 libnotify-bin
 
+# Session Locking & Hardware Backlight
+i3lock
+xss-lock
+brightnessctl
+
 # Display Manager / Greeter
 lightdm
 lightdm-gtk-greeter
