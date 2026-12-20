@@ -143,8 +143,19 @@ jobs:
 
       - name: Run Xvfb + Openbox + Picom + Dunst + GiriGlassKit Verification
         shell: bash
+        env:
+          LANG: C.UTF-8
+          LC_ALL: C.UTF-8
         run: |
           set -euo pipefail
+          export LANG=C.UTF-8
+          export LC_ALL=C.UTF-8
+          if ! locale -a | grep -iE '^C\.utf-?8$' >/dev/null; then
+            echo "ERROR: C.UTF-8 locale is not available in this container" >&2
+            locale -a >&2 || true
+            exit 1
+          fi
+          echo "Verified UTF-8 locale: LANG=${LANG} LC_ALL=${LC_ALL} charmap=$(locale charmap)"
           mkdir -p artifacts/ci-screenshots
           TMP_CI_DIR="$(mktemp -d)"
 
@@ -897,10 +908,10 @@ jobs:
                 "$SHELL_WID" "$TOPBAR_WID" "$DOCK_WID" \
                 "$XDO_VIS_OUT" "$XDO_ALL_OUT" \
                 "$(printf '%s\n%s\n' "$ROOT_PROPS_OUT" "$XWIN_TREE_OUT" | grep -oE '0x[0-9a-fA-F]+')" \
-                | grep -E '^(0x[0-9a-fA-F]+|[0-9]+)$' | sort -u)"
+                | grep -E '^(0x[0-9a-fA-F]+|[0-9]+)$' | grep -vE '^0x0+$|^0+$' | sort -u)"
               for wid in $CANDIDATE_WIDS; do
                 echo "--- WINDOW ${wid} ---"
-                xwininfo -id "$wid" 2>&1
+                xwininfo -id "$wid" < /dev/null 2>&1
                 echo "xwininfo_exit=$?"
                 xprop -id "$wid" 2>&1
                 echo "xprop_exit=$?"
@@ -927,9 +938,9 @@ jobs:
             DOCK_WID="$(xdotool search --onlyvisible --name "^Giri Floating Dock$" 2>/dev/null | head -n1 || true)"
             POLL_LAST_STATE="iter=${poll_i} SHELL_WID=${SHELL_WID:-<empty>} TOPBAR_WID=${TOPBAR_WID:-<empty>} DOCK_WID=${DOCK_WID:-<empty>}"
             if [ -n "$SHELL_WID" ] && [ -n "$TOPBAR_WID" ] && [ -n "$DOCK_WID" ] && \
-               xwininfo -id "$SHELL_WID" 2>/dev/null | grep -q 'Map State: IsViewable' && \
-               xwininfo -id "$TOPBAR_WID" 2>/dev/null | grep -q 'Map State: IsViewable' && \
-               xwininfo -id "$DOCK_WID" 2>/dev/null | grep -q 'Map State: IsViewable'; then
+               xwininfo -id "$SHELL_WID" < /dev/null 2>/dev/null | grep -q 'Map State: IsViewable' && \
+               xwininfo -id "$TOPBAR_WID" < /dev/null 2>/dev/null | grep -q 'Map State: IsViewable' && \
+               xwininfo -id "$DOCK_WID" < /dev/null 2>/dev/null | grep -q 'Map State: IsViewable'; then
               echo "Step 8 windows discovered at iter=${poll_i}: SHELL=${SHELL_WID} TOPBAR=${TOPBAR_WID} DOCK=${DOCK_WID}"
               break
             fi
@@ -941,9 +952,9 @@ jobs:
           test -n "$SHELL_WID"
           test -n "$TOPBAR_WID"
           test -n "$DOCK_WID"
-          if ! xwininfo -id "$SHELL_WID" 2>/dev/null | grep -q 'Map State: IsViewable' || \
-             ! xwininfo -id "$TOPBAR_WID" 2>/dev/null | grep -q 'Map State: IsViewable' || \
-             ! xwininfo -id "$DOCK_WID" 2>/dev/null | grep -q 'Map State: IsViewable'; then
+          if ! xwininfo -id "$SHELL_WID" < /dev/null 2>/dev/null | grep -q 'Map State: IsViewable' || \
+             ! xwininfo -id "$TOPBAR_WID" < /dev/null 2>/dev/null | grep -q 'Map State: IsViewable' || \
+             ! xwininfo -id "$DOCK_WID" < /dev/null 2>/dev/null | grep -q 'Map State: IsViewable'; then
             capture_step8_diagnostics "window_not_viewable"
             exit 1
           fi
@@ -952,34 +963,34 @@ jobs:
           {
             echo "=== DESKTOP WINDOW ($SHELL_WID) ==="
             xprop -id "$SHELL_WID" _NET_WM_WINDOW_TYPE _NET_WM_STATE _NET_WM_DESKTOP _NET_WM_STRUT _NET_WM_STRUT_PARTIAL
-            xwininfo -id "$SHELL_WID"
+            xwininfo -id "$SHELL_WID" < /dev/null
             echo "=== TOPBAR WINDOW ($TOPBAR_WID) ==="
             xprop -id "$TOPBAR_WID" _NET_WM_WINDOW_TYPE _NET_WM_STATE _NET_WM_STRUT_PARTIAL
-            xwininfo -id "$TOPBAR_WID"
+            xwininfo -id "$TOPBAR_WID" < /dev/null
             echo "=== DOCK WINDOW ($DOCK_WID) ==="
             xprop -id "$DOCK_WID" _NET_WM_WINDOW_TYPE _NET_WM_STATE _NET_WM_STRUT_PARTIAL
-            xwininfo -id "$DOCK_WID"
+            xwininfo -id "$DOCK_WID" < /dev/null
           } > artifacts/ci-screenshots/giri-space-ewmh.txt
 
           # Verify EWMH classifications, zero Openbox titlebar offset (Y: 0, 1920x1080), and floating Dock without strut
           xprop -id "$SHELL_WID" _NET_WM_WINDOW_TYPE | grep -q '_NET_WM_WINDOW_TYPE_DESKTOP'
           xprop -id "$SHELL_WID" _NET_WM_STATE | grep -q '_NET_WM_STATE_BELOW'
-          xwininfo -id "$SHELL_WID" | grep -q 'Absolute upper-left Y:[[:space:]]*0'
-          xwininfo -id "$SHELL_WID" | grep -q 'Width:[[:space:]]*1920'
-          xwininfo -id "$SHELL_WID" | grep -q 'Height:[[:space:]]*1080'
+          xwininfo -id "$SHELL_WID" < /dev/null | grep -q 'Absolute upper-left Y:[[:space:]]*0'
+          xwininfo -id "$SHELL_WID" < /dev/null | grep -q 'Width:[[:space:]]*1920'
+          xwininfo -id "$SHELL_WID" < /dev/null | grep -q 'Height:[[:space:]]*1080'
 
           xprop -id "$TOPBAR_WID" _NET_WM_WINDOW_TYPE | grep -q '_NET_WM_WINDOW_TYPE_DOCK'
           xprop -id "$TOPBAR_WID" _NET_WM_STRUT_PARTIAL | grep -q 'CARDINAL'
-          xwininfo -id "$TOPBAR_WID" | grep -q 'Absolute upper-left Y:[[:space:]]*0'
-          xwininfo -id "$TOPBAR_WID" | grep -q 'Height:[[:space:]]*38'
+          xwininfo -id "$TOPBAR_WID" < /dev/null | grep -q 'Absolute upper-left Y:[[:space:]]*0'
+          xwininfo -id "$TOPBAR_WID" < /dev/null | grep -q 'Height:[[:space:]]*38'
 
           xprop -id "$DOCK_WID" _NET_WM_WINDOW_TYPE | grep -q '_NET_WM_WINDOW_TYPE_DOCK'
           if xprop -id "$DOCK_WID" _NET_WM_STRUT_PARTIAL 2>/dev/null | grep -q 'CARDINAL'; then
             echo "ERROR: Floating Dock unexpectedly reserved _NET_WM_STRUT_PARTIAL" >&2
             exit 1
           fi
-          xwininfo -id "$DOCK_WID" | grep -q 'Width:[[:space:]]*460'
-          xwininfo -id "$DOCK_WID" | grep -q 'Height:[[:space:]]*58'
+          xwininfo -id "$DOCK_WID" < /dev/null | grep -q 'Width:[[:space:]]*460'
+          xwininfo -id "$DOCK_WID" < /dev/null | grep -q 'Height:[[:space:]]*58'
 
           # Dedicated Application Stacking & Focus Test above Giri Space Desktop
           launch_and_wait_demo \
@@ -1017,7 +1028,7 @@ jobs:
           LAUNCHER_WID=""
           for _ in $(seq 1 25); do
             LAUNCHER_WID="$(xdotool search --onlyvisible --name "^Giri Launcher$" 2>/dev/null | head -n1 || true)"
-            if [ -n "$LAUNCHER_WID" ] && xwininfo -id "$LAUNCHER_WID" 2>/dev/null | grep -q 'Map State: IsViewable'; then
+            if [ -n "$LAUNCHER_WID" ] && xwininfo -id "$LAUNCHER_WID" < /dev/null 2>/dev/null | grep -q 'Map State: IsViewable'; then
               break
             fi
             sleep 0.1
@@ -1033,7 +1044,7 @@ jobs:
           sleep 0.2
           xdotool key Escape
           sleep 0.2
-          if xwininfo -id "$LAUNCHER_WID" 2>/dev/null | grep -q 'Map State: IsViewable'; then
+          if xwininfo -id "$LAUNCHER_WID" < /dev/null 2>/dev/null | grep -q 'Map State: IsViewable'; then
             echo "ERROR: Launcher remained viewable after Escape key" >&2
             exit 1
           fi
@@ -1041,7 +1052,7 @@ jobs:
           kill "$SHELL_PID"
           wait "$SHELL_PID" || true
           SHELL_PID=""
-          if xwininfo -id "$SHELL_WID" >/dev/null 2>&1 || xwininfo -id "$DOCK_WID" >/dev/null 2>&1; then
+          if xwininfo -id "$SHELL_WID" < /dev/null >/dev/null 2>&1 || xwininfo -id "$DOCK_WID" < /dev/null >/dev/null 2>&1; then
             echo "ERROR: Orphaned Giri Space X11 windows remained after exit" >&2
             exit 1
           fi
