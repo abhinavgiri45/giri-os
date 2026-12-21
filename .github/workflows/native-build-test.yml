@@ -1182,8 +1182,11 @@ jobs:
                           p.wait(timeout=3)
                       except subprocess.TimeoutExpired:
                           p.kill()
+                          p.wait(timeout=2)
+              time.sleep(0.5)
           PY
 
+          sleep 0.3
           scrot -z artifacts/ci-screenshots/08-desktop-shell-dock.png
           test -s artifacts/ci-screenshots/08-desktop-shell-dock.png
           "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/08-desktop-shell-dock.png 716 1008 488 52 8 20.0
@@ -1205,8 +1208,9 @@ jobs:
           xwininfo -id "$LAUNCHER_WID" < /dev/null > artifacts/ci-screenshots/xwininfo-launcher.txt
           xprop -id "$LAUNCHER_WID" > artifacts/ci-screenshots/xprop-launcher.txt
           xprop -id "$DOCK_WID" > artifacts/ci-screenshots/xprop-dock.txt
-          grep -q 'Absolute upper-left X:[[:space:]]*640' artifacts/ci-screenshots/xwininfo-launcher.txt
-          grep -q 'Absolute upper-left Y:[[:space:]]*528' artifacts/ci-screenshots/xwininfo-launcher.txt
+          # Allow exact centered geometry (+640+528) or Openbox 1px frame border (+641+529)
+          grep -qE 'Absolute upper-left X:[[:space:]]*64[01]' artifacts/ci-screenshots/xwininfo-launcher.txt
+          grep -qE 'Absolute upper-left Y:[[:space:]]*52[89]' artifacts/ci-screenshots/xwininfo-launcher.txt
           scrot -z artifacts/ci-screenshots/09-desktop-shell-launcher.png
           test -s artifacts/ci-screenshots/09-desktop-shell-launcher.png
           "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/09-desktop-shell-launcher.png 660 548 600 420 12 15.0 artifacts/ci-screenshots/08-desktop-shell-dock.png 20.0
