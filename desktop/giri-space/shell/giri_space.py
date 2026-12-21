@@ -1807,6 +1807,15 @@ class GiriSpaceDesktop(tk.Tk):
             if matchers:
                 self.dock_matchers[name] = matchers
 
+        # Keep live Dock window geometry, rounded capsule surface, and XShape mask synchronized
+        # whenever dynamic running unpinned apps expand or shrink the Dock beyond 7 icons.
+        if hasattr(self, "dock_win") and self.dock_win.winfo_exists() and hasattr(self, "_dock_canvas"):
+            dw, dh, dx, dy = self._dock_geometry()
+            self.dock_win.geometry(f"{dw}x{dh}+{dx}+{dy}")
+            self._redraw_dock_surface(dw, dh)
+            if not self.non_interactive:
+                self._x11.apply_rounded_shape(self.dock_win, dw, dh, min(ui.RADII["capsule"], dh // 2))
+
     def setup_dock(self):
         sw, _ = self._query_screen_size()
         dw, dh, _, _ = self._dock_geometry()

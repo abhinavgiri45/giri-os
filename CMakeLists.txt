@@ -55,6 +55,8 @@ if(GIRI_BUILD_GLASS)
     add_subdirectory(native/cpp/giri-search-native)
     add_subdirectory(native/cpp/giri-recovery-native)
     add_subdirectory(native/cpp/giri-nightlight-native)
+    add_subdirectory(native/cpp/giri-hello-native)
+    add_subdirectory(native/cpp/giri-files-native)
 endif()
 
 # ==============================================================================

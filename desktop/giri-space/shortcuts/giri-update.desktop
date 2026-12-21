@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Giri Update Manager
+Comment=Check Debian 12 security and system updates safely
+Exec=giri-update-native
+TryExec=giri-update-native
+Icon=system-software-update
+Terminal=false
+Type=Application
+Categories=System;Settings;
+Keywords=update;upgrade;apt;security;

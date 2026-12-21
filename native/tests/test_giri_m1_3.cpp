@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "girishell/FileOpsModel.hpp"
 #include "girishell/FirstBootModel.hpp"
 #include "girishell/NightLightModel.hpp"
 #include "girishell/QuickSearchModel.hpp"
@@ -195,6 +196,52 @@ TEST(NightLightModelTest, PresetsToggleAndPersistence) {
     EXPECT_TRUE(girishell::NightLightModel::loadConfig(path, loaded));
     EXPECT_TRUE(loaded.enabled);
     EXPECT_EQ(loaded.currentPreset, "bedtime");
+    fs::remove_all(dir);
+}
+
+TEST(FileOpsModelTest, RealFilesystemLifecycleAndSafety) {
+    EXPECT_TRUE(girishell::FileOpsModel::isSafeEntryName("report.pdf"));
+    EXPECT_FALSE(girishell::FileOpsModel::isSafeEntryName(""));
+    EXPECT_FALSE(girishell::FileOpsModel::isSafeEntryName("."));
+    EXPECT_FALSE(girishell::FileOpsModel::isSafeEntryName(".."));
+    EXPECT_FALSE(girishell::FileOpsModel::isSafeEntryName("a/b"));
+    EXPECT_EQ(girishell::FileOpsModel::humanReadableSize(512), "512 B");
+    EXPECT_EQ(girishell::FileOpsModel::humanReadableSize(2048), "2.00 KiB");
+    EXPECT_FALSE(girishell::FileOpsModel::removeEntryRecursive("/").ok);
+
+    fs::path dir = makeTempDir("fileops");
+    ASSERT_TRUE(girishell::FileOpsModel::createDirectory(dir.string(), "docs").ok);
+    ASSERT_TRUE(girishell::FileOpsModel::createDirectory(dir.string(), "archive").ok);
+    ASSERT_TRUE(girishell::FileOpsModel::createEmptyFile((dir / "docs").string(), "alpha.txt").ok);
+    EXPECT_FALSE(girishell::FileOpsModel::createEmptyFile((dir / "docs").string(), "alpha.txt").ok);
+
+    // Rename
+    ASSERT_TRUE(girishell::FileOpsModel::renameEntry((dir / "docs" / "alpha.txt").string(), "beta.txt").ok);
+    EXPECT_TRUE(fs::exists(dir / "docs" / "beta.txt"));
+
+    // Copy & duplicate collision numbering
+    ASSERT_TRUE(girishell::FileOpsModel::copyEntry((dir / "docs" / "beta.txt").string(), (dir / "archive").string()).ok);
+    ASSERT_TRUE(girishell::FileOpsModel::copyEntry((dir / "docs" / "beta.txt").string(), (dir / "archive").string()).ok);
+    EXPECT_TRUE(fs::exists(dir / "archive" / "beta.txt"));
+    EXPECT_TRUE(fs::exists(dir / "archive" / "beta (1).txt"));
+
+    // Move
+    ASSERT_TRUE(girishell::FileOpsModel::createEmptyFile(dir.string(), "move_me.md").ok);
+    ASSERT_TRUE(girishell::FileOpsModel::moveEntry((dir / "move_me.md").string(), (dir / "archive").string()).ok);
+    EXPECT_FALSE(fs::exists(dir / "move_me.md"));
+    EXPECT_TRUE(fs::exists(dir / "archive" / "move_me.md"));
+
+    // Recursive search (hidden excluded by default)
+    ASSERT_TRUE(girishell::FileOpsModel::createEmptyFile(dir.string(), ".secret_beta.txt").ok);
+    auto hits = girishell::FileOpsModel::search(dir.string(), "beta", false);
+    EXPECT_EQ(hits.size(), 3u);
+    auto hitsHidden = girishell::FileOpsModel::search(dir.string(), "beta", true);
+    EXPECT_EQ(hitsHidden.size(), 4u);
+
+    // Delete
+    ASSERT_TRUE(girishell::FileOpsModel::removeEntryRecursive((dir / "archive").string()).ok);
+    EXPECT_FALSE(fs::exists(dir / "archive"));
+
     fs::remove_all(dir);
 }
 

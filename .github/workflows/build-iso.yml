@@ -265,7 +265,7 @@ jobs:
           fi
 
           echo "[+] Verifying native C++20/Qt6 executables and Calamares security cleanup in final SquashFS..."
-          for bin in giri-space-native giri-lock-ui-native giri-control-native giri-account-switcher-native giri-firstboot-native giri-welcome-native giri-update-native giri-search-native giri-recovery-native giri-nightlight-native giri-hw-native; do
+          for bin in giri-space-native giri-lock-ui-native giri-control-native giri-account-switcher-native giri-firstboot-native giri-welcome-native giri-update-native giri-search-native giri-recovery-native giri-nightlight-native giri-hello-native giri-files-native giri-hw-native; do
             if [ ! -x "/mnt/giri_squashfs_audit/usr/bin/${bin}" ]; then
               echo "[-] CRITICAL AUDIT FAILURE: /usr/bin/${bin} is missing or not executable in SquashFS!"
               sudo umount /mnt/giri_squashfs_audit || true

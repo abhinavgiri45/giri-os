@@ -1115,11 +1115,19 @@ jobs:
             build-ci/native/cpp/giri-update-native/giri-update-native \
             build-ci/native/cpp/giri-search-native/giri-search-native \
             build-ci/native/cpp/giri-recovery-native/giri-recovery-native \
-            build-ci/native/cpp/giri-nightlight-native/giri-nightlight-native; do
+            build-ci/native/cpp/giri-nightlight-native/giri-nightlight-native \
+            build-ci/native/cpp/giri-hello-native/giri-hello-native \
+            build-ci/native/cpp/giri-files-native/giri-files-native; do
             if [ -x "$bin" ]; then
               QT_QPA_PLATFORM=offscreen "$bin" --verify | tee -a artifacts/ci-screenshots/native-apps-verify.txt
             fi
           done
+          QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-hello-native/giri-hello-native --preview-frame artifacts/ci-screenshots/14-giri-hello-preview.png --slide 0
+          QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-files-native/giri-files-native --dir "$PWD" --preview-frame artifacts/ci-screenshots/15-giri-files-preview.png
+          QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-control-native/giri-control-native --preview-frame artifacts/ci-screenshots/16-giri-settings-preview.png
+          test -s artifacts/ci-screenshots/14-giri-hello-preview.png
+          test -s artifacts/ci-screenshots/15-giri-files-preview.png
+          test -s artifacts/ci-screenshots/16-giri-settings-preview.png
 
           # Real X11 EWMH Dock Lifecycle Validation under Openbox (active, running, minimized, restored, multi-window, close)
           python3 - << 'PY' > artifacts/ci-screenshots/dock-ewmh-lifecycle.txt

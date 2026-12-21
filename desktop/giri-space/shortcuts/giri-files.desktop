@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Giri Files
+Comment=Native file manager for Giri OS
+Exec=giri-files-native
+TryExec=giri-files-native
+Icon=system-file-manager
+Terminal=false
+Type=Application
+Categories=System;FileManager;
+Keywords=files;explorer;folders;storage;

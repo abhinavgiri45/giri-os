@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Giri Welcome
+Comment=Getting started guide and first-run setup for Giri OS
+Exec=giri-welcome-native
+TryExec=giri-welcome-native
+Icon=giri-os-icon
+Terminal=false
+Type=Application
+Categories=Utility;System;
+Keywords=welcome;intro;setup;guide;
