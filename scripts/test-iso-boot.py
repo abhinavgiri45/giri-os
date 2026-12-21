@@ -32,10 +32,16 @@ def run_xorriso_audit(xorriso_bin: str, iso_path: Path) -> dict:
                 result["errors"].append(f"Missing /live/{required} inside ISO")
 
         res_efi = subprocess.run(
-            [xorriso_bin, "-indev", str(iso_path), "-find", "/", "-iname", "bootx64.efi"],
+            [xorriso_bin, "-indev", str(iso_path), "-find", "/", "-name", "BOOTX64.EFI"],
             capture_output=True, text=True, timeout=30
         )
         result["efi_ls"] = (res_efi.stdout or "") + (res_efi.stderr or "")
+        if "bootx64.efi" not in result["efi_ls"].lower():
+            res_efi_ls = subprocess.run(
+                [xorriso_bin, "-indev", str(iso_path), "-ls", "/EFI/BOOT"],
+                capture_output=True, text=True, timeout=30
+            )
+            result["efi_ls"] += "\n" + (res_efi_ls.stdout or "") + (res_efi_ls.stderr or "")
         if "bootx64.efi" not in result["efi_ls"].lower():
             result["ok"] = False
             result["errors"].append("Missing EFI/BOOT/BOOTX64.EFI inside ISO")
