@@ -720,6 +720,7 @@ public:
         m_clockTimer.stop();
         m_telemetryTimer.stop();
         m_wmTimer.stop();
+        m_launcherSyncTimer.stop();
     }
 
     bool eventFilter(QObject* watched, QEvent* ev) override {
@@ -1047,6 +1048,26 @@ private:
         const int lh = std::min(460, g.height() - 130);
         const int lx = g.x() + (g.width() - lw) / 2;
         const int ly = g.y() + g.height() - lh - 90;
+        m_launcherBaseSize = QSize(lw, lh);
+        m_launcherSyncTimer.setSingleShot(true);
+        connect(&m_launcherSyncTimer, &QTimer::timeout, this, [this]() {
+            if (m_overlays.state() != giri::shell::OverlayState::Launcher || !m_launcher.isVisible()) {
+                return;
+            }
+            if (giri::glass::GlassThemeManager::hasInstance() &&
+                giri::glass::GlassThemeManager::instance().compositorBackend() != giri::glass::CompositorBackend::Glx) {
+                m_launcher.update();
+                return;
+            }
+            if (m_launcherBaseSize.width() > 2 && m_launcherBaseSize.height() > 2) {
+                // Coalesced 1-px ConfigureNotify rebind for Picom 9.1 GLX + llvmpipe
+                // (never touches search selection or cursor position).
+                m_launcher.resize(m_launcherBaseSize.width() - 1, m_launcherBaseSize.height());
+                m_launcher.resize(m_launcherBaseSize.width(), m_launcherBaseSize.height());
+            }
+            m_launcher.update();
+            m_launcher.repaint();
+        });
         m_launcher.setWindowTitle(QStringLiteral("Giri Launcher"));
         m_launcher.setEscapeCallback([this]() { m_overlays.closeAll(); });
         m_launcher.setGeometry(lx, ly, lw, lh);
@@ -1170,6 +1191,14 @@ private:
         }
     }
 
+    void scheduleLauncherGlxSync() {
+        if (m_verifyMode || !m_launcher.isVisible()) {
+            return;
+        }
+        m_launcher.update();
+        m_launcherSyncTimer.start(35);
+    }
+
     void populateLauncher(const std::string& query) {
         m_launcherList->clear();
         m_filteredApps = giri::shell::filterApplications(m_apps, m_launcherCategory, query);
@@ -1177,6 +1206,7 @@ private:
             auto* empty = new QListWidgetItem(QStringLiteral("No matching applications found."));
             empty->setFlags(Qt::NoItemFlags);
             m_launcherList->addItem(empty);
+            scheduleLauncherGlxSync();
             return;
         }
         for (std::size_t i = 0; i < m_filteredApps.size(); ++i) {
@@ -1193,6 +1223,7 @@ private:
             m_launcherList->addItem(item);
         }
         m_launcherList->setCurrentRow(0);
+        scheduleLauncherGlxSync();
     }
 
     void setupQuickSettings() {
@@ -1434,6 +1465,7 @@ private:
 
         const int lw = std::min(640, g.width() - 32);
         const int lh = std::min(460, g.height() - 130);
+        m_launcherBaseSize = QSize(lw, lh);
         m_launcher.setGeometry(g.x() + (g.width() - lw) / 2, g.y() + g.height() - lh - 90, lw, lh);
         m_quickSettings.setGeometry(g.x() + g.width() - 376, g.y() + kTopbarHeight + 8, 360, 348);
         m_sessionDialog.setGeometry(g.x() + (g.width() - 360) / 2, g.y() + (g.height() - 356) / 2, 360, 356);
@@ -1541,6 +1573,8 @@ private:
     QTimer m_clockTimer;
     QTimer m_telemetryTimer;
     QTimer m_wmTimer;
+    QTimer m_launcherSyncTimer;
+    QSize m_launcherBaseSize{640, 460};
 };
 
 }  // namespace

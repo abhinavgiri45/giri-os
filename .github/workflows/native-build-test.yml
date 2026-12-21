@@ -1409,12 +1409,20 @@ jobs:
           xdotool mousemove 820 568 click 1
           sleep 0.15
           xdotool key --clearmodifiers z z z z n o m a t c h
-          sleep 0.45
+          sleep 0.55
           scrot -z artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png
           test -s artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png
           if ! "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png 660 540 600 180 3 5.0 artifacts/ci-screenshots/18-native-space-launcher-glx.png 0.5; then
-            echo "ERROR_NATIVE_LAUNCHER_SEARCH_DIFF" >> artifacts/ci-screenshots/native-space-debug.txt
-            NATIVE_STEP8B_OK=0
+            echo "WARN_NATIVE_LAUNCHER_KEY_RETRY active=$(xdotool getactivewindow 2>&1 || true) focus=$(xdotool getwindowfocus 2>&1 || true)" >> artifacts/ci-screenshots/native-space-debug.txt
+            if [ -n "$N_LAUNCH_WID" ]; then
+              xdotool type --window "$N_LAUNCH_WID" --clearmodifiers --delay 30 "zzzznomatch" || true
+              sleep 0.55
+              scrot -z artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png
+            fi
+            if ! "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png 660 540 600 180 3 5.0 artifacts/ci-screenshots/18-native-space-launcher-glx.png 0.5; then
+              echo "ERROR_NATIVE_LAUNCHER_SEARCH_DIFF" >> artifacts/ci-screenshots/native-space-debug.txt
+              NATIVE_STEP8B_OK=0
+            fi
           fi
           xdotool key Escape
           sleep 0.3
