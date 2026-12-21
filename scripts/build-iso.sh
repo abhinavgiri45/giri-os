@@ -140,7 +140,8 @@ echo "[+] Staging Giri OS branding and desktop components into chroot overlays..
 INCLUDES_CHROOT="${LIVE_BUILD_DIR}/config/includes.chroot"
 mkdir -p "${INCLUDES_CHROOT}/usr/share/plymouth/themes/giri-genesis"
 mkdir -p "${INCLUDES_CHROOT}/usr/share/grub/themes/giri"
-mkdir -p "${INCLUDES_CHROOT}/usr/share/backgrounds/thumbnails"
+mkdir -p "${INCLUDES_CHROOT}/usr/share/backgrounds/giri-os/thumbnails"
+mkdir -p "${INCLUDES_CHROOT}/usr/share/backgrounds/giri-os/previews"
 mkdir -p "${INCLUDES_CHROOT}/usr/share/pixmaps"
 mkdir -p "${INCLUDES_CHROOT}/usr/share/icons/hicolor/scalable/apps"
 mkdir -p "${INCLUDES_CHROOT}/usr/share/icons/hicolor/48x48/apps"
@@ -156,11 +157,17 @@ mkdir -p "${INCLUDES_CHROOT}/etc/calamares/branding/giri"
 mkdir -p "${INCLUDES_CHROOT}/usr/share/calamares/branding/giri"
 mkdir -p "${INCLUDES_CHROOT}/etc/skel/Desktop"
 
-# 4a. Copy Wallpapers, Thumbnails, Metadata & Logos
-cp -f "${PROJECT_ROOT}/branding/wallpapers/"*.png "${INCLUDES_CHROOT}/usr/share/backgrounds/" || true
-cp -f "${PROJECT_ROOT}/branding/wallpapers/"*.svg "${INCLUDES_CHROOT}/usr/share/backgrounds/" || true
-cp -f "${PROJECT_ROOT}/branding/wallpapers/"*.json "${INCLUDES_CHROOT}/usr/share/backgrounds/" || true
-cp -f "${PROJECT_ROOT}/branding/wallpapers/thumbnails/"*.png "${INCLUDES_CHROOT}/usr/share/backgrounds/thumbnails/" || true
+# 4a. Copy Official Wallpaper Collection, Thumbnails, Previews, Metadata & Logos
+rm -rf "${INCLUDES_CHROOT}/usr/share/backgrounds/"*.png "${INCLUDES_CHROOT}/usr/share/backgrounds/"*.svg "${INCLUDES_CHROOT}/usr/share/backgrounds/"*.json "${INCLUDES_CHROOT}/usr/share/backgrounds/thumbnails" 2>/dev/null || true
+rm -rf "${INCLUDES_CHROOT}/usr/share/backgrounds/giri-os/"* 2>/dev/null || true
+mkdir -p "${INCLUDES_CHROOT}/usr/share/backgrounds/giri-os/thumbnails"
+mkdir -p "${INCLUDES_CHROOT}/usr/share/backgrounds/giri-os/previews"
+cp -f "${PROJECT_ROOT}/branding/wallpapers/"wallpaper_*.png "${INCLUDES_CHROOT}/usr/share/backgrounds/giri-os/"
+cp -f "${PROJECT_ROOT}/branding/wallpapers/"*.json "${INCLUDES_CHROOT}/usr/share/backgrounds/giri-os/"
+cp -f "${PROJECT_ROOT}/branding/wallpapers/thumbnails/"wallpaper_*.png "${INCLUDES_CHROOT}/usr/share/backgrounds/giri-os/thumbnails/"
+if [ -d "${PROJECT_ROOT}/branding/wallpapers/previews" ]; then
+    cp -f "${PROJECT_ROOT}/branding/wallpapers/previews/"wallpaper_*.png "${INCLUDES_CHROOT}/usr/share/backgrounds/giri-os/previews/" || true
+fi
 cp -f "${PROJECT_ROOT}/branding/logo/"*.svg "${INCLUDES_CHROOT}/usr/share/backgrounds/" || true
 cp -f "${PROJECT_ROOT}/branding/logo/"*.png "${INCLUDES_CHROOT}/usr/share/backgrounds/" || true
 cp -f "${PROJECT_ROOT}/branding/logo/giri-os-icon.png" "${INCLUDES_CHROOT}/usr/share/pixmaps/giri-os-icon.png" || true

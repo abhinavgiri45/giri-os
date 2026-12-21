@@ -1,6 +1,6 @@
 # ====================================================================
 # GIRI OS — CALAMARES BRANDING SPECIFICATION
-# Default Wallpaper: Giri Origin (Signature 16:9 Desktop Background)
+# Default Wallpaper: Wallpaper 001 (Official Giri OS 0.1 Beta Default)
 # ====================================================================
 ---
 componentName: giri
@@ -21,7 +21,7 @@ strings:
 images:
     productLogo:         "/usr/share/pixmaps/giri-os-logo.png"
     productIcon:         "/usr/share/pixmaps/giri-os-icon.png"
-    productWelcome:      "/usr/share/backgrounds/giri-origin.png"
+    productWelcome:      "/usr/share/backgrounds/giri-os/wallpaper_001.png"
 
 slideshow:               []
 

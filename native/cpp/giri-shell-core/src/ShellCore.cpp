@@ -63,6 +63,8 @@ const char* OverlayCoordinator::dockRimRole() const noexcept {
             return "accent_cyan";
         case OverlayState::QuickSettings:
             return "accent_blue";
+        case OverlayState::Notifications:
+            return "accent_cyan";
         case OverlayState::Session:
             return "divider";
         case OverlayState::Idle:
@@ -78,15 +80,29 @@ DockModel::DockModel() {
     restoreDefaults();
 }
 
-void DockModel::restoreDefaults() {
-    m_pins = {
-        {"giri-files", "Giri Files", "files.png", {"thunar", "pcmanfm", "nautilus", "files"}, true, true},
+std::vector<DockPinEntry> DockModel::defaultEntries() {
+    return {
+        {"giri-files", "Giri Files", "files.png", {"thunar", "pcmanfm", "nautilus", "files", "giri-files-native"}, true, true},
         {"giri-terminal", "Terminal", "terminal.png", {"kitty", "xterm", "xfce4-terminal", "gnome-terminal", "terminal"}, true, true},
         {"giri-editor", "Text Editor", "editor.png", {"mousepad", "gedit", "featherpad"}, true, true},
         {"giri-images", "Images", "images.png", {"viewnior", "eog"}, true, true},
         {"giri-monitor", "Monitor", "monitor.png", {"htop", "xfce4-taskmanager", "gnome-system-monitor"}, true, true},
-        {"giri-control", "Giri Control", "settings.png", {"giri control", "control center"}, true, true},
+        {"giri-control", "Giri Control", "settings.png", {"giri control", "control center", "giri-control-native"}, true, true},
     };
+}
+
+std::optional<DockPinEntry> DockModel::defaultEntryForId(const std::string& appId) {
+    const std::string id = normalizeAppId(appId);
+    for (const auto& entry : defaultEntries()) {
+        if (entry.appId == id) {
+            return entry;
+        }
+    }
+    return std::nullopt;
+}
+
+void DockModel::restoreDefaults() {
+    m_pins = defaultEntries();
 }
 
 std::string DockModel::normalizeAppId(const std::string& rawId) {
@@ -139,6 +155,20 @@ bool DockModel::unpinApp(const std::string& appId) {
     return m_pins.size() != before;
 }
 
+bool DockModel::setPinAvailable(const std::string& appId, bool available) {
+    const std::string id = normalizeAppId(appId);
+    for (auto& p : m_pins) {
+        if (p.appId == id) {
+            if (p.available == available) {
+                return false;
+            }
+            p.available = available;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool DockModel::isPinned(const std::string& appId) const {
     const std::string id = normalizeAppId(appId);
     const std::string low = toLowerAscii(appId);
@@ -163,11 +193,16 @@ std::vector<DockSlotSnapshot> DockModel::computeSlots(const std::vector<giri_sys
         DockSlotSnapshot slot;
         slot.appId = pin.appId;
         slot.name = pin.name;
+        slot.iconFile = pin.iconFile;
         slot.pinned = true;
         slot.available = pin.available;
         slot.state = hits.empty() ? GIRI_WIN_CLOSED : giri_sys_classify_app_state(hits.data(), hits.size());
         slot.windowCount = hits.size();
         slot.primaryWid = hits.empty() ? 0ULL : hits.front().wid;
+        slot.wids.reserve(hits.size());
+        for (const auto& h : hits) {
+            slot.wids.push_back(h.wid);
+        }
         result.push_back(std::move(slot));
     }
 
@@ -199,6 +234,10 @@ std::vector<DockSlotSnapshot> DockModel::computeSlots(const std::vector<giri_sys
         slot.state = giri_sys_classify_app_state(hits.data(), hits.size());
         slot.windowCount = hits.size();
         slot.primaryWid = hits.empty() ? 0ULL : hits.front().wid;
+        slot.wids.reserve(hits.size());
+        for (const auto& h : hits) {
+            slot.wids.push_back(h.wid);
+        }
         result.push_back(std::move(slot));
     }
 

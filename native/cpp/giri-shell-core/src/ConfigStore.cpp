@@ -139,6 +139,57 @@ bool extractJsonBool(const std::string& json, const std::string& key, bool fallb
     return fallback;
 }
 
+std::vector<std::string> extractJsonStringArray(const std::string& json, const std::string& key) {
+    std::vector<std::string> out;
+    const std::string needle = "\"" + key + "\"";
+    auto pos = json.find(needle);
+    if (pos == std::string::npos) {
+        return out;
+    }
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) {
+        return out;
+    }
+    const auto arrStart = json.find('[', pos + 1);
+    if (arrStart == std::string::npos) {
+        return out;
+    }
+    const auto arrEnd = json.find(']', arrStart + 1);
+    if (arrEnd == std::string::npos) {
+        return out;
+    }
+    std::size_t cur = arrStart + 1;
+    while (cur < arrEnd) {
+        const auto q1 = json.find('"', cur);
+        if (q1 == std::string::npos || q1 >= arrEnd) {
+            break;
+        }
+        std::string val;
+        std::size_t p = q1 + 1;
+        bool closed = false;
+        while (p < arrEnd) {
+            const char c = json[p++];
+            if (c == '\\' && p < arrEnd) {
+                val.push_back(json[p++]);
+                continue;
+            }
+            if (c == '"') {
+                closed = true;
+                break;
+            }
+            val.push_back(c);
+        }
+        if (!closed) {
+            break;
+        }
+        if (!val.empty()) {
+            out.push_back(std::move(val));
+        }
+        cur = p;
+    }
+    return out;
+}
+
 const char* themeModeToString(ThemeMode m) noexcept {
     switch (m) {
         case ThemeMode::Light: return "light";
@@ -279,35 +330,48 @@ bool ConfigStore::load(PersonalizationConfig& cfg, DockModel& dock) const {
     cfg.validate();
 
     const std::string pinsJson = readWholeFile(dockPinsPath());
-    if (!pinsJson.empty() && pinsJson.find("\"pins\"") != std::string::npos) {
-        std::vector<DockPinEntry> parsed;
-        std::size_t pos = 0;
-        while ((pos = pinsJson.find('{', pos)) != std::string::npos) {
-            const std::size_t end = pinsJson.find('}', pos + 1);
-            if (end == std::string::npos) {
-                break;
-            }
-            const std::string obj = pinsJson.substr(pos, end - pos + 1);
-            const std::string aid = extractJsonString(obj, "app_id", "");
-            if (!aid.empty()) {
-                DockPinEntry ent;
-                ent.appId = DockModel::normalizeAppId(aid);
-                ent.name = extractJsonString(obj, "name", aid);
-                ent.iconFile = extractJsonString(obj, "icon_file", "");
-                ent.matchers = {ent.appId, ent.name};
-                ent.pinned = true;
-                ent.available = true;
-                if (!ent.appId.empty()) {
-                    parsed.push_back(std::move(ent));
+    const auto pinsKeyPos = pinsJson.find("\"pins\"");
+    if (!pinsJson.empty() && pinsKeyPos != std::string::npos) {
+        const auto arrOpen = pinsJson.find('[', pinsKeyPos);
+        const auto arrClose = (arrOpen != std::string::npos) ? pinsJson.rfind(']') : std::string::npos;
+        if (arrOpen != std::string::npos && arrClose != std::string::npos && arrClose > arrOpen) {
+            const std::string arrSlice = pinsJson.substr(arrOpen + 1, arrClose - arrOpen - 1);
+            std::vector<DockPinEntry> parsed;
+            std::size_t pos = 0;
+            while ((pos = arrSlice.find('{', pos)) != std::string::npos) {
+                const std::size_t end = arrSlice.find('}', pos + 1);
+                if (end == std::string::npos) {
+                    break;
                 }
+                const std::string obj = arrSlice.substr(pos, end - pos + 1);
+                const std::string aid = extractJsonString(obj, "app_id", "");
+                if (!aid.empty()) {
+                    DockPinEntry ent;
+                    ent.appId = DockModel::normalizeAppId(aid);
+                    ent.name = extractJsonString(obj, "name", aid);
+                    ent.iconFile = extractJsonString(obj, "icon_file", "");
+                    ent.matchers = extractJsonStringArray(obj, "matchers");
+                    // Hydrate canonical default matchers/icon when missing so restarted shells
+                    // never spawn duplicate unpinned icons for thunar/xterm/mousepad/etc.
+                    if (const auto def = DockModel::defaultEntryForId(ent.appId); def.has_value()) {
+                        if (ent.iconFile.empty()) {
+                            ent.iconFile = def->iconFile;
+                        }
+                        if (ent.matchers.empty()) {
+                            ent.matchers = def->matchers;
+                        }
+                    } else if (ent.matchers.empty()) {
+                        ent.matchers = {ent.appId, ent.name};
+                    }
+                    ent.pinned = true;
+                    ent.available = true;
+                    if (!ent.appId.empty()) {
+                        parsed.push_back(std::move(ent));
+                    }
+                }
+                pos = end + 1;
             }
-            pos = end + 1;
-        }
-        if (!parsed.empty()) {
-            dock.restoreDefaults();
-            for (const auto& existing : std::vector<DockPinEntry>(dock.pins())) {
-                dock.unpinApp(existing.appId);
-            }
+            dock.clearPins();
             for (const auto& p : parsed) {
                 dock.pinApp(p);
             }
@@ -354,7 +418,15 @@ bool ConfigStore::save(const PersonalizationConfig& cfg, const DockModel& dock) 
     for (std::size_t i = 0; i < list.size(); ++i) {
         pins << "    {\"app_id\": \"" << jsonEscape(list[i].appId)
              << "\", \"name\": \"" << jsonEscape(list[i].name)
-             << "\", \"icon_file\": \"" << jsonEscape(list[i].iconFile) << "\"}";
+             << "\", \"icon_file\": \"" << jsonEscape(list[i].iconFile) << "\""
+             << ", \"matchers\": [";
+        for (std::size_t j = 0; j < list[i].matchers.size(); ++j) {
+            pins << "\"" << jsonEscape(list[i].matchers[j]) << "\"";
+            if (j + 1 < list[i].matchers.size()) {
+                pins << ", ";
+            }
+        }
+        pins << "]}";
         if (i + 1 < list.size()) {
             pins << ",";
         }

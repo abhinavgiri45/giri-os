@@ -9,9 +9,11 @@
 #include <QComboBox>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QFileInfo>
 #include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPixmap>
@@ -362,6 +364,16 @@ int main(int argc, char** argv) {
                                             ? WindowChromeMode::WMDecorated
                                             : WindowChromeMode::ClientGlassHeader;
         GlassVerificationWindow win(chrome);
+        for (const QString& iconPath : {
+                 QStringLiteral("/usr/share/giri-space/shell/icons/giri-mark.png"),
+                 QStringLiteral("desktop/giri-space/shell/icons/giri-mark.png"),
+                 QStringLiteral("/usr/share/pixmaps/giri-os-icon.png"),
+                 QStringLiteral("branding/logo/giri-os-icon.png")}) {
+            if (QFileInfo::exists(iconPath)) {
+                win.setWindowIcon(QIcon(iconPath));
+                break;
+            }
+        }
 
         QSize targetSize = GlassWindow::recommendedWindowSize(
             app.primaryScreen() ? app.primaryScreen()->availableSize() : QSize(1280, 720));

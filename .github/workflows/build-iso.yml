@@ -245,12 +245,23 @@ jobs:
             exit 1
           fi
 
-          if [ ! -f /mnt/giri_squashfs_audit/usr/share/backgrounds/giri-origin.png ]; then
-            echo "[-] CRITICAL AUDIT FAILURE: Signature wallpaper /usr/share/backgrounds/giri-origin.png missing from SquashFS!"
-            sudo umount /mnt/giri_squashfs_audit || true
-            sudo umount /mnt/giri_iso_audit || true
-            exit 1
-          fi
+          for wp in wallpaper_001.png wallpaper_002.png wallpaper_003.png wallpaper_004.png wallpaper_005.png wallpaper_006.png wallpaper_007.png; do
+            if [ ! -f "/mnt/giri_squashfs_audit/usr/share/backgrounds/giri-os/${wp}" ]; then
+              echo "[-] CRITICAL AUDIT FAILURE: Official wallpaper /usr/share/backgrounds/giri-os/${wp} missing from SquashFS!"
+              sudo umount /mnt/giri_squashfs_audit || true
+              sudo umount /mnt/giri_iso_audit || true
+              exit 1
+            fi
+          done
+          for old_wp in giri-os-default-dark.png giri-os-default-light.png giri-origin.png infinite-flow.png quantum-form.png beyond-horizon.png midnight-architecture.png electric-geometry.png silent-universe.png violet-dimension.png aurora.png pure-minimal.png; do
+            if [ -e "/mnt/giri_squashfs_audit/usr/share/backgrounds/${old_wp}" ] || [ -e "/mnt/giri_squashfs_audit/usr/share/backgrounds/giri-os/${old_wp}" ]; then
+              echo "[-] CRITICAL AUDIT FAILURE: Obsolete legacy wallpaper ${old_wp} still present in SquashFS!"
+              sudo umount /mnt/giri_squashfs_audit || true
+              sudo umount /mnt/giri_iso_audit || true
+              exit 1
+            fi
+          done
+          echo "[+] PASSED: All 7 official wallpapers verified in /usr/share/backgrounds/giri-os/ and all 12 legacy wallpapers confirmed absent."
 
           if [ ! -f /mnt/giri_squashfs_audit/usr/share/plymouth/themes/giri-genesis/giri-genesis.plymouth ]; then
             echo "[-] CRITICAL AUDIT FAILURE: Plymouth theme missing from SquashFS!"
@@ -319,7 +330,12 @@ jobs:
             /etc/xdg/dunst/dunstrc \
             /etc/skel/.config/openbox/rc.xml \
             /usr/share/themes/Giri-Elegance/openbox-3/themerc \
-            /usr/share/giri-space/shell/icons/giri-mark.png; do
+            /usr/share/giri-space/shell/icons/giri-mark.png \
+            /usr/share/giri-space/shell/icons/net-online.png \
+            /usr/share/giri-space/shell/icons/vol-high.png \
+            /usr/share/giri-space/shell/icons/bell.png \
+            /usr/share/giri-space/shell/icons/controls.png \
+            /usr/share/giri-space/shell/icons/power.png; do
             if [ ! -f "/mnt/giri_squashfs_audit${req_cfg}" ]; then
               echo "[-] CRITICAL AUDIT FAILURE: ${req_cfg} is missing from SquashFS!"
               sudo umount /mnt/giri_squashfs_audit || true

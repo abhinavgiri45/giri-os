@@ -127,7 +127,7 @@ class GiriFirstBootWizard(tk.Tk):
             "password_hash": "",
             "sudo_access": True,
             "theme_mode": "Dark",
-            "wallpaper_choice": "giri-os-default-dark.png",
+            "wallpaper_choice": "wallpaper_001.png",
             "privacy_telemetry": False,
             "privacy_crash_reports": False,
             "desktop_theme": "Classic",
@@ -562,40 +562,40 @@ class GiriFirstBootWizard(tk.Tk):
 
         rb_dark = tk.Radiobutton(
             t_card,
-            text="🌙 Giri OS Dark Edition (Default: giri-os-default-dark.png)",
+            text="Dark Theme (Default: wallpaper_001.png)",
             variable=self.theme_var,
             value="Dark",
             font=("Segoe UI", 10, "bold"),
             fg="#00d2ff",
             bg="#0f172a",
             selectcolor="#16223d",
-            command=lambda: self.update_theme_choice("Dark", "giri-os-default-dark.png")
+            command=lambda: self.update_theme_choice("Dark", "wallpaper_001.png")
         )
         rb_dark.pack(anchor="w", pady=3)
 
         rb_light = tk.Radiobutton(
             t_card,
-            text="☀ Giri OS Light Edition (Default: giri-os-default-light.png)",
+            text="Light Theme (Default: wallpaper_001.png)",
             variable=self.theme_var,
             value="Light",
             font=("Segoe UI", 10, "bold"),
             fg="#ffffff",
             bg="#0f172a",
             selectcolor="#16223d",
-            command=lambda: self.update_theme_choice("Light", "giri-os-default-light.png")
+            command=lambda: self.update_theme_choice("Light", "wallpaper_001.png")
         )
         rb_light.pack(anchor="w", pady=3)
 
         rb_origin = tk.Radiobutton(
             t_card,
-            text="★ Giri Origin Signature Abstract (giri-origin.png)",
+            text="Wallpaper 002 (Alternate Collection)",
             variable=self.theme_var,
-            value="Origin",
+            value="Wallpaper002",
             font=("Segoe UI", 10),
             fg="#c2d5ee",
             bg="#0f172a",
             selectcolor="#16223d",
-            command=lambda: self.update_theme_choice("Dark", "giri-origin.png")
+            command=lambda: self.update_theme_choice("Dark", "wallpaper_002.png")
         )
         rb_origin.pack(anchor="w", pady=3)
 
@@ -683,23 +683,23 @@ class GiriFirstBootWizard(tk.Tk):
             pass
 
         # 3. Wallpaper configuration
-        wp_choice = self.config_data.get("wallpaper_choice", "giri-os-default-dark.png")
-        if os.path.isdir("/usr/share/backgrounds"):
-            wp_path = f"/usr/share/backgrounds/{wp_choice}"
-            space_2 = "/usr/share/backgrounds/giri-origin.png"
-            space_3 = "/usr/share/backgrounds/infinite-flow.png"
-            space_4 = "/usr/share/backgrounds/quantum-form.png"
+        wp_choice = self.config_data.get("wallpaper_choice", "wallpaper_001.png")
+        if os.path.isdir("/usr/share/backgrounds/giri-os"):
+            wp_path = f"/usr/share/backgrounds/giri-os/{wp_choice}"
+            space_2 = "/usr/share/backgrounds/giri-os/wallpaper_002.png"
+            space_3 = "/usr/share/backgrounds/giri-os/wallpaper_003.png"
+            space_4 = "/usr/share/backgrounds/giri-os/wallpaper_004.png"
         else:
             wp_path = os.path.join(ROOT_DIR, "branding", "wallpapers", wp_choice)
-            space_2 = os.path.join(ROOT_DIR, "branding", "wallpapers", "giri-origin.png")
-            space_3 = os.path.join(ROOT_DIR, "branding", "wallpapers", "infinite-flow.png")
-            space_4 = os.path.join(ROOT_DIR, "branding", "wallpapers", "quantum-form.png")
+            space_2 = os.path.join(ROOT_DIR, "branding", "wallpapers", "wallpaper_002.png")
+            space_3 = os.path.join(ROOT_DIR, "branding", "wallpapers", "wallpaper_003.png")
+            space_4 = os.path.join(ROOT_DIR, "branding", "wallpapers", "wallpaper_004.png")
 
         wp_cfg = {
             "current_wallpaper": wp_path,
-            "current_name": f"Giri OS — {self.config_data['theme_mode']} Edition",
+            "current_name": "Wallpaper 001" if wp_choice == "wallpaper_001.png" else wp_choice,
             "theme": self.config_data["theme_mode"].lower(),
-            "auto_switch_theme": True,
+            "auto_switch_theme": False,
             "user_manually_selected": False,
             "mode": "Fill",
             "is_solid_color": False,

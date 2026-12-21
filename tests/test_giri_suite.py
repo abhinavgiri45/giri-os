@@ -126,22 +126,32 @@ class TestGiriOSCore(unittest.TestCase):
         with open(manifest_path, "r", encoding="utf-8") as f:
             manifest = json.load(f)
 
-        self.assertEqual(len(manifest), 12, "Must contain exactly 12 official wallpapers")
+        self.assertEqual(len(manifest), 7, "Must contain exactly 7 official supplied wallpapers")
 
-        # Confirm official default wallpapers exist
+        # Confirm official default wallpaper is wallpaper_001.png and no legacy entries exist
         filenames = [w["filename"] for w in manifest]
-        self.assertIn("giri-os-default-dark.png", filenames)
-        self.assertIn("giri-os-default-light.png", filenames)
-        self.assertIn("giri-origin.png", filenames)
+        self.assertEqual(filenames[0], "wallpaper_001.png")
+        for idx in range(1, 8):
+            self.assertIn(f"wallpaper_{idx:03d}.png", filenames)
+        defaults = [w["filename"] for w in manifest if w.get("is_official_default")]
+        self.assertEqual(defaults, ["wallpaper_001.png"], "wallpaper_001.png must be the sole official default")
 
-        # Verify each image file exists, is 3840x2160 4K UHD, and has a 384x216 thumbnail
+        legacy_names = {
+            "giri-os-default-dark.png", "giri-os-default-light.png", "giri-origin.png",
+            "infinite-flow.png", "quantum-form.png", "beyond-horizon.png",
+            "midnight-architecture.png", "electric-geometry.png", "silent-universe.png",
+            "violet-dimension.png", "aurora.png", "pure-minimal.png",
+        }
+        self.assertTrue(legacy_names.isdisjoint(set(filenames)), "Legacy wallpapers must not remain in manifest")
+
+        # Verify each image file exists, matches 2720x1530 16:9, has thumbnail and preview
         for wp in manifest:
             img_path = os.path.join(wp_dir, wp["filename"])
             self.assertTrue(os.path.isfile(img_path), f"Missing wallpaper: {img_path}")
 
             with Image.open(img_path) as im:
                 w, h = im.size
-                self.assertEqual((w, h), (3840, 2160), f"Wallpaper {wp['filename']} must be 3840x2160")
+                self.assertEqual((w, h), (2720, 1530), f"Wallpaper {wp['filename']} must retain original 2720x1530")
                 self.assertAlmostEqual(w / h, 16.0 / 9.0, delta=0.01)
 
             thumb_path = os.path.join(wp_dir, "thumbnails", wp["filename"])
@@ -149,6 +159,12 @@ class TestGiriOSCore(unittest.TestCase):
             with Image.open(thumb_path) as tim:
                 tw, th = tim.size
                 self.assertEqual((tw, th), (384, 216), f"Thumbnail {wp['filename']} must be 384x216")
+
+            preview_path = os.path.join(wp_dir, "previews", wp["filename"])
+            self.assertTrue(os.path.isfile(preview_path), f"Missing preview: {preview_path}")
+            with Image.open(preview_path) as pim:
+                pw, ph = pim.size
+                self.assertEqual((pw, ph), (960, 540), f"Preview {wp['filename']} must be 960x540")
 
     def test_08_wine_runner_status(self):
         runner = WineRunner()
@@ -169,16 +185,16 @@ class TestGiriOSCore(unittest.TestCase):
 
     def test_10_theme_wallpaper_switching(self):
         desktop = GiriSpaceDesktop(non_interactive=True)
-        # Default is dark theme -> giri-os-default-dark.png
-        self.assertIn("giri-os-default-dark.png", desktop.wallpaper_config.get("current_wallpaper", ""))
+        # Default wallpaper is wallpaper_001.png in both Dark and Light themes unless user changes it
+        self.assertIn("wallpaper_001.png", desktop.wallpaper_config.get("current_wallpaper", ""))
 
-        # Switch to light theme -> auto-switches to giri-os-default-light.png
+        # Switch to light theme -> retains wallpaper_001.png
         desktop.switch_theme("light")
-        self.assertIn("giri-os-default-light.png", desktop.wallpaper_config.get("current_wallpaper", ""))
+        self.assertIn("wallpaper_001.png", desktop.wallpaper_config.get("current_wallpaper", ""))
 
-        # Switch back to dark theme -> auto-switches back to dark default
+        # Switch back to dark theme -> retains wallpaper_001.png
         desktop.switch_theme("dark")
-        self.assertIn("giri-os-default-dark.png", desktop.wallpaper_config.get("current_wallpaper", ""))
+        self.assertIn("wallpaper_001.png", desktop.wallpaper_config.get("current_wallpaper", ""))
         desktop.destroy()
 
     def test_11_giri_gaming_safe_profile_engine(self):
@@ -272,7 +288,7 @@ class TestGiriOSCore(unittest.TestCase):
         cc = GiriControlCenter(non_interactive=True)
         self.assertIsNotNone(cc.wallpaper_config)
         self.assertIsNotNone(cc.desktop_prefs)
-        self.assertEqual(len(cc.wallpapers_manifest), 12)
+        self.assertEqual(len(cc.wallpapers_manifest), 7)
         cc.destroy()
 
     def test_17_welcome_experience_instantiation(self):
@@ -664,32 +680,33 @@ class TestGiriOSCore(unittest.TestCase):
         resolve_func = space_mod.resolve_wallpaper_path
 
         # 1. Verify resolve_wallpaper_path finds local wallpapers
-        origin_path = resolve_func("giri-origin.png")
-        self.assertIsNotNone(origin_path)
-        self.assertTrue(os.path.isfile(origin_path))
+        default_path = resolve_func("wallpaper_001.png")
+        self.assertIsNotNone(default_path)
+        self.assertTrue(os.path.isfile(default_path))
 
-        dark_path = resolve_func("giri-os-default-dark.png")
-        self.assertIsNotNone(dark_path)
-        self.assertTrue(os.path.isfile(dark_path))
+        alt_path = resolve_func("wallpaper_007.png")
+        self.assertIsNotNone(alt_path)
+        self.assertTrue(os.path.isfile(alt_path))
 
         # 2. Test cross-platform resolution of foreign/Windows path
-        foreign_path = r"C:\Users\runneradmin\giri-os\branding\wallpapers\giri-origin.png"
+        foreign_path = r"C:\Users\runneradmin\giri-os\branding\wallpapers\wallpaper_001.png"
         resolved_foreign = resolve_func(foreign_path)
         self.assertIsNotNone(resolved_foreign)
         self.assertTrue(os.path.isfile(resolved_foreign))
 
-        # 3. Test fallback for missing wallpaper file
+        # 3. Test fallback for missing wallpaper file -> falls back to wallpaper_001.png
         fallback_res = resolve_func("nonexistent_wallpaper_12345.png")
         self.assertIsNotNone(fallback_res)
         self.assertTrue(os.path.isfile(fallback_res))
+        self.assertEqual(os.path.basename(fallback_res), "wallpaper_001.png")
 
-        # 4. Verify system/etc/giri-wallpaper.json has valid Linux paths
+        # 4. Verify system/etc/giri-wallpaper.json has valid Linux paths under /usr/share/backgrounds/giri-os/
         wp_json_path = os.path.join(ROOT_DIR, "system", "etc", "giri-wallpaper.json")
         self.assertTrue(os.path.isfile(wp_json_path))
         with open(wp_json_path, "r", encoding="utf-8") as f:
             wp_data = json.load(f)
-        self.assertTrue(wp_data["current_wallpaper"].startswith("/usr/share/backgrounds/"))
-        self.assertTrue(wp_data["per_space"]["1"].startswith("/usr/share/backgrounds/"))
+        self.assertEqual(wp_data["current_wallpaper"], "/usr/share/backgrounds/giri-os/wallpaper_001.png")
+        self.assertEqual(wp_data["per_space"]["1"], "/usr/share/backgrounds/giri-os/wallpaper_001.png")
 
     def test_35_plymouth_theme_and_display_handoff(self):
         """Test Plymouth theme descriptor, animation script, and Xorg display setup handoff."""

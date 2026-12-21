@@ -34,7 +34,7 @@ except ImportError:
 
 # Paths
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../"))
-SYS_WALLPAPER_DIR = "/usr/share/backgrounds"
+SYS_WALLPAPER_DIR = "/usr/share/backgrounds/giri-os"
 if os.path.isdir(SYS_WALLPAPER_DIR):
     WALLPAPER_DIR = SYS_WALLPAPER_DIR
 else:
@@ -624,6 +624,7 @@ def resolve_wallpaper_path(path_or_filename):
 
     basename = os.path.basename(path_or_filename)
     candidate_dirs = [
+        "/usr/share/backgrounds/giri-os",
         "/usr/share/backgrounds",
         os.path.join(ROOT_DIR, "branding", "wallpapers"),
         WALLPAPER_DIR,
@@ -634,7 +635,7 @@ def resolve_wallpaper_path(path_or_filename):
         if os.path.isfile(candidate_file):
             return candidate_file
 
-    for fallback_name in ["giri-os-default-dark.png", "giri-origin.png"]:
+    for fallback_name in ["wallpaper_001.png"]:
         for c_dir in candidate_dirs:
             candidate_file = os.path.join(c_dir, fallback_name)
             if os.path.isfile(candidate_file):
@@ -1033,9 +1034,9 @@ class GiriSpaceDesktop(tk.Tk):
         self.overlays.track_timer(sync_key, win, aid1)
 
     def _load_wallpaper_config(self):
-        default_wp = resolve_wallpaper_path("giri-os-default-dark.png") or resolve_wallpaper_path("giri-origin.png")
+        default_wp = resolve_wallpaper_path("wallpaper_001.png")
         if not default_wp:
-            default_wp = os.path.join(WALLPAPER_DIR, "giri-os-default-dark.png")
+            default_wp = os.path.join(WALLPAPER_DIR, "wallpaper_001.png")
 
         cfg = None
         config_candidates = [
@@ -1055,18 +1056,18 @@ class GiriSpaceDesktop(tk.Tk):
         if not cfg:
             cfg = {
                 "current_wallpaper": default_wp,
-                "current_name": "Giri OS — Dark Edition",
+                "current_name": "Wallpaper 001",
                 "theme": "dark",
-                "auto_switch_theme": True,
+                "auto_switch_theme": False,
                 "user_manually_selected": False,
                 "mode": "Fill",
                 "is_solid_color": False,
                 "solid_color": "#050811",
                 "per_space": {
                     "1": default_wp,
-                    "2": resolve_wallpaper_path("giri-origin.png") or default_wp,
-                    "3": resolve_wallpaper_path("infinite-flow.png") or default_wp,
-                    "4": resolve_wallpaper_path("quantum-form.png") or default_wp,
+                    "2": resolve_wallpaper_path("wallpaper_002.png") or default_wp,
+                    "3": resolve_wallpaper_path("wallpaper_003.png") or default_wp,
+                    "4": resolve_wallpaper_path("wallpaper_004.png") or default_wp,
                 },
             }
         else:
@@ -1218,7 +1219,7 @@ class GiriSpaceDesktop(tk.Tk):
         if not wp_file:
             wp_file = resolve_wallpaper_path(self.wallpaper_config.get("current_wallpaper", ""))
         if not wp_file:
-            wp_file = resolve_wallpaper_path("giri-os-default-dark.png") or resolve_wallpaper_path("giri-origin.png")
+            wp_file = resolve_wallpaper_path("wallpaper_001.png")
 
         mode = self.wallpaper_config.get("mode", "Fill")
 
@@ -3225,14 +3226,12 @@ class GiriSpaceDesktop(tk.Tk):
         self.theme = theme
         self.wallpaper_config["theme"] = theme
 
-        if self.wallpaper_config.get("auto_switch_theme", True):
-            target_wp = "giri-os-default-light.png" if theme == "light" else "giri-os-default-dark.png"
-            full_path = os.path.join(WALLPAPER_DIR, target_wp)
-            if not os.path.isfile(full_path):
-                full_path = os.path.join("/usr/share/backgrounds", target_wp)
-            if os.path.isfile(full_path):
+        if self.wallpaper_config.get("auto_switch_theme", False):
+            target_wp = "wallpaper_001.png"
+            full_path = resolve_wallpaper_path(target_wp)
+            if full_path and os.path.isfile(full_path):
                 self.wallpaper_config["current_wallpaper"] = full_path
-                self.wallpaper_config["current_name"] = f"Giri OS — {theme.capitalize()} Edition"
+                self.wallpaper_config["current_name"] = "Wallpaper 001"
                 self.wallpaper_config["is_solid_color"] = False
                 for s in ["1", "2", "3", "4"]:
                     self.wallpaper_config["per_space"][s] = full_path

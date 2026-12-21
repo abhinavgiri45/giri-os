@@ -12,7 +12,8 @@ enum class OverlayState {
     Idle = 0,
     Launcher = 1,
     QuickSettings = 2,
-    Session = 3
+    Session = 3,
+    Notifications = 4
 };
 
 class OverlayCoordinator {

@@ -1,16 +1,16 @@
 {
-  "current_wallpaper": "/usr/share/backgrounds/giri-os-default-dark.png",
-  "current_name": "Giri OS — Dark Edition",
+  "current_wallpaper": "/usr/share/backgrounds/giri-os/wallpaper_001.png",
+  "current_name": "Wallpaper 001",
   "theme": "dark",
-  "auto_switch_theme": true,
+  "auto_switch_theme": false,
   "user_manually_selected": false,
   "mode": "Fill",
   "is_solid_color": false,
   "solid_color": "#050811",
   "per_space": {
-    "1": "/usr/share/backgrounds/giri-os-default-dark.png",
-    "2": "/usr/share/backgrounds/giri-origin.png",
-    "3": "/usr/share/backgrounds/infinite-flow.png",
-    "4": "/usr/share/backgrounds/quantum-form.png"
+    "1": "/usr/share/backgrounds/giri-os/wallpaper_001.png",
+    "2": "/usr/share/backgrounds/giri-os/wallpaper_002.png",
+    "3": "/usr/share/backgrounds/giri-os/wallpaper_003.png",
+    "4": "/usr/share/backgrounds/giri-os/wallpaper_004.png"
   }
 }

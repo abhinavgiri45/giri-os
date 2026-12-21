@@ -26,9 +26,11 @@ from PIL import Image, ImageTk
 
 # Project paths
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../"))
-SYS_WALLPAPER_DIR = "/usr/share/backgrounds"
+SYS_WALLPAPER_DIR = "/usr/share/backgrounds/giri-os"
 if os.path.isdir(SYS_WALLPAPER_DIR):
     WALLPAPER_DIR = SYS_WALLPAPER_DIR
+elif os.path.isdir("/usr/share/backgrounds"):
+    WALLPAPER_DIR = "/usr/share/backgrounds"
 else:
     WALLPAPER_DIR = os.path.join(ROOT_DIR, "branding", "wallpapers")
 
@@ -162,32 +164,31 @@ class GiriControlCenter(tk.Toplevel):
         }
 
     def _load_wallpaper_config(self):
-        default_wp = os.path.join(WALLPAPER_DIR, "giri-os-default-dark.png")
-        if not os.path.isfile(default_wp):
-            default_wp = os.path.join(WALLPAPER_DIR, "giri-origin.png")
+        default_wp = os.path.join(WALLPAPER_DIR, "wallpaper_001.png")
         if os.path.isfile(WALLPAPER_CONFIG):
             try:
                 with open(WALLPAPER_CONFIG, "r", encoding="utf-8") as f:
                     cfg = json.load(f)
                     if not os.path.isfile(cfg.get("current_wallpaper", "")):
                         cfg["current_wallpaper"] = default_wp
+                        cfg["current_name"] = "Wallpaper 001"
                     return cfg
             except Exception:
                 pass
         return {
             "current_wallpaper": default_wp,
-            "current_name": "Giri OS — Dark Edition",
+            "current_name": "Wallpaper 001",
             "theme": "dark",
-            "auto_switch_theme": True,
+            "auto_switch_theme": False,
             "user_manually_selected": False,
             "mode": "Fill",
             "is_solid_color": False,
             "solid_color": "#050811",
             "per_space": {
                 "1": default_wp,
-                "2": os.path.join(WALLPAPER_DIR, "giri-origin.png"),
-                "3": os.path.join(WALLPAPER_DIR, "infinite-flow.png"),
-                "4": os.path.join(WALLPAPER_DIR, "quantum-form.png")
+                "2": os.path.join(WALLPAPER_DIR, "wallpaper_002.png"),
+                "3": os.path.join(WALLPAPER_DIR, "wallpaper_003.png"),
+                "4": os.path.join(WALLPAPER_DIR, "wallpaper_004.png")
             }
         }
 
@@ -243,18 +244,13 @@ class GiriControlCenter(tk.Toplevel):
             except Exception:
                 pass
         return [
-            {"id": "giri-os-default-dark", "name": "Giri OS — Dark Edition", "filename": "giri-os-default-dark.png", "category": "Official Default", "paired_theme": "Dark", "is_official_default": True},
-            {"id": "giri-os-default-light", "name": "Giri OS — Light Edition", "filename": "giri-os-default-light.png", "category": "Official Default", "paired_theme": "Light", "is_official_default": True},
-            {"id": "giri-origin", "name": "Giri Origin", "filename": "giri-origin.png", "category": "Signature Abstract Architecture", "paired_theme": "Dark / Modern", "is_official_default": True},
-            {"id": "infinite-flow", "name": "Infinite Flow", "filename": "infinite-flow.png", "category": "Flowing Abstract", "paired_theme": "Dark / Modern"},
-            {"id": "quantum-form", "name": "Quantum Form", "filename": "quantum-form.png", "category": "Geometric Architecture", "paired_theme": "Dark / Modern"},
-            {"id": "beyond-horizon", "name": "Beyond Horizon", "filename": "beyond-horizon.png", "category": "Cosmic Horizon", "paired_theme": "Dark / Midnight"},
-            {"id": "midnight-architecture", "name": "Midnight Architecture", "filename": "midnight-architecture.png", "category": "Minimalist Architecture", "paired_theme": "Dark / Classic"},
-            {"id": "electric-geometry", "name": "Electric Geometry", "filename": "electric-geometry.png", "category": "Geometric Abstract", "paired_theme": "Dark / Modern"},
-            {"id": "silent-universe", "name": "Silent Universe", "filename": "silent-universe.png", "category": "Minimalist Space", "paired_theme": "Dark / Midnight"},
-            {"id": "violet-dimension", "name": "Violet Dimension", "filename": "violet-dimension.png", "category": "Cinematic 3D Abstract", "paired_theme": "Dark / Modern"},
-            {"id": "aurora", "name": "Aurora", "filename": "aurora.png", "category": "Atmospheric Wave", "paired_theme": "Dark / Modern"},
-            {"id": "pure-minimal", "name": "Pure Minimal", "filename": "pure-minimal.png", "category": "Ultra-Clean Minimalist", "paired_theme": "Dark / Classic"},
+            {"id": "wallpaper-001", "name": "Wallpaper 001", "filename": "wallpaper_001.png", "category": "Official Default", "theme_compatibility": "All", "is_official_default": True},
+            {"id": "wallpaper-002", "name": "Wallpaper 002", "filename": "wallpaper_002.png", "category": "Giri OS Collection", "theme_compatibility": "All", "is_official_default": False},
+            {"id": "wallpaper-003", "name": "Wallpaper 003", "filename": "wallpaper_003.png", "category": "Giri OS Collection", "theme_compatibility": "All", "is_official_default": False},
+            {"id": "wallpaper-004", "name": "Wallpaper 004", "filename": "wallpaper_004.png", "category": "Giri OS Collection", "theme_compatibility": "All", "is_official_default": False},
+            {"id": "wallpaper-005", "name": "Wallpaper 005", "filename": "wallpaper_005.png", "category": "Giri OS Collection", "theme_compatibility": "All", "is_official_default": False},
+            {"id": "wallpaper-006", "name": "Wallpaper 006", "filename": "wallpaper_006.png", "category": "Giri OS Collection", "theme_compatibility": "All", "is_official_default": False},
+            {"id": "wallpaper-007", "name": "Wallpaper 007", "filename": "wallpaper_007.png", "category": "Giri OS Collection", "theme_compatibility": "All", "is_official_default": False},
         ]
 
     def setup_ui(self):
@@ -519,29 +515,25 @@ class GiriControlCenter(tk.Toplevel):
         messagebox.showinfo("Wallpaper Applied", f"Successfully applied '{name}' without restarting.")
 
     def restore_official_dark(self):
-        wp = os.path.join(WALLPAPER_DIR, "giri-os-default-dark.png")
-        if not os.path.isfile(wp):
-            wp = os.path.join(WALLPAPER_DIR, "giri-origin.png")
-        self._apply_global_wallpaper(wp, "Giri OS — Dark Edition")
+        wp = os.path.join(WALLPAPER_DIR, "wallpaper_001.png")
+        self._apply_global_wallpaper(wp, "Wallpaper 001")
         self.wallpaper_config["user_manually_selected"] = False
         self._save_wallpaper_config()
-        messagebox.showinfo("Official Default Applied", "Giri OS — Dark Edition default wallpaper applied successfully.")
+        messagebox.showinfo("Official Default Applied", "Wallpaper 001 default wallpaper applied successfully.")
 
     def restore_official_light(self):
-        wp = os.path.join(WALLPAPER_DIR, "giri-os-default-light.png")
-        if not os.path.isfile(wp):
-            wp = os.path.join(WALLPAPER_DIR, "giri-origin.png")
-        self._apply_global_wallpaper(wp, "Giri OS — Light Edition")
+        wp = os.path.join(WALLPAPER_DIR, "wallpaper_001.png")
+        self._apply_global_wallpaper(wp, "Wallpaper 001")
         self.wallpaper_config["user_manually_selected"] = False
         self._save_wallpaper_config()
-        messagebox.showinfo("Official Default Applied", "Giri OS — Light Edition default wallpaper applied successfully.")
+        messagebox.showinfo("Official Default Applied", "Wallpaper 001 default wallpaper applied successfully.")
 
     def restore_signature_origin(self):
-        wp = os.path.join(WALLPAPER_DIR, "giri-origin.png")
-        self._apply_global_wallpaper(wp, "Giri Origin")
-        self.wallpaper_config["user_manually_selected"] = True
+        wp = os.path.join(WALLPAPER_DIR, "wallpaper_001.png")
+        self._apply_global_wallpaper(wp, "Wallpaper 001")
+        self.wallpaper_config["user_manually_selected"] = False
         self._save_wallpaper_config()
-        messagebox.showinfo("Signature Wallpaper Applied", "Giri Origin signature wallpaper applied successfully.")
+        messagebox.showinfo("Official Default Applied", "Wallpaper 001 default wallpaper applied successfully.")
 
     def _apply_global_wallpaper(self, file_path, name):
         self.wallpaper_config["current_wallpaper"] = file_path
@@ -571,15 +563,10 @@ class GiriControlCenter(tk.Toplevel):
     def switch_theme(self, theme):
         self.theme_var.set(theme)
         self.wallpaper_config["theme"] = theme
-        if self.wallpaper_config.get("auto_switch_theme", True):
-            if theme == "light":
-                wp = os.path.join(WALLPAPER_DIR, "giri-os-default-light.png")
-                name = "Giri OS — Light Edition"
-            else:
-                wp = os.path.join(WALLPAPER_DIR, "giri-os-default-dark.png")
-                name = "Giri OS — Dark Edition"
+        if self.wallpaper_config.get("auto_switch_theme", False):
+            wp = os.path.join(WALLPAPER_DIR, "wallpaper_001.png")
             if os.path.isfile(wp):
-                self._apply_global_wallpaper(wp, name)
+                self._apply_global_wallpaper(wp, "Wallpaper 001")
                 self.wallpaper_config["user_manually_selected"] = False
         else:
             self._save_wallpaper_config()

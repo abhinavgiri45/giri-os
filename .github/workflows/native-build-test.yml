@@ -658,6 +658,7 @@ jobs:
             exit 1
           fi
           verify_compositor_live "$PICOM_PID"
+          xprop -root -f _GIRI_COMPOSITOR_BACKEND 8s -set _GIRI_COMPOSITOR_BACKEND "xrender"
           {
             echo "PICOM_ACTIVE_PROFILE=xrender-fallback"
             echo "PICOM_PID=${PICOM_PID}"
@@ -702,6 +703,7 @@ jobs:
             exit 1
           fi
           verify_compositor_live "$PICOM_PID"
+          xprop -root -f _GIRI_COMPOSITOR_BACKEND 8s -set _GIRI_COMPOSITOR_BACKEND "glx"
           if grep -qE 'Dual-kawase blur is not implemented|FATAL ERROR|Failed to initialize backend' artifacts/ci-screenshots/picom-glx.log; then
             echo "ERROR: GLX Picom logged unsupported dual_kawase or fatal backend error" >&2
             cat artifacts/ci-screenshots/picom-glx.log >&2
@@ -790,6 +792,18 @@ jobs:
           test -s artifacts/ci-screenshots/04-openbox-decorated-window.png
           file artifacts/ci-screenshots/04-openbox-decorated-window.png | grep -qE 'PNG image data, 1920 x 1080,'
           "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/04-openbox-decorated-window.png 330 170 1260 740 8 10.0 artifacts/ci-screenshots/00-desktop-openbox-root.png 40.0
+          # Regression check: zero leaked CI checkerboard pixels (0x091124, 0x0EA5E9) inside decorated client interior
+          python3 - << 'PY'
+          from PIL import Image
+          im = Image.open("artifacts/ci-screenshots/04-openbox-decorated-window.png").convert("RGB")
+          leaked = 0
+          for y in range(165, 935):
+              for x in range(325, 1595):
+                  if im.getpixel((x, y)) in ((9, 17, 36), (14, 165, 233)):
+                      leaked += 1
+          assert leaked == 0, f"Detected {leaked} leaked checkerboard pixels inside 04-openbox-decorated-window.png"
+          print("DECORATED_INTERIOR_CLEAN leaked_checker_pixels=0")
+          PY
           kill "$DEMO_PID"
           wait "$DEMO_PID" || true
           DEMO_PID=""
@@ -1123,10 +1137,23 @@ jobs:
             fi
           done
           QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-hello-native/giri-hello-native --preview-frame artifacts/ci-screenshots/14-giri-hello-preview.png --slide 0
-          QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-files-native/giri-files-native --dir "$PWD" --preview-frame artifacts/ci-screenshots/15-giri-files-preview.png
-          QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-control-native/giri-control-native --preview-frame artifacts/ci-screenshots/16-giri-settings-preview.png
+          QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-files-native/giri-files-native --dir "$PWD" --select "$PWD/README.md" --preview-frame artifacts/ci-screenshots/15-giri-files-preview.png
+          QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-files-native/giri-files-native --dir "$PWD" --view grid --preview-frame artifacts/ci-screenshots/15b-giri-files-grid.png
+          QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-files-native/giri-files-native --dir "$PWD/branding/logo" --select "$PWD/branding/logo/giri-os-icon.png" --preview-frame artifacts/ci-screenshots/15c-giri-files-image-preview.png
+          mkdir -p "$TMP_CI_DIR/files-preview-test"
+          printf '\x00\x01\x02\x03GIRI_BIN_SAMPLE\x04\x05' > "$TMP_CI_DIR/files-preview-test/sample.bin"
+          QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-files-native/giri-files-native --dir "$TMP_CI_DIR/files-preview-test" --select "$TMP_CI_DIR/files-preview-test/sample.bin" --preview-frame artifacts/ci-screenshots/15d-giri-files-unsupported-preview.png
+          QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-control-native/giri-control-native --section 0 --preview-frame artifacts/ci-screenshots/16-giri-settings-preview.png
+          for sidx in $(seq 0 13); do
+            snum="$(printf '%02d' "$sidx")"
+            QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-control-native/giri-control-native --section "$sidx" --preview-frame "artifacts/ci-screenshots/16-${snum}-giri-settings.png"
+            test -s "artifacts/ci-screenshots/16-${snum}-giri-settings.png"
+          done
           test -s artifacts/ci-screenshots/14-giri-hello-preview.png
           test -s artifacts/ci-screenshots/15-giri-files-preview.png
+          test -s artifacts/ci-screenshots/15b-giri-files-grid.png
+          test -s artifacts/ci-screenshots/15c-giri-files-image-preview.png
+          test -s artifacts/ci-screenshots/15d-giri-files-unsupported-preview.png
           test -s artifacts/ci-screenshots/16-giri-settings-preview.png
 
           # Real X11 EWMH Dock Lifecycle Validation under Openbox (active, running, minimized, restored, multi-window, close)
@@ -1428,7 +1455,7 @@ jobs:
           sleep 0.3
 
           # Open native Quick Settings (must NOT add fake Settings button to Dock)
-          xdotool mousemove 1835 20 click 1
+          xdotool mousemove 1780 20 click 1
           sleep 0.5
           scrot -z artifacts/ci-screenshots/19-native-space-quick-settings-glx.png
           test -s artifacts/ci-screenshots/19-native-space-quick-settings-glx.png
@@ -1436,12 +1463,34 @@ jobs:
           sleep 0.3
 
           # Open native Session Actions
-          xdotool mousemove 1890 20 click 1
+          xdotool mousemove 1870 20 click 1
           sleep 0.5
           scrot -z artifacts/ci-screenshots/20-native-space-session-glx.png
           test -s artifacts/ci-screenshots/20-native-space-session-glx.png
           xdotool key Escape
           sleep 0.3
+
+          # Right-click first pinned Dock icon (Giri Files) to capture genuine context menu
+          # Dock center is x=960, y=1035; Launcher mark ~780, divider ~808, first pin ~836
+          xdotool mousemove 836 1035 click 3
+          sleep 0.45
+          scrot -z artifacts/ci-screenshots/24-native-space-dock-context-menu.png
+          test -s artifacts/ci-screenshots/24-native-space-dock-context-menu.png
+          xdotool key Escape
+          sleep 0.25
+
+          # Capture Openbox-decorated window stacked over real Giri OS wallpaper (not checkerboard)
+          launch_and_wait_demo \
+            artifacts/ci-screenshots/demo-native-decorated-x11.txt \
+            artifacts/ci-screenshots/xwininfo-native-decorated.txt \
+            artifacts/ci-screenshots/xprop-native-decorated.txt \
+            --theme dark --tier full --decorated --inspect-x11
+          sleep 1.2
+          scrot -z artifacts/ci-screenshots/23-native-space-decorated-window-glx.png
+          test -s artifacts/ci-screenshots/23-native-space-decorated-window-glx.png
+          kill "$DEMO_PID"
+          wait "$DEMO_PID" || true
+          DEMO_PID=""
 
           # Launch live app window stacked above giri-space-native desktop
           launch_and_wait_demo \
@@ -1456,8 +1505,51 @@ jobs:
           wait "$DEMO_PID" || true
           DEMO_PID=""
 
+          # Verify Dock pin/unpin persistence across native shell restart using isolated XDG_CONFIG_HOME
+          DOCK_CFG_DIR="$TMP_CI_DIR/dock-persist-cfg"
+          mkdir -p "$DOCK_CFG_DIR/giri"
+          cat << 'JSON' > "$DOCK_CFG_DIR/giri/dock-pins.json"
+          {
+            "schema_version": 1,
+            "pins": [
+              {"app_id": "giri-files", "name": "Giri Files", "icon_file": "files.png", "matchers": ["thunar", "files"]},
+              {"app_id": "giri-terminal", "name": "Terminal", "icon_file": "terminal.png", "matchers": ["xterm", "terminal"]},
+              {"app_id": "giri-control", "name": "Giri Control", "icon_file": "settings.png", "matchers": ["giri control"]}
+            ]
+          }
+          JSON
           kill "$NSPACE_PID" || true
           wait "$NSPACE_PID" || true
+          XDG_CONFIG_HOME="$DOCK_CFG_DIR" QT_QPA_PLATFORM=xcb ./build-ci/native/cpp/giri-space-native/giri-space-native > artifacts/ci-screenshots/giri-space-native-persist.log 2>&1 &
+          NSPACE_PID=$!
+          sleep 1.4
+          kill -0 "$NSPACE_PID" || NATIVE_STEP8B_OK=0
+          scrot -z artifacts/ci-screenshots/25-native-space-dock-custom-pins.png
+          test -s artifacts/ci-screenshots/25-native-space-dock-custom-pins.png
+          # Expect narrower Dock width for 3 pins (max(108, 108+3*56)=276) vs 6 pins (444) and zero crash
+          kill "$NSPACE_PID" || true
+          wait "$NSPACE_PID" || true
+
+          # Capture genuine Notifications Center overlay on native GLX desktop
+          QT_QPA_PLATFORM=xcb ./build-ci/native/cpp/giri-space-native/giri-space-native --open-overlay notifications > artifacts/ci-screenshots/giri-space-native-notif.log 2>&1 &
+          NSPACE_PID=$!
+          sleep 1.4
+          kill -0 "$NSPACE_PID" || NATIVE_STEP8B_OK=0
+          scrot -z artifacts/ci-screenshots/26-native-space-notifications-glx.png
+          test -s artifacts/ci-screenshots/26-native-space-notifications-glx.png
+          kill "$NSPACE_PID" || true
+          wait "$NSPACE_PID" || true
+
+          # Capture genuine Light appearance native GLX desktop (no user config mutation)
+          QT_QPA_PLATFORM=xcb ./build-ci/native/cpp/giri-space-native/giri-space-native --theme light > artifacts/ci-screenshots/giri-space-native-light.log 2>&1 &
+          NSPACE_PID=$!
+          sleep 1.4
+          kill -0 "$NSPACE_PID" || NATIVE_STEP8B_OK=0
+          scrot -z artifacts/ci-screenshots/27-native-space-desktop-light-glx.png
+          test -s artifacts/ci-screenshots/27-native-space-desktop-light-glx.png
+          kill "$NSPACE_PID" || true
+          wait "$NSPACE_PID" || true
+
           kill "$PICOM_PID"
           wait "$PICOM_PID" || true
           PICOM_PID=""

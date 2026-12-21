@@ -113,6 +113,12 @@
       <skip_taskbar>yes</skip_taskbar>
       <skip_pager>yes</skip_pager>
     </application>
+    <application title="Giri Notifications">
+      <decor>no</decor>
+      <layer>above</layer>
+      <skip_taskbar>yes</skip_taskbar>
+      <skip_pager>yes</skip_pager>
+    </application>
     <application title="Session Actions">
       <decor>no</decor>
       <layer>above</layer>

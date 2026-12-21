@@ -326,9 +326,9 @@ private:
         if (m_tzBox) m_cfg.timezone = m_tzBox->currentText().toStdString();
         if (m_themeBox) {
             m_cfg.themeMode = m_themeBox->currentText().toStdString();
-            m_cfg.wallpaperChoice = (m_cfg.themeMode == "light")
-                ? "giri-os-default-light.png"
-                : "giri-os-default-dark.png";
+            if (m_cfg.wallpaperChoice.empty()) {
+                m_cfg.wallpaperChoice = "wallpaper_001.png";
+            }
         }
         if (m_profileBox) m_cfg.desktopProfile = m_profileBox->currentText().toStdString();
         if (m_userEdit) m_cfg.username = m_userEdit->text().trimmed().toStdString();

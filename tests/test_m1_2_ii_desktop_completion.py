@@ -230,8 +230,8 @@ class TestM12IIDesktopCompletion(unittest.TestCase):
         self.assertIn("CompositorBackend::XRender", gtm_cpp)
         self.assertIn("GIRI_GLASS_COMPOSITOR_BACKEND=", demo_cpp)
 
-        # Confirm official wallpapers exist and are non-empty
-        for wp in ("giri-os-default-dark.png", "giri-os-default-light.png"):
+        # Confirm official supplied wallpapers exist and are non-empty
+        for wp in (f"wallpaper_{i:03d}.png" for i in range(1, 8)):
             wp_path = os.path.join(ROOT_DIR, "branding", "wallpapers", wp)
             self.assertTrue(os.path.isfile(wp_path))
             self.assertGreater(os.path.getsize(wp_path), 100000)

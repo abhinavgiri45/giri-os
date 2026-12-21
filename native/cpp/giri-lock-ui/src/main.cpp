@@ -64,9 +64,8 @@ QImage fastSoftBlur(const QImage& src, int downscale) {
 
 QString resolveWallpaperPath() {
     const QStringList candidates = {
-        QStringLiteral("/usr/share/backgrounds/giri-os-default-dark.png"),
-        QStringLiteral("/usr/share/backgrounds/giri-origin.png"),
-        QStringLiteral("branding/wallpapers/giri-os-default-dark.png"),
+        QStringLiteral("/usr/share/backgrounds/giri-os/wallpaper_001.png"),
+        QStringLiteral("branding/wallpapers/wallpaper_001.png"),
     };
     for (const auto& path : candidates) {
         if (QFileInfo::exists(path)) {

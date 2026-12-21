@@ -1,33 +1,43 @@
 /*
- * Giri OS — Complete Native C++20 / Qt6 System Settings (giri-control-native)
+ * Giri OS — Redesigned Native C++20 / Qt6 System Settings (giri-control-native)
  *
- * 11-section searchable sidebar Control Center reading real Linux state:
- *   1. Appearance        (ConfigStore + wallpaper picker from /usr/share/backgrounds)
- *   2. Desktop & Dock    (Dock size, icon size, auto-hide, pins, clock format)
- *   3. Display           (Real QScreen geometry/refresh + Night Light handoff)
- *   4. Sound             (libgirisys audio query/volume/mute)
- *   5. Network           (libgirisys network status + nm-connection-editor handoff)
- *   6. Bluetooth         (libgirisys BlueZ adapter status)
- *   7. Power             (libgirisys battery/backlight/power caps + lock timeout)
- *   8. Users & Accounts  (libgiriaccounts discovery + switcher/passwd handoff)
- *   9. Privacy & Security(Live sudoers/autologin audit + FirstBoot privacy flags)
- *  10. Applications      (Real XDG AppDiscovery + launch)
- *  11. System            (os-release, uname, libgirihw, QStorageInfo, Updater)
+ * 14-section searchable Control Center backed by real Linux system APIs:
+ *   0. Appearance         (Theme, accent swatches, surface, corners, blur/alpha)
+ *   1. Wallpaper          (Live thumbnail preview + atomic wallpaper.json persistence)
+ *   2. Desktop & Dock     (Dock size, icon size, auto-hide, clock, restore pins)
+ *   3. Display            (Real QScreen geometry/refresh + Night Light handoff)
+ *   4. Sound              (libgirisys PipeWire/PulseAudio volume/mute)
+ *   5. Network            (libgirisys network status + nm-connection-editor)
+ *   6. Bluetooth          (libgirisys BlueZ adapter status)
+ *   7. Notifications      (Persisted toggle + live Dunst status)
+ *   8. Power              (Battery, backlight, power caps, idle lock timeout)
+ *   9. Users & Accounts   (libgiriaccounts discovery + switcher/terminal passwd)
+ *  10. Privacy & Security (Live sudoers/autologin audit + telemetry + APT policy)
+ *  11. Applications       (Searchable real XDG AppDiscovery)
+ *  12. Accessibility      (Reduced motion + honest contrast/keyboard guidance)
+ *  13. System             (os-release, kernel, libgirihw, storage, Updater)
  */
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QMessageBox>
+#include <QPainter>
+#include <QPen>
+#include <QPixmap>
+#include <QPolygonF>
 #include <QProcess>
 #include <QPushButton>
 #include <QScreen>
@@ -35,8 +45,8 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QStorageInfo>
-#include <QTextStream>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -63,12 +73,210 @@ extern "C" {
 
 namespace {
 
+constexpr int kTotalSections = 14;
+
 bool fileContainsText(const QString& path, const QString& needle) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
         return false;
     }
     return QString::fromUtf8(f.readAll()).contains(needle);
+}
+
+QString userWallpaperConfigPath() {
+    const QString xdg = qEnvironmentVariable("XDG_CONFIG_HOME");
+    if (!xdg.isEmpty()) {
+        return xdg + QStringLiteral("/giri/wallpaper.json");
+    }
+    return QDir::homePath() + QStringLiteral("/.config/giri/wallpaper.json");
+}
+
+struct WallpaperConfigState {
+    QString path;
+    QString mode = QStringLiteral("Fill");
+};
+
+QString normalizeWallpaperMode(const QString& rawMode) {
+    const QString lower = rawMode.trimmed().toLower();
+    if (lower == QStringLiteral("fit")) return QStringLiteral("Fit");
+    if (lower == QStringLiteral("stretch")) return QStringLiteral("Stretch");
+    if (lower == QStringLiteral("center")) return QStringLiteral("Center");
+    if (lower == QStringLiteral("span")) return QStringLiteral("Span");
+    return QStringLiteral("Fill");
+}
+
+WallpaperConfigState readCurrentWallpaperState() {
+    WallpaperConfigState state;
+    for (const QString& p : {userWallpaperConfigPath(), QStringLiteral("/etc/giri-wallpaper.json")}) {
+        QFile f(p);
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+        if (!doc.isObject()) continue;
+        const QJsonObject obj = doc.object();
+        const QString wp = obj.value(QStringLiteral("current_wallpaper")).toString();
+        const QString mode = obj.value(QStringLiteral("mode")).toString();
+        if (!mode.isEmpty()) {
+            state.mode = normalizeWallpaperMode(mode);
+        }
+        if (!wp.isEmpty() && QFileInfo::exists(wp)) {
+            state.path = wp;
+            return state;
+        }
+    }
+    for (const QString& fallback : {
+             QStringLiteral("/usr/share/backgrounds/giri-os/wallpaper_001.png"),
+             QStringLiteral("branding/wallpapers/wallpaper_001.png")}) {
+        if (QFileInfo::exists(fallback)) {
+            state.path = fallback;
+            return state;
+        }
+    }
+    return state;
+}
+
+QString resolveWallpaperCompanion(const QString& fullPath, const QString& subdir) {
+    if (fullPath.isEmpty()) return {};
+    const QFileInfo fi(fullPath);
+    const QString candidate = fi.absolutePath() + QLatin1Char('/') + subdir + QLatin1Char('/') + fi.fileName();
+    return QFileInfo::exists(candidate) ? candidate : QString();
+}
+
+bool saveCurrentWallpaper(const QString& path, const QString& mode, bool userSelected) {
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        return false;
+    }
+    QJsonObject obj;
+    QFile existing(userWallpaperConfigPath());
+    if (existing.open(QIODevice::ReadOnly)) {
+        const QJsonDocument doc = QJsonDocument::fromJson(existing.readAll());
+        if (doc.isObject()) {
+            obj = doc.object();
+        }
+    }
+    const QFileInfo fi(path);
+    const QString baseName = fi.baseName();
+    QString displayName = baseName;
+    if (baseName.startsWith(QStringLiteral("wallpaper_"))) {
+        displayName = QStringLiteral("Wallpaper ") + baseName.mid(10);
+    }
+    obj.insert(QStringLiteral("schema_version"), 1);
+    obj.insert(QStringLiteral("current_wallpaper"), path);
+    obj.insert(QStringLiteral("current_name"), displayName);
+    obj.insert(QStringLiteral("mode"), normalizeWallpaperMode(mode));
+    obj.insert(QStringLiteral("is_solid_color"), false);
+    obj.insert(QStringLiteral("user_manually_selected"), userSelected);
+    return giri::shell::ConfigStore::atomicWriteFile(
+        userWallpaperConfigPath().toStdString(),
+        QJsonDocument(obj).toJson(QJsonDocument::Indented).toStdString());
+}
+
+QString findFirstExecutable(const QStringList& candidates) {
+    for (const QString& c : candidates) {
+        const QString found = QStandardPaths::findExecutable(c);
+        if (!found.isEmpty()) {
+            return found;
+        }
+    }
+    return {};
+}
+
+QIcon renderSectionIcon(const QString& key, int size = 18) {
+    const int s = size * 2;
+    QPixmap pm(s, s);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QColor cyan(56, 189, 248);
+    const QColor fg(226, 238, 255);
+    p.setPen(QPen(fg, 2.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
+
+    if (key == QStringLiteral("appearance")) {
+        p.drawEllipse(QRectF(s * 0.16, s * 0.16, s * 0.68, s * 0.68));
+        p.setPen(Qt::NoPen);
+        p.setBrush(cyan);
+        p.drawEllipse(QPointF(s * 0.38, s * 0.36), 3.0, 3.0);
+        p.setBrush(QColor(167, 139, 250));
+        p.drawEllipse(QPointF(s * 0.62, s * 0.36), 3.0, 3.0);
+        p.setBrush(QColor(52, 211, 153));
+        p.drawEllipse(QPointF(s * 0.42, s * 0.62), 3.0, 3.0);
+    } else if (key == QStringLiteral("wallpaper")) {
+        p.drawRoundedRect(QRectF(s * 0.12, s * 0.20, s * 0.76, s * 0.60), 4, 4);
+        p.drawLine(QPointF(s * 0.18, s * 0.68), QPointF(s * 0.40, s * 0.46));
+        p.drawLine(QPointF(s * 0.40, s * 0.46), QPointF(s * 0.62, s * 0.64));
+        p.drawLine(QPointF(s * 0.62, s * 0.64), QPointF(s * 0.80, s * 0.48));
+        p.setPen(Qt::NoPen); p.setBrush(cyan);
+        p.drawEllipse(QPointF(s * 0.66, s * 0.36), 3.0, 3.0);
+    } else if (key == QStringLiteral("dock")) {
+        p.drawRoundedRect(QRectF(s * 0.12, s * 0.18, s * 0.76, s * 0.64), 4, 4);
+        p.setPen(Qt::NoPen); p.setBrush(cyan);
+        p.drawRoundedRect(QRectF(s * 0.24, s * 0.62, s * 0.52, s * 0.12), 4, 4);
+    } else if (key == QStringLiteral("display")) {
+        p.drawRoundedRect(QRectF(s * 0.12, s * 0.16, s * 0.76, s * 0.54), 4, 4);
+        p.drawLine(QPointF(s * 0.50, s * 0.70), QPointF(s * 0.50, s * 0.84));
+        p.drawLine(QPointF(s * 0.32, s * 0.84), QPointF(s * 0.68, s * 0.84));
+    } else if (key == QStringLiteral("sound")) {
+        QPolygonF c;
+        c << QPointF(s * 0.16, s * 0.38) << QPointF(s * 0.32, s * 0.38)
+          << QPointF(s * 0.52, s * 0.22) << QPointF(s * 0.52, s * 0.78)
+          << QPointF(s * 0.32, s * 0.62) << QPointF(s * 0.16, s * 0.62);
+        p.setBrush(fg); p.setPen(Qt::NoPen); p.drawPolygon(c);
+        p.setBrush(Qt::NoBrush); p.setPen(QPen(cyan, 2.4, Qt::SolidLine, Qt::RoundCap));
+        p.drawArc(QRectF(s * 0.38, s * 0.30, s * 0.36, s * 0.40), -45 * 16, 90 * 16);
+    } else if (key == QStringLiteral("network")) {
+        p.setPen(QPen(cyan, 2.4, Qt::SolidLine, Qt::RoundCap));
+        const QPointF ctr(s * 0.50, s * 0.74);
+        for (qreal r : {s * 0.22, s * 0.40, s * 0.56}) {
+            p.drawArc(QRectF(ctr.x() - r, ctr.y() - r, r * 2.0, r * 2.0), 42 * 16, 96 * 16);
+        }
+        p.setPen(Qt::NoPen); p.setBrush(fg); p.drawEllipse(ctr, 2.2, 2.2);
+    } else if (key == QStringLiteral("bluetooth")) {
+        p.setPen(QPen(cyan, 2.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawLine(QPointF(s * 0.50, s * 0.14), QPointF(s * 0.50, s * 0.86));
+        p.drawLine(QPointF(s * 0.50, s * 0.14), QPointF(s * 0.74, s * 0.34));
+        p.drawLine(QPointF(s * 0.74, s * 0.34), QPointF(s * 0.28, s * 0.68));
+        p.drawLine(QPointF(s * 0.50, s * 0.86), QPointF(s * 0.74, s * 0.66));
+        p.drawLine(QPointF(s * 0.74, s * 0.66), QPointF(s * 0.28, s * 0.32));
+    } else if (key == QStringLiteral("notifications")) {
+        p.drawArc(QRectF(s * 0.26, s * 0.16, s * 0.48, s * 0.48), 0, 180 * 16);
+        p.drawLine(QPointF(s * 0.26, s * 0.40), QPointF(s * 0.18, s * 0.70));
+        p.drawLine(QPointF(s * 0.74, s * 0.40), QPointF(s * 0.82, s * 0.70));
+        p.drawLine(QPointF(s * 0.14, s * 0.70), QPointF(s * 0.86, s * 0.70));
+        p.drawArc(QRectF(s * 0.40, s * 0.70, s * 0.20, s * 0.14), 180 * 16, 180 * 16);
+    } else if (key == QStringLiteral("power")) {
+        p.setPen(QPen(QColor(248, 113, 113), 2.5, Qt::SolidLine, Qt::RoundCap));
+        p.drawArc(QRectF(s * 0.20, s * 0.22, s * 0.60, s * 0.60), 125 * 16, 290 * 16);
+        p.drawLine(QPointF(s * 0.50, s * 0.14), QPointF(s * 0.50, s * 0.48));
+    } else if (key == QStringLiteral("users")) {
+        p.drawEllipse(QPointF(s * 0.50, s * 0.34), s * 0.16, s * 0.16);
+        p.drawArc(QRectF(s * 0.20, s * 0.54, s * 0.60, s * 0.48), 0, 180 * 16);
+    } else if (key == QStringLiteral("security")) {
+        QPolygonF sh;
+        sh << QPointF(s * 0.50, s * 0.12) << QPointF(s * 0.82, s * 0.24)
+           << QPointF(s * 0.78, s * 0.58) << QPointF(s * 0.50, s * 0.86)
+           << QPointF(s * 0.22, s * 0.58) << QPointF(s * 0.18, s * 0.24);
+        p.setPen(QPen(QColor(52, 211, 153), 2.4, Qt::SolidLine, Qt::RoundJoin));
+        p.drawPolygon(sh);
+    } else if (key == QStringLiteral("apps")) {
+        for (int r = 0; r < 2; ++r) {
+            for (int c = 0; c < 2; ++c) {
+                p.drawRoundedRect(QRectF(s * (0.18 + c * 0.36), s * (0.18 + r * 0.36), s * 0.26, s * 0.26), 3, 3);
+            }
+        }
+    } else if (key == QStringLiteral("accessibility")) {
+        p.drawEllipse(QPointF(s * 0.50, s * 0.22), 3.2, 3.2);
+        p.drawLine(QPointF(s * 0.20, s * 0.40), QPointF(s * 0.80, s * 0.40));
+        p.drawLine(QPointF(s * 0.50, s * 0.40), QPointF(s * 0.50, s * 0.62));
+        p.drawLine(QPointF(s * 0.50, s * 0.62), QPointF(s * 0.32, s * 0.84));
+        p.drawLine(QPointF(s * 0.50, s * 0.62), QPointF(s * 0.68, s * 0.84));
+    } else {
+        p.drawEllipse(QRectF(s * 0.16, s * 0.16, s * 0.68, s * 0.68));
+        p.drawLine(QPointF(s * 0.50, s * 0.42), QPointF(s * 0.50, s * 0.70));
+        p.setPen(Qt::NoPen); p.setBrush(cyan);
+        p.drawEllipse(QPointF(s * 0.50, s * 0.30), 2.5, 2.5);
+    }
+    pm.setDevicePixelRatio(2.0);
+    return QIcon(pm);
 }
 
 QWidget* wrapScrollable(QWidget* inner) {
@@ -79,33 +287,105 @@ QWidget* wrapScrollable(QWidget* inner) {
     return scroll;
 }
 
+QWidget* makeCard(const QString& title, const QString& subtitle, QFormLayout*& outForm) {
+    auto* card = new QWidget;
+    card->setObjectName(QStringLiteral("Card"));
+    auto* v = new QVBoxLayout(card);
+    v->setContentsMargins(20, 16, 20, 18);
+    v->setSpacing(10);
+    if (!title.isEmpty()) {
+        auto* t = new QLabel(title);
+        t->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: 700;"));
+        v->addWidget(t);
+    }
+    if (!subtitle.isEmpty()) {
+        auto* sub = new QLabel(subtitle);
+        sub->setObjectName(QStringLiteral("Muted"));
+        sub->setWordWrap(true);
+        v->addWidget(sub);
+    }
+    outForm = new QFormLayout;
+    outForm->setContentsMargins(0, 4, 0, 0);
+    outForm->setHorizontalSpacing(18);
+    outForm->setVerticalSpacing(11);
+    outForm->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+    v->addLayout(outForm);
+    return card;
+}
+
+QWidget* makePageShell(const QString& subtitle, QVBoxLayout*& outBody) {
+    auto* page = new QWidget;
+    page->setObjectName(QStringLiteral("Page"));
+    outBody = new QVBoxLayout(page);
+    outBody->setContentsMargins(22, 16, 22, 20);
+    outBody->setSpacing(14);
+    if (!subtitle.isEmpty()) {
+        auto* sub = new QLabel(subtitle);
+        sub->setObjectName(QStringLiteral("Muted"));
+        sub->setWordWrap(true);
+        outBody->addWidget(sub);
+    }
+    return page;
+}
+
+QString queryDunstStatus() {
+    const QString dunstctl = findFirstExecutable({QStringLiteral("dunstctl")});
+    if (dunstctl.isEmpty()) {
+        return QStringLiteral("Dunst notification daemon not found on PATH.");
+    }
+    QProcess p;
+    p.start(dunstctl, {QStringLiteral("is-paused")});
+    if (!p.waitForFinished(400) || p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
+        return QStringLiteral("Dunst installed, but daemon is not currently running.");
+    }
+    const QString out = QString::fromUtf8(p.readAllStandardOutput()).trimmed();
+    return (out == QStringLiteral("true"))
+        ? QStringLiteral("Dunst active (Do Not Disturb enabled)")
+        : QStringLiteral("Dunst active (delivering notifications)");
+}
+
 class GiriSettingsWindow final : public QWidget {
 public:
     explicit GiriSettingsWindow(bool verifyMode = false) : QWidget(nullptr) {
         (void)verifyMode;
         m_store.load(m_cfg, m_dock);
+        const WallpaperConfigState wpState = readCurrentWallpaperState();
+        m_selectedWallpaper = wpState.path;
+        m_selectedWallpaperMode = wpState.mode;
         m_cfg.beginPreview();
 
         setWindowTitle(QStringLiteral("Giri Settings"));
-        resize(1040, 680);
-        setMinimumSize(780, 520);
+        setWindowIcon(renderSectionIcon(QStringLiteral("appearance"), 24));
+        resize(1120, 720);
+        setMinimumSize(820, 560);
 
         buildUi();
         applyTheme(m_cfg.appearance().themeMode == giri::shell::ThemeMode::Light);
         syncControlsFromConfig();
     }
 
+    void selectSection(int idx) {
+        if (idx >= 0 && idx < m_navList->count()) {
+            m_navList->setCurrentRow(idx);
+        }
+    }
+
     bool selfVerify() {
         m_cfg.applyLowPowerPreset();
         const bool lpOk = (m_cfg.appearance().blurIntensity == 0 && m_cfg.appearance().reducedMotion);
         m_cfg.restoreDefaults();
-        return lpOk && m_stack->count() == 11 && m_cfg.appearance().surfaceStyle == giri::shell::SurfaceStyle::Glass;
+        return lpOk && m_stack->count() == kTotalSections &&
+               m_cfg.appearance().surfaceStyle == giri::shell::SurfaceStyle::Glass;
     }
 
 private:
     giri::shell::PersonalizationConfig m_cfg;
     giri::shell::DockModel m_dock;
     giri::shell::ConfigStore m_store;
+    QString m_selectedWallpaper;
+    QString m_selectedWallpaperMode = QStringLiteral("Fill");
+    bool m_wallpaperUserSelected = false;
+    QString m_selectedAccent;
 
     QLineEdit* m_navSearch = nullptr;
     QListWidget* m_navList = nullptr;
@@ -116,81 +396,102 @@ private:
     QComboBox* m_themeBox = nullptr;
     QComboBox* m_surfaceBox = nullptr;
     QComboBox* m_cornerBox = nullptr;
-    QComboBox* m_wallpaperBox = nullptr;
     QSlider* m_transSlider = nullptr;
+    QLabel* m_transValue = nullptr;
     QSlider* m_blurSlider = nullptr;
+    QLabel* m_blurValue = nullptr;
     QCheckBox* m_reducedChk = nullptr;
+    QCheckBox* m_a11yReducedChk = nullptr;
+    std::vector<QPushButton*> m_accentButtons;
+
+    QListWidget* m_wallpaperGallery = nullptr;
+    QComboBox* m_wallpaperModeBox = nullptr;
+    QLabel* m_wallpaperPreview = nullptr;
+    QLabel* m_wallpaperMeta = nullptr;
 
     QComboBox* m_dockSizeBox = nullptr;
     QSpinBox* m_iconSpin = nullptr;
     QCheckBox* m_autoHideChk = nullptr;
     QCheckBox* m_clock24Chk = nullptr;
     QCheckBox* m_showSecChk = nullptr;
+    QCheckBox* m_notifChk = nullptr;
     QComboBox* m_lockTimeoutBox = nullptr;
 
     void applyTheme(bool light) {
-        const QString bg = light ? QStringLiteral("#EEF2F8") : QStringLiteral("#070C1A");
-        const QString side = light ? QStringLiteral("#E2E8F0") : QStringLiteral("#0A1224");
-        const QString card = light ? QStringLiteral("#FFFFFF") : QStringLiteral("#0D162B");
+        const QString bg = light ? QStringLiteral("#EDF2F7") : QStringLiteral("#060B17");
+        const QString side = light ? QStringLiteral("#E2E8F0") : QStringLiteral("#0B1325");
+        const QString card = light ? QStringLiteral("#FFFFFF") : QStringLiteral("#0D172E");
+        const QString field = light ? QStringLiteral("#F8FAFC") : QStringLiteral("#091122");
         const QString fg = light ? QStringLiteral("#0F172A") : QStringLiteral("#E2EEFF");
-        const QString border = light ? QStringLiteral("#CBD5E1") : QStringLiteral("rgba(56,189,248,70)");
+        const QString muted = light ? QStringLiteral("#64748B") : QStringLiteral("#94A3B8");
+        const QString border = light ? QStringLiteral("#CBD5E1") : QStringLiteral("rgba(56,189,248,46)");
         setStyleSheet(QStringLiteral(
-            "QWidget#Root { background: %1; color: %4; }"
-            "QListWidget#Nav { background: %2; color: %4; border: 1px solid %5; border-radius: 12px; padding: 6px; }"
-            "QListWidget#Nav::item { padding: 9px 12px; border-radius: 8px; }"
-            "QListWidget#Nav::item:selected { background: #2563EB; color: #FFFFFF; font-weight: 600; }"
-            "QWidget#Page, QScrollArea { background: %3; color: %4; border-radius: 12px; }"
-            "QLineEdit, QComboBox, QSpinBox { background: %2; color: %4; border: 1px solid %5; border-radius: 8px; padding: 6px 10px; }"
-            "QPushButton { background: %2; color: %4; border: 1px solid %5; border-radius: 8px; padding: 7px 14px; font-weight: 600; }"
+            "QWidget#Root { background: %1; color: %5; }"
+            "QListWidget#Nav { background: %2; color: %5; border: 1px solid %7; border-radius: 14px; padding: 6px; outline: 0; }"
+            "QListWidget#Nav::item { padding: 8px 10px; border-radius: 9px; margin: 1px 0; }"
+            "QListWidget#Nav::item:hover { background: rgba(56,189,248,26); }"
+            "QListWidget#Nav::item:selected { background: rgba(37,99,235,220); color: #FFFFFF; font-weight: 600; }"
+            "QWidget#Page, QScrollArea { background: transparent; color: %5; }"
+            "QWidget#Card { background: %3; border: 1px solid %7; border-radius: 14px; }"
+            "QLineEdit, QComboBox, QSpinBox { background: %4; color: %5; border: 1px solid %7; border-radius: 9px; padding: 6px 12px; min-height: 20px; }"
+            "QComboBox, QSpinBox { min-width: 240px; }"
+            "QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: #38BDF8; }"
+            "QComboBox QAbstractItemView { background: %3; color: %5; selection-background-color: #2563EB; border: 1px solid %7; }"
+            "QPushButton { background: %3; color: %5; border: 1px solid %7; border-radius: 9px; padding: 7px 14px; font-weight: 600; }"
             "QPushButton#Primary { background: #2563EB; border-color: #38BDF8; color: #FFFFFF; }"
-            "QPushButton:hover { background: #1D4ED8; color: #FFFFFF; }"
-            "QLabel { color: %4; background: transparent; }"
-            "QCheckBox { color: %4; background: transparent; spacing: 8px; }"
-            "QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid %5; border-radius: 4px; background: %2; }"
+            "QPushButton:hover { background: #1D4ED8; border-color: #38BDF8; color: #FFFFFF; }"
+            "QPushButton:disabled { color: %6; border-color: rgba(148,163,184,35); }"
+            "QLabel { color: %5; background: transparent; border: none; }"
+            "QLabel#Muted { color: %6; font-size: 12px; }"
+            "QCheckBox { color: %5; background: transparent; spacing: 8px; }"
+            "QCheckBox::indicator { width: 17px; height: 17px; border: 1px solid %7; border-radius: 5px; background: %4; }"
             "QCheckBox::indicator:checked { background: #2563EB; border-color: #38BDF8; }"
-        ).arg(bg, side, card, fg, border));
-    }
-
-    QWidget* makePageWidget(QFormLayout*& outForm) {
-        auto* page = new QWidget;
-        page->setObjectName(QStringLiteral("Page"));
-        outForm = new QFormLayout(page);
-        outForm->setContentsMargins(24, 22, 24, 22);
-        outForm->setSpacing(12);
-        return page;
+            "QSlider::groove:horizontal { height: 6px; border-radius: 3px; background: rgba(148,163,184,65); }"
+            "QSlider::sub-page:horizontal { height: 6px; border-radius: 3px; background: #0EA5E9; }"
+            "QSlider::handle:horizontal { width: 16px; height: 16px; margin: -5px 0; border-radius: 8px; background: #E2EEFF; border: 2px solid #38BDF8; }"
+            "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }"
+            "QScrollBar::handle:vertical { background: rgba(148,163,184,85); border-radius: 4px; min-height: 24px; }"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+        ).arg(bg, side, card, field, fg, muted, border));
     }
 
     void buildUi() {
         setObjectName(QStringLiteral("Root"));
         auto* outer = new QHBoxLayout(this);
-        outer->setContentsMargins(16, 16, 16, 16);
+        outer->setContentsMargins(16, 16, 16, 14);
         outer->setSpacing(16);
 
         // Sidebar
         auto* leftCol = new QVBoxLayout;
         leftCol->setSpacing(10);
         auto* brand = new QLabel(QStringLiteral("Giri Settings"));
-        brand->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: 700; color: #38BDF8;"));
+        brand->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: 700; color: #38BDF8; padding-left: 2px;"));
         m_navSearch = new QLineEdit;
         m_navSearch->setPlaceholderText(QStringLiteral("Search settings..."));
         m_navList = new QListWidget;
         m_navList->setObjectName(QStringLiteral("Nav"));
-        m_navList->setFixedWidth(220);
+        m_navList->setFixedWidth(232);
+        m_navList->setIconSize(QSize(18, 18));
 
-        const QStringList sections = {
-            QStringLiteral("Appearance"),
-            QStringLiteral("Desktop & Dock"),
-            QStringLiteral("Display"),
-            QStringLiteral("Sound"),
-            QStringLiteral("Network"),
-            QStringLiteral("Bluetooth"),
-            QStringLiteral("Power"),
-            QStringLiteral("Users & Accounts"),
-            QStringLiteral("Privacy & Security"),
-            QStringLiteral("Applications"),
-            QStringLiteral("System")
+        const std::vector<std::pair<QString, QString>> sections = {
+            {QStringLiteral("Appearance"), QStringLiteral("appearance")},
+            {QStringLiteral("Wallpaper"), QStringLiteral("wallpaper")},
+            {QStringLiteral("Desktop & Dock"), QStringLiteral("dock")},
+            {QStringLiteral("Display"), QStringLiteral("display")},
+            {QStringLiteral("Sound"), QStringLiteral("sound")},
+            {QStringLiteral("Network"), QStringLiteral("network")},
+            {QStringLiteral("Bluetooth"), QStringLiteral("bluetooth")},
+            {QStringLiteral("Notifications"), QStringLiteral("notifications")},
+            {QStringLiteral("Power"), QStringLiteral("power")},
+            {QStringLiteral("Users & Accounts"), QStringLiteral("users")},
+            {QStringLiteral("Privacy & Security"), QStringLiteral("security")},
+            {QStringLiteral("Applications"), QStringLiteral("apps")},
+            {QStringLiteral("Accessibility"), QStringLiteral("accessibility")},
+            {QStringLiteral("System"), QStringLiteral("system")}
         };
-        m_navList->addItems(sections);
+        for (const auto& [label, key] : sections) {
+            m_navList->addItem(new QListWidgetItem(renderSectionIcon(key, 18), label));
+        }
         leftCol->addWidget(brand);
         leftCol->addWidget(m_navSearch);
         leftCol->addWidget(m_navList, 1);
@@ -198,28 +499,35 @@ private:
 
         // Right panel
         auto* rightCol = new QVBoxLayout;
-        rightCol->setSpacing(12);
+        rightCol->setSpacing(10);
         m_sectionTitle = new QLabel(QStringLiteral("Appearance"));
-        m_sectionTitle->setStyleSheet(QStringLiteral("font-size: 18px; font-weight: 700;"));
+        m_sectionTitle->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: 700; padding-left: 22px;"));
         rightCol->addWidget(m_sectionTitle);
 
         m_stack = new QStackedWidget;
         m_stack->addWidget(wrapScrollable(buildAppearancePage()));
+        m_stack->addWidget(wrapScrollable(buildWallpaperPage()));
         m_stack->addWidget(wrapScrollable(buildDockPage()));
         m_stack->addWidget(wrapScrollable(buildDisplayPage()));
         m_stack->addWidget(wrapScrollable(buildSoundPage()));
         m_stack->addWidget(wrapScrollable(buildNetworkPage()));
         m_stack->addWidget(wrapScrollable(buildBluetoothPage()));
+        m_stack->addWidget(wrapScrollable(buildNotificationsPage()));
         m_stack->addWidget(wrapScrollable(buildPowerPage()));
         m_stack->addWidget(wrapScrollable(buildUsersPage()));
         m_stack->addWidget(wrapScrollable(buildSecurityPage()));
         m_stack->addWidget(wrapScrollable(buildApplicationsPage()));
+        m_stack->addWidget(wrapScrollable(buildAccessibilityPage()));
         m_stack->addWidget(wrapScrollable(buildSystemPage()));
         rightCol->addWidget(m_stack, 1);
 
         // Persistent action bar
-        auto* bar = new QHBoxLayout;
-        m_statusMsg = new QLabel;
+        auto* barCard = new QWidget;
+        barCard->setObjectName(QStringLiteral("Card"));
+        auto* bar = new QHBoxLayout(barCard);
+        bar->setContentsMargins(14, 10, 14, 10);
+        m_statusMsg = new QLabel(QStringLiteral("Changes persist per user under ~/.config/giri/"));
+        m_statusMsg->setObjectName(QStringLiteral("Muted"));
         auto* btnApply = new QPushButton(QStringLiteral("Apply && Save"));
         btnApply->setObjectName(QStringLiteral("Primary"));
         auto* btnRevert = new QPushButton(QStringLiteral("Revert"));
@@ -231,7 +539,7 @@ private:
         bar->addWidget(btnLowPwr);
         bar->addWidget(btnRevert);
         bar->addWidget(btnApply);
-        rightCol->addLayout(bar);
+        rightCol->addWidget(barCard);
         outer->addLayout(rightCol, 1);
 
         connect(m_navList, &QListWidget::currentRowChanged, this, [this](int row) {
@@ -250,6 +558,10 @@ private:
         connect(btnApply, &QPushButton::clicked, this, &GiriSettingsWindow::applyAndSave);
         connect(btnRevert, &QPushButton::clicked, this, [this]() {
             if (m_cfg.revertPreview()) {
+                const WallpaperConfigState wpState = readCurrentWallpaperState();
+                m_selectedWallpaper = wpState.path;
+                m_selectedWallpaperMode = wpState.mode;
+                m_wallpaperUserSelected = false;
                 syncControlsFromConfig();
                 applyTheme(m_cfg.appearance().themeMode == giri::shell::ThemeMode::Light);
                 m_cfg.beginPreview();
@@ -261,7 +573,7 @@ private:
             (void)m_store.save(m_cfg, m_dock);
             syncControlsFromConfig();
             m_cfg.beginPreview();
-            m_statusMsg->setText(QStringLiteral("Applied Intel HD 2000 Low-Power preset."));
+            m_statusMsg->setText(QStringLiteral("Applied & saved Intel HD 2000 Low-Power preset."));
         });
         connect(btnReset, &QPushButton::clicked, this, [this]() {
             m_cfg.restoreDefaults();
@@ -269,60 +581,281 @@ private:
             syncControlsFromConfig();
             applyTheme(false);
             m_cfg.beginPreview();
-            m_statusMsg->setText(QStringLiteral("Defaults restored."));
+            m_statusMsg->setText(QStringLiteral("Defaults restored and saved."));
         });
 
         m_navList->setCurrentRow(0);
     }
 
     QWidget* buildAppearancePage() {
-        QFormLayout* form = nullptr;
-        QWidget* page = makePageWidget(form);
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(QStringLiteral("Customize Giri OS theme, glass material, corners, and accent colour."), body);
+
+        QFormLayout* themeForm = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Theme & Accent"), QStringLiteral("Controls apply across Giri Space and native Qt6 apps."), themeForm));
 
         m_themeBox = new QComboBox;
         m_themeBox->addItems({QStringLiteral("dark"), QStringLiteral("light"), QStringLiteral("auto")});
         connect(m_themeBox, &QComboBox::currentTextChanged, this, [this](const QString& t) {
             applyTheme(t == QStringLiteral("light"));
         });
-        form->addRow(QStringLiteral("Theme Mode:"), m_themeBox);
+        themeForm->addRow(QStringLiteral("Theme Mode:"), m_themeBox);
+
+        auto* swatchRow = new QHBoxLayout;
+        swatchRow->setSpacing(8);
+        const QStringList accents = {
+            QStringLiteral("#00d2ff"), QStringLiteral("#2563eb"),
+            QStringLiteral("#7c3aed"), QStringLiteral("#10b981"),
+            QStringLiteral("#f59e0b"), QStringLiteral("#f43f5e")
+        };
+        for (const QString& hex : accents) {
+            auto* b = new QPushButton;
+            b->setFixedSize(28, 28);
+            b->setProperty("accentHex", hex);
+            b->setToolTip(hex);
+            b->setCursor(Qt::PointingHandCursor);
+            connect(b, &QPushButton::clicked, this, [this, hex]() {
+                m_selectedAccent = hex;
+                updateAccentSwatchStyles();
+            });
+            m_accentButtons.push_back(b);
+            swatchRow->addWidget(b);
+        }
+        swatchRow->addStretch();
+        auto* swatchWrap = new QWidget;
+        swatchWrap->setLayout(swatchRow);
+        themeForm->addRow(QStringLiteral("Accent Colour:"), swatchWrap);
+
+        QFormLayout* glassForm = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Glass Surface & Motion"),
+                                 QStringLiteral("Real blur requires Picom GLX backend. Legacy GPUs fall back cleanly to XRender."),
+                                 glassForm));
 
         m_surfaceBox = new QComboBox;
         m_surfaceBox->addItems({QStringLiteral("glass"), QStringLiteral("balanced"), QStringLiteral("solid")});
-        form->addRow(QStringLiteral("Surface Style:"), m_surfaceBox);
+        glassForm->addRow(QStringLiteral("Surface Style:"), m_surfaceBox);
 
         m_cornerBox = new QComboBox;
         m_cornerBox->addItems({QStringLiteral("sharp"), QStringLiteral("rounded"), QStringLiteral("pill")});
-        form->addRow(QStringLiteral("Corner Radius:"), m_cornerBox);
+        glassForm->addRow(QStringLiteral("Corner Radius:"), m_cornerBox);
 
-        m_wallpaperBox = new QComboBox;
-        QDir wpDir(QStringLiteral("/usr/share/backgrounds"));
-        if (wpDir.exists()) {
-            const auto files = wpDir.entryList({QStringLiteral("*.png"), QStringLiteral("*.jpg")}, QDir::Files, QDir::Name);
-            for (const auto& f : files) {
-                m_wallpaperBox->addItem(f, wpDir.absoluteFilePath(f));
-            }
-        }
-        if (m_wallpaperBox->count() == 0) {
-            m_wallpaperBox->addItem(QStringLiteral("No wallpapers installed in /usr/share/backgrounds"), QString());
-        }
-        form->addRow(QStringLiteral("Wallpaper:"), m_wallpaperBox);
-
+        auto* transWrap = new QHBoxLayout;
         m_transSlider = new QSlider(Qt::Horizontal);
         m_transSlider->setRange(0, 100);
-        form->addRow(QStringLiteral("Transparency Intensity:"), m_transSlider);
+        m_transSlider->setMinimumWidth(260);
+        m_transValue = new QLabel(QStringLiteral("72%"));
+        m_transValue->setFixedWidth(44);
+        connect(m_transSlider, &QSlider::valueChanged, this, [this](int v) { m_transValue->setText(QStringLiteral("%1%").arg(v)); });
+        transWrap->addWidget(m_transSlider, 1);
+        transWrap->addWidget(m_transValue);
+        auto* transWidget = new QWidget;
+        transWidget->setLayout(transWrap);
+        glassForm->addRow(QStringLiteral("Transparency:"), transWidget);
 
+        auto* blurWrap = new QHBoxLayout;
         m_blurSlider = new QSlider(Qt::Horizontal);
         m_blurSlider->setRange(0, 100);
-        form->addRow(QStringLiteral("Blur Intensity:"), m_blurSlider);
+        m_blurSlider->setMinimumWidth(260);
+        m_blurValue = new QLabel(QStringLiteral("55%"));
+        m_blurValue->setFixedWidth(44);
+        connect(m_blurSlider, &QSlider::valueChanged, this, [this](int v) { m_blurValue->setText(QStringLiteral("%1%").arg(v)); });
+        blurWrap->addWidget(m_blurSlider, 1);
+        blurWrap->addWidget(m_blurValue);
+        auto* blurWidget = new QWidget;
+        blurWidget->setLayout(blurWrap);
+        glassForm->addRow(QStringLiteral("Blur Intensity:"), blurWidget);
 
-        m_reducedChk = new QCheckBox(QStringLiteral("Reduce animations (accessibility && legacy GPUs)"));
-        form->addRow(QStringLiteral("Motion:"), m_reducedChk);
+        m_reducedChk = new QCheckBox(QStringLiteral("Reduce animations (recommended for Intel HD 2000 & accessibility)"));
+        connect(m_reducedChk, &QCheckBox::toggled, this, [this](bool c) {
+            if (m_a11yReducedChk && m_a11yReducedChk->isChecked() != c) {
+                m_a11yReducedChk->setChecked(c);
+            }
+        });
+        glassForm->addRow(QStringLiteral("Motion:"), m_reducedChk);
+        body->addStretch();
         return page;
     }
 
-    QWidget* buildDockPage() {
+    void updateAccentSwatchStyles() {
+        for (QPushButton* b : m_accentButtons) {
+            const QString hex = b->property("accentHex").toString();
+            const bool active = (hex.compare(m_selectedAccent, Qt::CaseInsensitive) == 0);
+            b->setStyleSheet(QStringLiteral(
+                "QPushButton { background: %1; border: %2; border-radius: 14px; padding: 0; }")
+                .arg(hex, active ? QStringLiteral("3px solid #FFFFFF") : QStringLiteral("1px solid rgba(255,255,255,90)")));
+        }
+    }
+
+    QWidget* buildWallpaperPage() {
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(
+            QStringLiteral("Browse the official Giri OS wallpaper collection and save preferences to ~/.config/giri/wallpaper.json."),
+            body);
+
         QFormLayout* form = nullptr;
-        QWidget* page = makePageWidget(form);
+        body->addWidget(makeCard(QStringLiteral("Desktop Background"),
+                                 QStringLiteral("Official collection installed at /usr/share/backgrounds/giri-os/ (wallpaper_001 is the default)."),
+                                 form));
+
+        m_wallpaperModeBox = new QComboBox;
+        m_wallpaperModeBox->addItems({
+            QStringLiteral("Fill"),
+            QStringLiteral("Fit"),
+            QStringLiteral("Stretch"),
+            QStringLiteral("Center"),
+            QStringLiteral("Span"),
+        });
+        m_wallpaperModeBox->setCurrentText(m_selectedWallpaperMode);
+        connect(m_wallpaperModeBox, &QComboBox::currentTextChanged, this, [this](const QString& mode) {
+            m_selectedWallpaperMode = normalizeWallpaperMode(mode);
+            refreshWallpaperPreview();
+        });
+        form->addRow(QStringLiteral("Positioning:"), m_wallpaperModeBox);
+
+        auto* restoreBtn = new QPushButton(QStringLiteral("Restore Default (wallpaper_001)"));
+        connect(restoreBtn, &QPushButton::clicked, this, [this] {
+            if (!m_wallpaperGallery) return;
+            for (int i = 0; i < m_wallpaperGallery->count(); ++i) {
+                auto* item = m_wallpaperGallery->item(i);
+                const QString path = item->data(Qt::UserRole).toString();
+                if (QFileInfo(path).fileName() == QStringLiteral("wallpaper_001.png")) {
+                    m_wallpaperGallery->setCurrentRow(i);
+                    m_selectedWallpaper = path;
+                    m_wallpaperUserSelected = false;
+                    refreshWallpaperPreview();
+                    m_statusMsg->setText(QStringLiteral("Selected official default wallpaper_001. Click Apply to persist."));
+                    return;
+                }
+            }
+        });
+        form->addRow(QStringLiteral("Default:"), restoreBtn);
+
+        m_wallpaperPreview = new QLabel;
+        m_wallpaperPreview->setAlignment(Qt::AlignCenter);
+        m_wallpaperPreview->setMinimumHeight(230);
+        m_wallpaperPreview->setStyleSheet(QStringLiteral("background: #060B17; border: 1px solid rgba(56,189,248,46); border-radius: 12px; padding: 8px;"));
+        body->addWidget(m_wallpaperPreview);
+
+        m_wallpaperMeta = new QLabel;
+        m_wallpaperMeta->setStyleSheet(QStringLiteral("color: #94A3B8; font-size: 12px;"));
+        body->addWidget(m_wallpaperMeta);
+
+        m_wallpaperGallery = new QListWidget;
+        m_wallpaperGallery->setViewMode(QListView::IconMode);
+        m_wallpaperGallery->setResizeMode(QListView::Adjust);
+        m_wallpaperGallery->setMovement(QListView::Static);
+        m_wallpaperGallery->setIconSize(QSize(160, 90));
+        m_wallpaperGallery->setGridSize(QSize(184, 126));
+        m_wallpaperGallery->setSpacing(8);
+        m_wallpaperGallery->setMinimumHeight(270);
+        m_wallpaperGallery->setStyleSheet(QStringLiteral(
+            "QListWidget { background: #060B17; border: 1px solid rgba(56,189,248,36); border-radius: 12px; padding: 8px; }"
+            "QListWidget::item { color: #CBD5E1; border: 2px solid transparent; border-radius: 10px; padding: 4px; }"
+            "QListWidget::item:selected { background: rgba(14,165,233,52); border: 2px solid #38BDF8; color: #FFFFFF; }"));
+
+        const QStringList wpDirs = {
+            QStringLiteral("/usr/share/backgrounds/giri-os"),
+            QStringLiteral("branding/wallpapers"),
+        };
+        for (const QString& dirPath : wpDirs) {
+            QDir wpDir(dirPath);
+            if (!wpDir.exists()) continue;
+            const auto files = wpDir.entryList(
+                {QStringLiteral("*.png"), QStringLiteral("*.jpg"), QStringLiteral("*.jpeg"), QStringLiteral("*.webp")},
+                QDir::Files,
+                QDir::Name);
+            for (const auto& f : files) {
+                const QString fullPath = wpDir.absoluteFilePath(f);
+                const QString thumbPath = resolveWallpaperCompanion(fullPath, QStringLiteral("thumbnails"));
+                QImage thumbImg(!thumbPath.isEmpty() ? thumbPath : fullPath);
+                QPixmap iconPm;
+                if (!thumbImg.isNull()) {
+                    iconPm = QPixmap::fromImage(thumbImg).scaled(QSize(160, 90), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                } else {
+                    iconPm = QPixmap(160, 90);
+                    iconPm.fill(QColor(15, 23, 42));
+                }
+                const QFileInfo fi(f);
+                QString label = fi.baseName();
+                if (label.startsWith(QStringLiteral("wallpaper_"))) {
+                    label = QStringLiteral("Wallpaper ") + label.mid(10);
+                }
+                if (f == QStringLiteral("wallpaper_001.png")) {
+                    label += QStringLiteral(" (Default)");
+                }
+                auto* item = new QListWidgetItem(QIcon(iconPm), label);
+                item->setData(Qt::UserRole, fullPath);
+                item->setToolTip(fullPath);
+                m_wallpaperGallery->addItem(item);
+            }
+            if (m_wallpaperGallery->count() > 0) break;
+        }
+
+        if (m_wallpaperGallery->count() == 0) {
+            auto* emptyItem = new QListWidgetItem(QStringLiteral("No wallpapers installed in /usr/share/backgrounds/giri-os/"));
+            emptyItem->setFlags(Qt::NoItemFlags);
+            m_wallpaperGallery->addItem(emptyItem);
+        }
+
+        connect(m_wallpaperGallery, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* cur, QListWidgetItem*) {
+            if (!cur) return;
+            const QString chosen = cur->data(Qt::UserRole).toString();
+            if (!chosen.isEmpty()) {
+                m_selectedWallpaper = chosen;
+                m_wallpaperUserSelected = true;
+                refreshWallpaperPreview();
+            }
+        });
+        body->addWidget(m_wallpaperGallery);
+        refreshWallpaperPreview();
+        body->addStretch();
+        return page;
+    }
+
+    void refreshWallpaperPreview() {
+        if (!m_wallpaperPreview) return;
+        const QString p = m_selectedWallpaper;
+        if (!p.isEmpty() && QFileInfo::exists(p)) {
+            const QString previewPath = resolveWallpaperCompanion(p, QStringLiteral("previews"));
+            const QString loadPath = !previewPath.isEmpty() ? previewPath : p;
+            QImage img(loadPath);
+            if (!img.isNull()) {
+                const Qt::AspectRatioMode aspectMode = (m_selectedWallpaperMode == QStringLiteral("Stretch"))
+                    ? Qt::IgnoreAspectRatio
+                    : Qt::KeepAspectRatio;
+                m_wallpaperPreview->setPixmap(
+                    QPixmap::fromImage(img).scaled(QSize(640, 220), aspectMode, Qt::SmoothTransformation));
+                m_wallpaperPreview->setText(QString());
+                if (m_wallpaperMeta) {
+                    const QFileInfo fi(p);
+                    const qint64 kb = fi.size() / 1024;
+                    QImage fullProbe(p);
+                    const QString dims = fullProbe.isNull()
+                        ? QStringLiteral("Unknown dimensions")
+                        : QStringLiteral("%1x%2").arg(fullProbe.width()).arg(fullProbe.height());
+                    m_wallpaperMeta->setText(QStringLiteral("Selected: %1  |  %2  |  %3 KB  |  Mode: %4")
+                                                 .arg(fi.fileName(), dims)
+                                                 .arg(kb)
+                                                 .arg(m_selectedWallpaperMode));
+                }
+                return;
+            }
+        }
+        m_wallpaperPreview->setPixmap(QPixmap());
+        m_wallpaperPreview->setText(p.isEmpty()
+            ? QStringLiteral("No wallpaper selected. Place images in /usr/share/backgrounds/giri-os/.")
+            : QStringLiteral("Unable to decode wallpaper image (missing or corrupted file)."));
+        if (m_wallpaperMeta) {
+            m_wallpaperMeta->setText(p.isEmpty() ? QString() : QStringLiteral("Path: %1").arg(p));
+        }
+    }
+
+    QWidget* buildDockPage() {
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(QStringLiteral("Configure the floating glass Dock, Topbar clock, and pinned apps."), body);
+
+        QFormLayout* form = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Dock Geometry & Topbar"), QString(), form));
 
         m_dockSizeBox = new QComboBox;
         m_dockSizeBox->addItems({QStringLiteral("compact"), QStringLiteral("standard"), QStringLiteral("large")});
@@ -332,8 +865,8 @@ private:
         m_iconSpin->setRange(22, 34);
         form->addRow(QStringLiteral("Dock Icon Size (px):"), m_iconSpin);
 
-        m_autoHideChk = new QCheckBox(QStringLiteral("Auto-hide Dock"));
-        form->addRow(QStringLiteral("Dock Visibility:"), m_autoHideChk);
+        m_autoHideChk = new QCheckBox(QStringLiteral("Auto-hide Dock (saved preference; shell reload applies)"));
+        form->addRow(QStringLiteral("Visibility:"), m_autoHideChk);
 
         m_clock24Chk = new QCheckBox(QStringLiteral("Use 24-hour clock format"));
         form->addRow(QStringLiteral("Topbar Clock:"), m_clock24Chk);
@@ -345,94 +878,142 @@ private:
         connect(resetDockBtn, &QPushButton::clicked, this, [this]() {
             m_dock.restoreDefaults();
             (void)m_store.save(m_cfg, m_dock);
-            m_statusMsg->setText(QStringLiteral("Default Dock pins restored."));
+            m_statusMsg->setText(QStringLiteral("Default Dock pins restored & saved."));
         });
         form->addRow(QStringLiteral("Pinned Apps (%1):").arg(m_dock.pins().size()), resetDockBtn);
+        body->addStretch();
         return page;
     }
 
     QWidget* buildDisplayPage() {
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(QStringLiteral("Connected monitors reported by Qt6 / XRandR and Night Light handoff."), body);
+
         QFormLayout* form = nullptr;
-        QWidget* page = makePageWidget(form);
+        body->addWidget(makeCard(QStringLiteral("Active Displays"), QString(), form));
         const auto screens = QApplication::screens();
         if (screens.isEmpty()) {
             form->addRow(QStringLiteral("Display:"), new QLabel(QStringLiteral("No active screens reported.")));
         } else {
             for (const QScreen* s : screens) {
-                const QString info = QStringLiteral("%1x%2 @ %3 Hz (DPR %4)")
+                const QString info = QStringLiteral("%1×%2 @ %3 Hz  (Scale / DPR: %4)")
                     .arg(s->size().width()).arg(s->size().height())
                     .arg(s->refreshRate(), 0, 'f', 1).arg(s->devicePixelRatio(), 0, 'f', 2);
                 form->addRow(s->name() + QLatin1Char(':'), new QLabel(info));
             }
         }
-        auto* nlBtn = new QPushButton(QStringLiteral("Open Night Light"));
-        connect(nlBtn, &QPushButton::clicked, this, []() {
-            (void)QProcess::startDetached(QStringLiteral("/usr/bin/giri-nightlight-native"), {});
-        });
+        const QString nlBin = findFirstExecutable({QStringLiteral("giri-nightlight-native")});
+        auto* nlBtn = new QPushButton(nlBin.isEmpty() ? QStringLiteral("Night Light (Unavailable)") : QStringLiteral("Open Night Light"));
+        nlBtn->setEnabled(!nlBin.isEmpty());
+        connect(nlBtn, &QPushButton::clicked, this, [nlBin]() { (void)QProcess::startDetached(nlBin, {}); });
         form->addRow(QStringLiteral("Color Temperature:"), nlBtn);
+        body->addStretch();
         return page;
     }
 
     QWidget* buildSoundPage() {
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(QStringLiteral("Live audio output control via libgirisys (PipeWire / PulseAudio)."), body);
+
         QFormLayout* form = nullptr;
-        QWidget* page = makePageWidget(form);
+        body->addWidget(makeCard(QStringLiteral("Output Device"), QString(), form));
         giri_sys_audio_t aud{};
         if (giri_sys_query_audio(&aud) == GIRI_SYS_OK && aud.available) {
             form->addRow(QStringLiteral("Default Sink:"), new QLabel(QString::fromUtf8(aud.sink_name)));
+            auto* volWrap = new QHBoxLayout;
             auto* volSlider = new QSlider(Qt::Horizontal);
             volSlider->setRange(0, 100);
+            volSlider->setMinimumWidth(260);
             volSlider->setValue(static_cast<int>(aud.volume_pct));
-            connect(volSlider, &QSlider::sliderReleased, this, [volSlider]() {
-                (void)giri_sys_set_audio_volume(static_cast<uint32_t>(volSlider->value()));
+            auto* volVal = new QLabel(QStringLiteral("%1%").arg(aud.volume_pct));
+            volVal->setFixedWidth(44);
+            connect(volSlider, &QSlider::valueChanged, volVal, [volVal](int v) { volVal->setText(QStringLiteral("%1%").arg(v)); });
+            connect(volSlider, &QSlider::sliderReleased, this, [this, volSlider]() {
+                const bool ok = (giri_sys_set_audio_volume(static_cast<uint32_t>(volSlider->value())) == GIRI_SYS_OK);
+                m_statusMsg->setText(ok ? QStringLiteral("Audio volume updated.") : QStringLiteral("Failed to update audio volume."));
             });
-            form->addRow(QStringLiteral("Output Volume:"), volSlider);
+            volWrap->addWidget(volSlider, 1);
+            volWrap->addWidget(volVal);
+            auto* vw = new QWidget;
+            vw->setLayout(volWrap);
+            form->addRow(QStringLiteral("Output Volume:"), vw);
             auto* muteChk = new QCheckBox(QStringLiteral("Mute output"));
             muteChk->setChecked(aud.muted);
-            connect(muteChk, &QCheckBox::toggled, this, [](bool m) { (void)giri_sys_set_audio_mute(m); });
+            connect(muteChk, &QCheckBox::toggled, this, [this](bool m) {
+                const bool ok = (giri_sys_set_audio_mute(m) == GIRI_SYS_OK);
+                m_statusMsg->setText(ok ? (m ? QStringLiteral("Audio muted.") : QStringLiteral("Audio unmuted."))
+                                        : QStringLiteral("Failed to change mute state."));
+            });
             form->addRow(QStringLiteral("Mute:"), muteChk);
         } else {
-            form->addRow(QStringLiteral("Audio Status:"), new QLabel(QStringLiteral("Audio daemon (PipeWire/PulseAudio) unavailable on this environment.")));
+            form->addRow(QStringLiteral("Audio Status:"),
+                         new QLabel(QStringLiteral("Audio daemon (PipeWire/PulseAudio) is unavailable in this environment.")));
         }
+        body->addStretch();
         return page;
     }
 
     QWidget* buildNetworkPage() {
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(QStringLiteral("Live connectivity status reported by NetworkManager / libgirisys."), body);
+
         QFormLayout* form = nullptr;
-        QWidget* page = makePageWidget(form);
+        body->addWidget(makeCard(QStringLiteral("Network Status"), QString(), form));
         giri_sys_network_t net{};
         if (giri_sys_query_network(&net) == GIRI_SYS_OK && net.available) {
-            form->addRow(QStringLiteral("Status:"), new QLabel(net.connected ? QStringLiteral("Connected") : QStringLiteral("Disconnected")));
+            form->addRow(QStringLiteral("Connectivity:"), new QLabel(net.connected ? QStringLiteral("Connected") : QStringLiteral("Disconnected")));
         } else {
-            form->addRow(QStringLiteral("Status:"), new QLabel(QStringLiteral("NetworkManager unavailable in this environment.")));
+            form->addRow(QStringLiteral("Connectivity:"), new QLabel(QStringLiteral("NetworkManager unavailable in this environment.")));
         }
-        auto* nmBtn = new QPushButton(QStringLiteral("Open Network Connections"));
-        connect(nmBtn, &QPushButton::clicked, this, []() {
-            (void)QProcess::startDetached(QStringLiteral("nm-connection-editor"), {});
-        });
+        const QString nmBin = findFirstExecutable({QStringLiteral("nm-connection-editor")});
+        auto* nmBtn = new QPushButton(nmBin.isEmpty() ? QStringLiteral("Connection Editor (Not Installed)") : QStringLiteral("Open Network Connections"));
+        nmBtn->setEnabled(!nmBin.isEmpty());
+        connect(nmBtn, &QPushButton::clicked, this, [nmBin]() { (void)QProcess::startDetached(nmBin, {}); });
         form->addRow(QStringLiteral("Configuration:"), nmBtn);
+        body->addStretch();
         return page;
     }
 
     QWidget* buildBluetoothPage() {
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(QStringLiteral("Hardware Bluetooth adapter state via BlueZ / libgirisys."), body);
+
         QFormLayout* form = nullptr;
-        QWidget* page = makePageWidget(form);
+        body->addWidget(makeCard(QStringLiteral("Bluetooth Adapter"), QString(), form));
         giri_sys_bluetooth_t bt{};
         if (giri_sys_query_bluetooth(&bt) == GIRI_SYS_OK && bt.available) {
-            form->addRow(QStringLiteral("Bluetooth:"), new QLabel(bt.powered ? QStringLiteral("Enabled") : QStringLiteral("Disabled")));
+            form->addRow(QStringLiteral("Status:"), new QLabel(bt.powered ? QStringLiteral("Enabled") : QStringLiteral("Disabled")));
         } else {
-            form->addRow(QStringLiteral("Bluetooth:"), new QLabel(QStringLiteral("No Bluetooth adapter or BlueZ service available.")));
+            form->addRow(QStringLiteral("Status:"), new QLabel(QStringLiteral("No Bluetooth adapter or BlueZ service available.")));
         }
+        body->addStretch();
+        return page;
+    }
+
+    QWidget* buildNotificationsPage() {
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(QStringLiteral("Per-user notification preference and live Dunst daemon status."), body);
+
+        QFormLayout* form = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Notification Delivery"), QString(), form));
+        m_notifChk = new QCheckBox(QStringLiteral("Enable desktop notifications"));
+        form->addRow(QStringLiteral("Notifications:"), m_notifChk);
+        form->addRow(QStringLiteral("Daemon Status:"), new QLabel(queryDunstStatus()));
+        body->addStretch();
         return page;
     }
 
     QWidget* buildPowerPage() {
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(QStringLiteral("Live battery, panel backlight, power capabilities, and screen lock timeout."), body);
+
         QFormLayout* form = nullptr;
-        QWidget* page = makePageWidget(form);
+        body->addWidget(makeCard(QStringLiteral("Power & Idle Lock"), QString(), form));
         giri_sys_battery_t bat{};
         if (giri_sys_query_battery(nullptr, &bat) == GIRI_SYS_OK && bat.available && bat.present) {
             form->addRow(QStringLiteral("Battery:"), new QLabel(QStringLiteral("%1%").arg(bat.percent)));
         } else {
-            form->addRow(QStringLiteral("Battery:"), new QLabel(QStringLiteral("No battery detected (desktop/AC power).")));
+            form->addRow(QStringLiteral("Battery:"), new QLabel(QStringLiteral("No battery detected (AC / desktop power).")));
         }
         giri_sys_backlight_t bl{};
         if (giri_sys_query_backlight(nullptr, &bl) == GIRI_SYS_OK && bl.available) {
@@ -448,44 +1029,55 @@ private:
         m_lockTimeoutBox = new QComboBox;
         m_lockTimeoutBox->addItems({QStringLiteral("0"), QStringLiteral("300"), QStringLiteral("600"), QStringLiteral("900"), QStringLiteral("1800")});
         form->addRow(QStringLiteral("Idle Lock Timeout (s):"), m_lockTimeoutBox);
+        body->addStretch();
         return page;
     }
 
     QWidget* buildUsersPage() {
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(QStringLiteral("Real interactive local user accounts discovered via libgiriaccounts."), body);
+
         QFormLayout* form = nullptr;
-        QWidget* page = makePageWidget(form);
+        body->addWidget(makeCard(QStringLiteral("Local Accounts"), QString(), form));
         giri_accounts_list_t list{};
         if (giri_accounts_discover(nullptr, &list) == GIRI_ACCOUNTS_OK && list.count > 0) {
             for (std::size_t i = 0; i < list.count; ++i) {
                 const auto& u = list.entries[i];
-                const QString detail = QStringLiteral("UID %1 • %2%3")
+                const QString detail = QStringLiteral("UID %1  •  %2%3")
                     .arg(u.uid).arg(QString::fromUtf8(u.shell))
-                    .arg(u.is_current ? QStringLiteral(" (current)") : QString());
+                    .arg(u.is_current ? QStringLiteral(" (current session)") : QString());
                 form->addRow(QString::fromUtf8(u.username) + QLatin1Char(':'), new QLabel(detail));
             }
         } else {
             form->addRow(QStringLiteral("Accounts:"), new QLabel(QStringLiteral("Unable to enumerate local interactive users.")));
         }
-        auto* switchBtn = new QPushButton(QStringLiteral("Open Account Switcher"));
-        connect(switchBtn, &QPushButton::clicked, this, []() {
-            (void)QProcess::startDetached(QStringLiteral("/usr/bin/giri-account-switcher-native"), {});
-        });
-        auto* passwdBtn = new QPushButton(QStringLiteral("Change Password (Terminal)"));
-        connect(passwdBtn, &QPushButton::clicked, this, []() {
-            (void)QProcess::startDetached(QStringLiteral("kitty"), {QStringLiteral("-e"), QStringLiteral("passwd")});
+        const QString swBin = findFirstExecutable({QStringLiteral("giri-account-switcher-native")});
+        auto* switchBtn = new QPushButton(swBin.isEmpty() ? QStringLiteral("Account Switcher (Unavailable)") : QStringLiteral("Open Account Switcher"));
+        switchBtn->setEnabled(!swBin.isEmpty());
+        connect(switchBtn, &QPushButton::clicked, this, [swBin]() { (void)QProcess::startDetached(swBin, {}); });
+
+        const QString termBin = findFirstExecutable({QStringLiteral("kitty"), QStringLiteral("xfce4-terminal"), QStringLiteral("xterm")});
+        auto* passwdBtn = new QPushButton(termBin.isEmpty() ? QStringLiteral("Change Password (No Terminal)") : QStringLiteral("Change Password (Terminal)"));
+        passwdBtn->setEnabled(!termBin.isEmpty());
+        connect(passwdBtn, &QPushButton::clicked, this, [termBin]() {
+            (void)QProcess::startDetached(termBin, {QStringLiteral("-e"), QStringLiteral("passwd")});
         });
         form->addRow(QStringLiteral("Switch User:"), switchBtn);
         form->addRow(QStringLiteral("Password:"), passwdBtn);
+        body->addStretch();
         return page;
     }
 
     QWidget* buildSecurityPage() {
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(QStringLiteral("Live security posture audit of sudo, LightDM autologin, and updates."), body);
+
         QFormLayout* form = nullptr;
-        QWidget* page = makePageWidget(form);
+        body->addWidget(makeCard(QStringLiteral("Session & Package Security"), QString(), form));
         const bool liveSudo = QFileInfo::exists(QStringLiteral("/etc/sudoers.d/giri-live"));
         const bool autoLogin = fileContainsText(QStringLiteral("/etc/lightdm/lightdm.conf.d/01-giri-defaults.conf"), QStringLiteral("autologin-user="));
-        form->addRow(QStringLiteral("Live NOPASSWD Sudo:"), new QLabel(liveSudo ? QStringLiteral("PRESENT (live session only)") : QStringLiteral("Absent (clean)")));
-        form->addRow(QStringLiteral("LightDM Autologin:"), new QLabel(autoLogin ? QStringLiteral("ENABLED (live session only)") : QStringLiteral("Disabled (requires password)")));
+        form->addRow(QStringLiteral("Live NOPASSWD Sudo:"), new QLabel(liveSudo ? QStringLiteral("PRESENT (live session only — stripped by installer)") : QStringLiteral("Absent (clean)")));
+        form->addRow(QStringLiteral("LightDM Autologin:"), new QLabel(autoLogin ? QStringLiteral("ENABLED (live session only — stripped by installer)") : QStringLiteral("Disabled (password required)")));
 
         girishell::FirstBootConfig fb;
         const char* home = std::getenv("HOME");
@@ -494,15 +1086,19 @@ private:
         }
         form->addRow(QStringLiteral("Usage Telemetry:"), new QLabel(fb.privacyTelemetry ? QStringLiteral("Opted in") : QStringLiteral("Disabled (default)")));
         form->addRow(QStringLiteral("APT Signature Policy:"), new QLabel(QStringLiteral("Enforced (unauthenticated installs blocked)")));
+        form->addRow(QStringLiteral("Lock Authentication:"), new QLabel(QStringLiteral("PAM via i3lock / giri-lock (fail-closed wrapper)")));
+        body->addStretch();
         return page;
     }
 
     QWidget* buildApplicationsPage() {
-        auto* page = new QWidget;
-        page->setObjectName(QStringLiteral("Page"));
-        auto* lay = new QVBoxLayout(page);
-        lay->setContentsMargins(20, 18, 20, 18);
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(QStringLiteral("Installed desktop applications discovered from XDG .desktop entries."), body);
+
+        auto* filter = new QLineEdit;
+        filter->setPlaceholderText(QStringLiteral("Filter installed applications..."));
         auto* list = new QListWidget;
+        list->setObjectName(QStringLiteral("Card"));
         const auto apps = giri::shell::discoverApplications({}, true);
         for (const auto& a : apps) {
             list->addItem(QString::fromStdString(a.name) + QStringLiteral("  —  ") + QString::fromStdString(a.desktopId));
@@ -510,14 +1106,42 @@ private:
         if (apps.empty()) {
             list->addItem(QStringLiteral("No visible XDG applications found in this environment."));
         }
-        lay->addWidget(new QLabel(QStringLiteral("Installed Applications (%1)").arg(apps.size())));
-        lay->addWidget(list, 1);
+        connect(filter, &QLineEdit::textChanged, list, [list](const QString& q) {
+            const QString n = q.trimmed().toLower();
+            for (int i = 0; i < list->count(); ++i) {
+                list->item(i)->setHidden(!n.isEmpty() && !list->item(i)->text().toLower().contains(n));
+            }
+        });
+        body->addWidget(filter);
+        body->addWidget(list, 1);
+        return page;
+    }
+
+    QWidget* buildAccessibilityPage() {
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(QStringLiteral("Motion and readability options persisted in ~/.config/giri/appearance.json."), body);
+
+        QFormLayout* form = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Visual Comfort & Motion"), QString(), form));
+        m_a11yReducedChk = new QCheckBox(QStringLiteral("Prefer reduced motion across desktop & native apps"));
+        connect(m_a11yReducedChk, &QCheckBox::toggled, this, [this](bool c) {
+            if (m_reducedChk && m_reducedChk->isChecked() != c) {
+                m_reducedChk->setChecked(c);
+            }
+        });
+        form->addRow(QStringLiteral("Reduced Motion:"), m_a11yReducedChk);
+        form->addRow(QStringLiteral("Keyboard Navigation:"), new QLabel(QStringLiteral("Tab, Arrow keys, Enter, and Escape supported across shell overlays.")));
+        form->addRow(QStringLiteral("High Contrast Surfaces:"), new QLabel(QStringLiteral("Select \"solid\" Surface Style in Appearance for zero translucency.")));
+        body->addStretch();
         return page;
     }
 
     QWidget* buildSystemPage() {
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(QStringLiteral("Operating system identity, hardware detection, and storage capacity."), body);
+
         QFormLayout* form = nullptr;
-        QWidget* page = makePageWidget(form);
+        body->addWidget(makeCard(QStringLiteral("System & Hardware"), QString(), form));
         girishell::UpdateClient upd;
         const auto os = upd.readOsRelease();
         form->addRow(QStringLiteral("OS:"), new QLabel(QString::fromStdString(os.name + " " + os.version)));
@@ -542,11 +1166,12 @@ private:
                 + QString::fromStdString(girishell::FileOpsModel::humanReadableSize(static_cast<std::uint64_t>(std::max<qint64>(0, rootFs.bytesTotal()))));
             form->addRow(QStringLiteral("Root Storage:"), new QLabel(cap));
         }
-        auto* updBtn = new QPushButton(QStringLiteral("Open Giri Update Manager"));
-        connect(updBtn, &QPushButton::clicked, this, []() {
-            (void)QProcess::startDetached(QStringLiteral("/usr/bin/giri-update-native"), {});
-        });
+        const QString updBin = findFirstExecutable({QStringLiteral("giri-update-native")});
+        auto* updBtn = new QPushButton(updBin.isEmpty() ? QStringLiteral("Update Manager (Unavailable)") : QStringLiteral("Open Giri Update Manager"));
+        updBtn->setEnabled(!updBin.isEmpty());
+        connect(updBtn, &QPushButton::clicked, this, [updBin]() { (void)QProcess::startDetached(updBin, {}); });
         form->addRow(QStringLiteral("Software Updates:"), updBtn);
+        body->addStretch();
         return page;
     }
 
@@ -554,21 +1179,46 @@ private:
         m_themeBox->setCurrentIndex(static_cast<int>(m_cfg.appearance().themeMode));
         m_surfaceBox->setCurrentIndex(static_cast<int>(m_cfg.appearance().surfaceStyle));
         m_cornerBox->setCurrentIndex(static_cast<int>(m_cfg.appearance().cornerRadius));
+        m_selectedAccent = QString::fromStdString(m_cfg.appearance().accentHex);
+        updateAccentSwatchStyles();
         m_transSlider->setValue(m_cfg.appearance().transparencyIntensity);
         m_blurSlider->setValue(m_cfg.appearance().blurIntensity);
         m_reducedChk->setChecked(m_cfg.appearance().reducedMotion);
+        if (m_a11yReducedChk) m_a11yReducedChk->setChecked(m_cfg.appearance().reducedMotion);
         m_dockSizeBox->setCurrentIndex(static_cast<int>(m_cfg.desktop().dockSize));
         m_iconSpin->setValue(m_cfg.desktop().dockIconSize);
         m_autoHideChk->setChecked(m_cfg.desktop().dockAutoHide);
         m_clock24Chk->setChecked(m_cfg.desktop().clock24h);
         m_showSecChk->setChecked(m_cfg.desktop().showSeconds);
+        if (m_notifChk) m_notifChk->setChecked(m_cfg.desktop().notificationsEnabled);
         m_lockTimeoutBox->setCurrentText(QString::number(m_cfg.desktop().lockTimeoutSeconds));
+        if (m_wallpaperModeBox) {
+            m_wallpaperModeBox->setCurrentText(normalizeWallpaperMode(m_selectedWallpaperMode));
+        }
+        if (m_wallpaperGallery && !m_selectedWallpaper.isEmpty()) {
+            const QString targetName = QFileInfo(m_selectedWallpaper).fileName();
+            for (int i = 0; i < m_wallpaperGallery->count(); ++i) {
+                auto* item = m_wallpaperGallery->item(i);
+                const QString itemPath = item->data(Qt::UserRole).toString();
+                if (itemPath == m_selectedWallpaper || (!targetName.isEmpty() && QFileInfo(itemPath).fileName() == targetName)) {
+                    m_wallpaperGallery->blockSignals(true);
+                    m_wallpaperGallery->setCurrentRow(i);
+                    m_wallpaperGallery->blockSignals(false);
+                    m_selectedWallpaper = itemPath;
+                    refreshWallpaperPreview();
+                    break;
+                }
+            }
+        }
     }
 
     void applyAndSave() {
         m_cfg.appearance().themeMode = static_cast<giri::shell::ThemeMode>(m_themeBox->currentIndex());
         m_cfg.appearance().surfaceStyle = static_cast<giri::shell::SurfaceStyle>(m_surfaceBox->currentIndex());
         m_cfg.appearance().cornerRadius = static_cast<giri::shell::CornerRadiusStyle>(m_cornerBox->currentIndex());
+        if (!m_selectedAccent.isEmpty()) {
+            m_cfg.appearance().accentHex = m_selectedAccent.toStdString();
+        }
         m_cfg.appearance().transparencyIntensity = m_transSlider->value();
         m_cfg.appearance().blurIntensity = m_blurSlider->value();
         m_cfg.appearance().reducedMotion = m_reducedChk->isChecked();
@@ -577,11 +1227,15 @@ private:
         m_cfg.desktop().dockAutoHide = m_autoHideChk->isChecked();
         m_cfg.desktop().clock24h = m_clock24Chk->isChecked();
         m_cfg.desktop().showSeconds = m_showSecChk->isChecked();
+        if (m_notifChk) m_cfg.desktop().notificationsEnabled = m_notifChk->isChecked();
         m_cfg.desktop().lockTimeoutSeconds = m_lockTimeoutBox->currentText().toInt();
         m_cfg.commitPreview();
-        const bool ok = m_store.save(m_cfg, m_dock);
+        bool ok = m_store.save(m_cfg, m_dock);
+        if (!m_selectedWallpaper.isEmpty() && QFileInfo::exists(m_selectedWallpaper)) {
+            ok = saveCurrentWallpaper(m_selectedWallpaper, m_selectedWallpaperMode, m_wallpaperUserSelected) && ok;
+        }
         m_cfg.beginPreview();
-        m_statusMsg->setText(ok ? QStringLiteral("Settings saved.") : QStringLiteral("Failed to save settings."));
+        m_statusMsg->setText(ok ? QStringLiteral("Settings saved to ~/.config/giri/") : QStringLiteral("Failed to save settings."));
     }
 };
 
@@ -589,6 +1243,7 @@ private:
 
 int main(int argc, char* argv[]) {
     bool verify = false;
+    int sectionIdx = 0;
     std::string previewOut;
     for (int i = 1; i < argc; ++i) {
         std::string arg(argv[i]);
@@ -597,17 +1252,22 @@ int main(int argc, char* argv[]) {
             if (std::getenv("QT_QPA_PLATFORM") == nullptr) {
                 qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
             }
+        } else if (arg == "--section" && i + 1 < argc) {
+            sectionIdx = std::clamp(std::atoi(argv[++i]), 0, kTotalSections - 1);
         } else if (arg == "--preview-frame" && i + 1 < argc) {
             previewOut = argv[++i];
         }
     }
     QApplication app(argc, argv);
     GiriSettingsWindow win(verify);
+    if (sectionIdx > 0) {
+        win.selectSection(sectionIdx);
+    }
     if (verify) {
         if (!win.selfVerify()) {
             return 1;
         }
-        std::cout << "GIRI_CONTROL_NATIVE_OK sections=11\n";
+        std::cout << "GIRI_CONTROL_NATIVE_OK sections=" << kTotalSections << "\n";
         return 0;
     }
     if (!previewOut.empty()) {

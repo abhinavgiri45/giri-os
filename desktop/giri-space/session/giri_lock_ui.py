@@ -158,7 +158,7 @@ def _resolve_wallpaper():
                 if wp:
                     base = os.path.basename(wp)
                     for d in (
-                        "/usr/share/backgrounds",
+                        "/usr/share/backgrounds/giri-os",
                         os.path.join(ROOT_DIR, "branding", "wallpapers"),
                     ):
                         cand = os.path.join(d, base)
@@ -168,10 +168,8 @@ def _resolve_wallpaper():
                 pass
 
     for fallback in (
-        "/usr/share/backgrounds/giri-os-default-dark.png",
-        "/usr/share/backgrounds/giri-origin.png",
-        os.path.join(ROOT_DIR, "branding", "wallpapers", "giri-os-default-dark.png"),
-        os.path.join(ROOT_DIR, "branding", "wallpapers", "giri-origin.png"),
+        "/usr/share/backgrounds/giri-os/wallpaper_001.png",
+        os.path.join(ROOT_DIR, "branding", "wallpapers", "wallpaper_001.png"),
     ):
         if os.path.isfile(fallback):
             return fallback

@@ -89,7 +89,7 @@ PY
             fi
         fi
     done
-    for fallback in /usr/share/backgrounds/giri-os-default-dark.png /usr/share/backgrounds/giri-origin.png; do
+    for fallback in /usr/share/backgrounds/giri-os/wallpaper_001.png; do
         if [ -f "$fallback" ]; then
             printf '%s\n' "$fallback"
             return 0

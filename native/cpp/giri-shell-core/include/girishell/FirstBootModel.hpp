@@ -34,7 +34,7 @@ struct FirstBootConfig {
     bool privacyCrashReports = false;
     std::string themeMode = "dark";
     std::string desktopProfile = "modern";
-    std::string wallpaperChoice = "giri-os-default-dark.png";
+    std::string wallpaperChoice = "wallpaper_001.png";
     bool reducedMotion = false;
     int lastCompletedStep = -1;
 };

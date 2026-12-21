@@ -107,9 +107,8 @@ class GiriAccountSwitcher(tk.Tk):
 
     def _resolve_wallpaper(self):
         for p in (
-            "/usr/share/backgrounds/giri-os-default-dark.png",
-            os.path.join(ROOT_DIR, "branding", "wallpapers", "giri-os-default-dark.png"),
-            os.path.join(ROOT_DIR, "branding", "wallpapers", "giri-origin.png"),
+            "/usr/share/backgrounds/giri-os/wallpaper_001.png",
+            os.path.join(ROOT_DIR, "branding", "wallpapers", "wallpaper_001.png"),
         ):
             if os.path.isfile(p):
                 return p

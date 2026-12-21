@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,11 +34,13 @@ struct DockPinEntry {
 struct DockSlotSnapshot {
     std::string appId;
     std::string name;
+    std::string iconFile;
     bool pinned{true};
     bool available{true};
     giri_sys_window_state_t state{GIRI_WIN_CLOSED};
     std::size_t windowCount{0};
     std::uint64_t primaryWid{0};
+    std::vector<std::uint64_t> wids;
 };
 
 struct DockClickDecision {
@@ -52,6 +55,8 @@ public:
     void restoreDefaults();
     bool pinApp(const DockPinEntry& entry);
     bool unpinApp(const std::string& appId);
+    bool setPinAvailable(const std::string& appId, bool available);
+    void clearPins() noexcept { m_pins.clear(); }
     bool isPinned(const std::string& appId) const;
     const std::vector<DockPinEntry>& pins() const noexcept { return m_pins; }
 
@@ -62,6 +67,8 @@ public:
     ) const;
 
     static std::string normalizeAppId(const std::string& rawId);
+    static std::vector<DockPinEntry> defaultEntries();
+    static std::optional<DockPinEntry> defaultEntryForId(const std::string& appId);
 
 private:
     std::vector<DockPinEntry> m_pins;

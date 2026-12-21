@@ -42,6 +42,8 @@ TEST(GiriShellCoreTest, OverlayCoordinatorTransitionsAndRimRoles) {
     EXPECT_STREQ(coord.dockRimRole(), "accent_cyan");
     EXPECT_TRUE(coord.transition(OverlayState::QuickSettings));
     EXPECT_STREQ(coord.dockRimRole(), "accent_blue");
+    EXPECT_TRUE(coord.transition(OverlayState::Notifications));
+    EXPECT_STREQ(coord.dockRimRole(), "accent_cyan");
     EXPECT_TRUE(coord.transition(OverlayState::Session));
     EXPECT_STREQ(coord.dockRimRole(), "divider");
     EXPECT_TRUE(coord.closeAll());
@@ -196,6 +198,47 @@ TEST(GiriShellCoreTest, ConfigStoreRoundTripAtomicAndCorruptRecovery) {
     EXPECT_FALSE(loadedCfg.desktop().clock24h);
     EXPECT_EQ(loadedCfg.desktop().dockSize, DockSize::Compact);
     EXPECT_TRUE(loadedDock.isPinned("org.example.app"));
+
+    // Matchers persist across restart AND default pins retain canonical matchers (no duplicate xterm slot)
+    EXPECT_TRUE(loadedDock.isPinned("giri-terminal"));
+    std::vector<giri_sys_window_info_t> termWins = {
+        makeWin(501, "Terminal", "xterm", true, false),
+    };
+    const auto slotsAfterReload = loadedDock.computeSlots(termWins);
+    int termSlots = 0;
+    for (const auto& s : slotsAfterReload) {
+        if (s.appId == "giri-terminal") {
+            EXPECT_TRUE(s.pinned);
+            EXPECT_EQ(s.state, GIRI_WIN_ACTIVE);
+            ++termSlots;
+        }
+        EXPECT_NE(s.appId, "xterm");
+    }
+    EXPECT_EQ(termSlots, 1);
+
+    // Custom pin matchers persist cleanly across reload
+    std::vector<giri_sys_window_info_t> customWins = {
+        makeWin(502, "Example", "example", false, false),
+    };
+    bool customMatchedPinned = false;
+    for (const auto& s : loadedDock.computeSlots(customWins)) {
+        if (s.appId == "org.example.app") {
+            customMatchedPinned = s.pinned && s.state == GIRI_WIN_RUNNING;
+        }
+    }
+    EXPECT_TRUE(customMatchedPinned);
+
+    // Empty explicit pin list persists instead of resurrecting defaults
+    loadedDock.clearPins();
+    ASSERT_TRUE(store.save(loadedCfg, loadedDock));
+    DockModel emptyLoaded;
+    ASSERT_TRUE(store.load(loadedCfg, emptyLoaded));
+    EXPECT_TRUE(emptyLoaded.pins().empty());
+
+    // Unavailable pin honesty
+    loadedDock.restoreDefaults();
+    EXPECT_TRUE(loadedDock.setPinAvailable("giri-editor", false));
+    EXPECT_EQ(loadedDock.decideClick("giri-editor", {}).action, DockClickAction::Unavailable);
 
     // Corrupt file recovers safely to defaults without crashing
     {
