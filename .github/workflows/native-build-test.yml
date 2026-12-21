@@ -1374,6 +1374,8 @@ jobs:
           fi
           scrot -z artifacts/ci-screenshots/17-native-space-desktop-glx.png
           test -s artifacts/ci-screenshots/17-native-space-desktop-glx.png
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/17-native-space-desktop-glx.png 0 0 1920 1080 12 40.0 || NATIVE_STEP8B_OK=0
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/17-native-space-desktop-glx.png 738 1004 444 62 6 20.0 || NATIVE_STEP8B_OK=0
 
           # Open native Launcher via Topbar Giri button and verify centered overlay + real keyboard search
           xdotool mousemove 40 20 click 1
@@ -1436,6 +1438,8 @@ jobs:
           kill -0 "$NSPACE_PID" || NATIVE_STEP8B_OK=0
           scrot -z artifacts/ci-screenshots/21-native-space-desktop-xrender.png
           test -s artifacts/ci-screenshots/21-native-space-desktop-xrender.png
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/21-native-space-desktop-xrender.png 0 0 1920 1080 12 40.0 || NATIVE_STEP8B_OK=0
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/21-native-space-desktop-xrender.png 738 1004 444 62 6 20.0 || NATIVE_STEP8B_OK=0
           kill "$NSPACE_PID" || true
           wait "$NSPACE_PID" || true
           kill "$PICOM_PID"

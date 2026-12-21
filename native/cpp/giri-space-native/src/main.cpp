@@ -297,6 +297,8 @@ void applyX11DesktopHints(QWidget& w) {
         return;
     }
     const uint32_t allDesks = 0xFFFFFFFFU;
+    const char* deskType[] = {"_NET_WM_WINDOW_TYPE_DESKTOP"};
+    xcbSetAtomListProp(conn, win, "_NET_WM_WINDOW_TYPE", deskType, 1U);
     xcbSetCardinalProp(conn, win, "_NET_WM_DESKTOP", &allDesks, 1U);
     const char* states[] = {
         "_NET_WM_STATE_STICKY",
@@ -321,6 +323,8 @@ void applyX11StrutHints(QWidget& w, uint32_t top, uint32_t bottom, uint32_t scre
         return;
     }
     const uint32_t allDesks = 0xFFFFFFFFU;
+    const char* dockType[] = {"_NET_WM_WINDOW_TYPE_DOCK"};
+    xcbSetAtomListProp(conn, win, "_NET_WM_WINDOW_TYPE", dockType, 1U);
     xcbSetCardinalProp(conn, win, "_NET_WM_DESKTOP", &allDesks, 1U);
     const char* states[] = {
         "_NET_WM_STATE_STICKY",
@@ -355,6 +359,8 @@ void applyX11OverlayHints(QWidget& w) {
         if (conn) xcb_disconnect(conn);
         return;
     }
+    const char* dlgType[] = {"_NET_WM_WINDOW_TYPE_DIALOG"};
+    xcbSetAtomListProp(conn, win, "_NET_WM_WINDOW_TYPE", dlgType, 1U);
     const char* states[] = {
         "_NET_WM_STATE_SKIP_TASKBAR",
         "_NET_WM_STATE_SKIP_PAGER",
@@ -674,7 +680,15 @@ public:
             m_desktop.lower();
             m_topbar.show();
             m_dock.show();
+            applyX11DesktopHints(m_desktop);
             applyPanelStruts();
+            QTimer::singleShot(150, this, [this]() {
+                applyX11DesktopHints(m_desktop);
+                m_desktop.lower();
+                applyPanelStruts();
+                m_topbar.raise();
+                m_dock.raise();
+            });
 
             if (QScreen* scr = QGuiApplication::primaryScreen()) {
                 connect(scr, &QScreen::geometryChanged, this, [this](const QRect&) { syncLayoutToScreen(); });
