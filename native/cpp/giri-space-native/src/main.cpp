@@ -676,18 +676,31 @@ public:
                                     QString::number(m_apps.size()),
                                     m_desktop.hasWallpaper() ? QStringLiteral("loaded") : QStringLiteral("fallback-solid")));
 
+            // Set EWMH DESKTOP/DOCK window types & struts BEFORE first map so Openbox & Picom
+            // never treat the 1920x1080 wallpaper as WINDOW_TYPE_NORMAL or blur it to black.
+            applyX11DesktopHints(m_desktop);
+            applyPanelStruts();
             m_desktop.show();
             m_desktop.lower();
             m_topbar.show();
             m_dock.show();
-            applyX11DesktopHints(m_desktop);
-            applyPanelStruts();
-            QTimer::singleShot(150, this, [this]() {
+            QTimer::singleShot(200, this, [this]() {
+                const QRect g = primaryGeom();
                 applyX11DesktopHints(m_desktop);
-                m_desktop.lower();
                 applyPanelStruts();
+                m_desktop.lower();
                 m_topbar.raise();
                 m_dock.raise();
+                // Trigger GLX damage/pixmap rebind under Picom 9.1 (mirrors GiriGlassKit Fix C)
+                m_desktop.resize(std::max(1, g.width() - 1), g.height());
+                m_desktop.resize(g.width(), g.height());
+                m_topbar.resize(std::max(1, g.width() - 1), kTopbarHeight);
+                m_topbar.resize(g.width(), kTopbarHeight);
+                m_dock.resize(std::max(1, m_dock.width() - 1), m_dock.height());
+                m_dock.resize(m_dock.width() + 1, m_dock.height());
+                m_desktop.update();
+                m_topbar.update();
+                m_dock.update();
             });
 
             if (QScreen* scr = QGuiApplication::primaryScreen()) {

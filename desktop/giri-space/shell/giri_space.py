@@ -2385,6 +2385,10 @@ class GiriSpaceDesktop(tk.Tk):
         if event is not None and event.keysym in ("Up", "Down", "Left", "Right", "Return", "Escape"):
             return
         self.filter_apps()
+        if not self.non_interactive and not self._shutting_down and hasattr(self, "launcher_win") and self.launcher_win.winfo_exists():
+            if self.overlays.state == "launcher":
+                self.launcher_win._glx_synced_wid = None
+                self._schedule_glx_post_map_sync(self.launcher_win, self._launcher_geometry, role="launcher")
 
     def _launcher_move_selection(self, delta):
         if not self.filtered_apps:

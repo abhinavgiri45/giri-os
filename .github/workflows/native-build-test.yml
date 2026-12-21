@@ -1331,6 +1331,7 @@ jobs:
           # This validates the actual desktop binary shipped and booted by giri-session on the ISO!
           xprop -root -remove _XROOTPMAP_ID >/dev/null 2>&1 || true
           xprop -root -remove ESETROOT_PMAP_ID >/dev/null 2>&1 || true
+          xsetroot -solid "#050811" >/dev/null 2>&1 || true
           picom --experimental-backends --config system/skel/.config/picom/picom-modern.conf \
             > artifacts/ci-screenshots/picom-native-glx.log 2>&1 &
           PICOM_PID=$!
@@ -1382,11 +1383,13 @@ jobs:
           sleep 0.6
           scrot -z artifacts/ci-screenshots/18-native-space-launcher-glx.png
           test -s artifacts/ci-screenshots/18-native-space-launcher-glx.png
+          xdotool mousemove 820 568 click 1
+          sleep 0.15
           xdotool key --clearmodifiers z z z z n o m a t c h
-          sleep 0.4
+          sleep 0.45
           scrot -z artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png
           test -s artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png
-          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png 660 540 600 100 3 5.0 artifacts/ci-screenshots/18-native-space-launcher-glx.png 0.5 || echo "WARN_NATIVE_LAUNCHER_DIFF" >> artifacts/ci-screenshots/native-space-debug.txt
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png 660 540 600 180 3 5.0 artifacts/ci-screenshots/18-native-space-launcher-glx.png 0.5 || echo "WARN_NATIVE_LAUNCHER_DIFF" >> artifacts/ci-screenshots/native-space-debug.txt
           xdotool key Escape
           sleep 0.3
 
