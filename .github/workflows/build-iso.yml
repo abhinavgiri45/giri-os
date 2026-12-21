@@ -212,6 +212,13 @@ jobs:
             sudo umount /mnt/giri_iso_audit || true
             exit 1
           fi
+          if [ -f /mnt/giri_iso_audit/boot/grub/efi.img ]; then
+            echo "[+] PASSED: /boot/grub/efi.img FAT ESP image verified on ISO."
+          else
+            echo "[-] CRITICAL AUDIT FAILURE: /boot/grub/efi.img is missing from ISO!"
+            sudo umount /mnt/giri_iso_audit || true
+            exit 1
+          fi
           if [ -f /mnt/giri_iso_audit/boot/grub/grub.cfg ]; then
             echo "[+] PASSED: /boot/grub/grub.cfg verified on ISO."
           else
@@ -257,7 +264,22 @@ jobs:
             ls -la /mnt/giri_squashfs_audit/var/cache/fontconfig/ || true
           fi
 
-          echo "[+] PASSED: /usr/share/xsessions/giri-space-classic.desktop, executable /usr/bin/giri-session, wallpapers, and Plymouth verified in final SquashFS!"
+          echo "[+] Verifying native C++20/Qt6 executables and Calamares security cleanup in final SquashFS..."
+          for bin in giri-space-native giri-lock-ui-native giri-control-native giri-account-switcher-native giri-firstboot-native giri-welcome-native giri-update-native giri-search-native giri-recovery-native giri-nightlight-native giri-hw-native; do
+            if [ ! -x "/mnt/giri_squashfs_audit/usr/bin/${bin}" ]; then
+              echo "[-] CRITICAL AUDIT FAILURE: /usr/bin/${bin} is missing or not executable in SquashFS!"
+              sudo umount /mnt/giri_squashfs_audit || true
+              sudo umount /mnt/giri_iso_audit || true
+              exit 1
+            fi
+          done
+          if [ ! -f /mnt/giri_squashfs_audit/etc/calamares/modules/shellprocess-giri-cleanup.conf ]; then
+            echo "[-] CRITICAL AUDIT FAILURE: Calamares installed-system security cleanup missing from SquashFS!"
+            sudo umount /mnt/giri_squashfs_audit || true
+            sudo umount /mnt/giri_iso_audit || true
+            exit 1
+          fi
+          echo "[+] PASSED: All 11 native binaries + Calamares security cleanup verified in final SquashFS!"
           sudo umount /mnt/giri_squashfs_audit || true
           sudo umount /mnt/giri_iso_audit || true
 

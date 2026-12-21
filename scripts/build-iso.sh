@@ -401,8 +401,75 @@ lb config
 echo "[+] Starting Debian base debootstrap and chroot assembly (this may take 15-30 minutes)..."
 lb build
 
+# 5b. Inject genuine UEFI x86_64 EFI System Partition (BOOTX64.EFI + boot/grub/efi.img)
+# Ubuntu 24.04 ships live-build 3.0~a57 which is BIOS-only (--bootloader syslinux).
+# Build a real standalone GRUB EFI binary and FAT ESP image, then remaster as a
+# true hybrid BIOS + UEFI ISO9660/GPT image when grub-mkstandalone, mkfs.vfat, mtools & xorriso exist.
+if command -v grub-mkstandalone >/dev/null 2>&1 && command -v mkfs.vfat >/dev/null 2>&1 && command -v mmd >/dev/null 2>&1 && command -v mcopy >/dev/null 2>&1 && command -v xorriso >/dev/null 2>&1 && [ -d "${LIVE_BUILD_DIR}/binary/live" ]; then
+    echo "[+] Building genuine UEFI x86_64 EFI System Partition (BOOTX64.EFI + efi.img)..."
+    UEFI_WORK="$(mktemp -d)"
+    trap 'rm -rf "${UEFI_WORK}"' EXIT
+
+    cat << 'EOF' > "${UEFI_WORK}/grub-early.cfg"
+search --no-floppy --set=root --file /live/vmlinuz
+set prefix=($root)/boot/grub
+configfile /boot/grub/grub.cfg
+EOF
+
+    mkdir -p "${LIVE_BUILD_DIR}/binary/EFI/BOOT" "${LIVE_BUILD_DIR}/binary/boot/grub"
+    grub-mkstandalone \
+        --format=x86_64-efi \
+        --output="${LIVE_BUILD_DIR}/binary/EFI/BOOT/BOOTX64.EFI" \
+        --locales="" \
+        --fonts="" \
+        "boot/grub/grub.cfg=${UEFI_WORK}/grub-early.cfg"
+
+    rm -f "${LIVE_BUILD_DIR}/binary/boot/grub/efi.img"
+    truncate -s 8M "${LIVE_BUILD_DIR}/binary/boot/grub/efi.img"
+    mkfs.vfat -n "GIRI_EFI" "${LIVE_BUILD_DIR}/binary/boot/grub/efi.img"
+    mmd -i "${LIVE_BUILD_DIR}/binary/boot/grub/efi.img" ::/EFI ::/EFI/BOOT
+    mcopy -i "${LIVE_BUILD_DIR}/binary/boot/grub/efi.img" \
+        "${LIVE_BUILD_DIR}/binary/EFI/BOOT/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
+
+    # Ensure grub.cfg and theme assets are present in final binary tree
+    cp -f "${PROJECT_ROOT}/boot/grub/grub.cfg" "${LIVE_BUILD_DIR}/binary/boot/grub/grub.cfg" || true
+    mkdir -p "${LIVE_BUILD_DIR}/binary/boot/grub/themes/giri"
+    cp -rf "${PROJECT_ROOT}/boot/grub/"* "${LIVE_BUILD_DIR}/binary/boot/grub/themes/giri/" || true
+
+    ISOHDPFX="/usr/lib/ISOLINUX/isohdpfx.bin"
+    if [ ! -f "${ISOHDPFX}" ]; then
+        ISOHDPFX="${BOOTLOADERS_ISOLINUX}/isohdpfx.bin"
+    fi
+
+    HYBRID_ISO="${LIVE_BUILD_DIR}/giri-hybrid-uefi.iso"
+    rm -f "${HYBRID_ISO}"
+    echo "[+] Remastering hybrid BIOS + UEFI ISO via xorriso..."
+    xorriso -as mkisofs \
+        -iso-level 3 \
+        -full-iso9660-filenames \
+        -volid "GIRI_OS_01_GENESIS" \
+        -isohybrid-mbr "${ISOHDPFX}" \
+        -eltorito-boot isolinux/isolinux.bin \
+        -eltorito-catalog isolinux/boot.cat \
+        -no-emul-boot \
+        -boot-load-size 4 \
+        -boot-info-table \
+        -eltorito-alt-boot \
+        -e boot/grub/efi.img \
+        -no-emul-boot \
+        -isohybrid-gpt-basdat \
+        -output "${HYBRID_ISO}" \
+        "${LIVE_BUILD_DIR}/binary"
+
+    rm -rf "${UEFI_WORK}"
+    trap - EXIT
+    if [ -s "${HYBRID_ISO}" ]; then
+        ISO_OUTPUT="${HYBRID_ISO}"
+    fi
+fi
+
 # 6. Archive and Checksum Resulting ISO
-ISO_OUTPUT=$(ls -t "${LIVE_BUILD_DIR}"/*.iso 2>/dev/null | head -n 1 || true)
+ISO_OUTPUT="${ISO_OUTPUT:-$(ls -t "${LIVE_BUILD_DIR}"/*.iso 2>/dev/null | head -n 1 || true)}"
 if [[ -z "${ISO_OUTPUT}" || ! -f "${ISO_OUTPUT}" ]]; then
     echo "[-] Error: Build completed without generating an ISO file."
     echo "    Please inspect build logs for chroot compilation errors."
