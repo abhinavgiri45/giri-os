@@ -255,7 +255,7 @@ QIcon renderSectionIcon(const QString& key, int size = 18) {
         sh << QPointF(s * 0.50, s * 0.12) << QPointF(s * 0.82, s * 0.24)
            << QPointF(s * 0.78, s * 0.58) << QPointF(s * 0.50, s * 0.86)
            << QPointF(s * 0.22, s * 0.58) << QPointF(s * 0.18, s * 0.24);
-        p.setPen(QPen(QColor(52, 211, 153), 2.4, Qt::SolidLine, Qt::RoundJoin));
+        p.setPen(QPen(QColor(52, 211, 153), 2.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.drawPolygon(sh);
     } else if (key == QStringLiteral("apps")) {
         for (int r = 0; r < 2; ++r) {
