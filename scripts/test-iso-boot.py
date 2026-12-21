@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """
-Giri OS — Automated Headless ISO Boot Smoke Test (BIOS & UEFI)
+Giri OS — Automated Headless ISO Boot Smoke Test (BIOS & UEFI + QMP Screendump)
 Author: Abhinav Giri / Giri OS Core Engineering Team
 License: GPL-3.0-or-later
 
 Audits ISO contents via xorriso and executes real headless QEMU boot tests
-for both Legacy BIOS and UEFI (OVMF) firmware when available.
-Never emits PASS on missing boot artifacts or an empty serial log.
+for both Legacy BIOS (SeaBIOS) and UEFI (OVMF) firmware when available.
+Captures genuine VGA framebuffer screenshots via QMP screendump (PPM -> PNG)
+when supported so boot evidence can be visually inspected without claiming
+early GRUB/firmware output proves a full graphical desktop boot.
 """
 
+import json
 import os
-import sys
 import shutil
+import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -65,8 +69,61 @@ def find_ovmf_code() -> Path | None:
     return None
 
 
-def run_qemu_mode(qemu_bin: str, iso_path: Path, log_path: Path, mode: str, ovmf_path: Path | None = None, timeout_s: int = 35) -> dict:
-    """Boot the ISO in QEMU for either 'bios' or 'uefi' mode and inspect real serial evidence."""
+def qmp_screendump(qmp_sock: Path, ppm_path: Path, png_path: Path) -> bool:
+    """Capture genuine QEMU VGA framebuffer via QMP screendump command."""
+    if not qmp_sock.exists():
+        return False
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(10.0)
+    try:
+        sock.connect(str(qmp_sock))
+        # Read QMP greeting
+        _ = sock.recv(4096)
+        sock.sendall(b'{"execute":"qmp_capabilities"}\n')
+        _ = sock.recv(4096)
+        cmd = json.dumps({"execute": "screendump", "arguments": {"filename": str(ppm_path)}}) + "\n"
+        sock.sendall(cmd.encode("utf-8"))
+        resp = sock.recv(4096).decode("utf-8", errors="ignore")
+        if '"return"' not in resp or not ppm_path.is_file() or ppm_path.stat().st_size == 0:
+            return False
+    except Exception:
+        return False
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+    try:
+        from PIL import Image
+        with Image.open(ppm_path) as im:
+            im.save(png_path)
+        try:
+            ppm_path.unlink()
+        except OSError:
+            pass
+        return png_path.is_file() and png_path.stat().st_size > 0
+    except Exception:
+        return ppm_path.is_file() and ppm_path.stat().st_size > 0
+
+
+def run_qemu_mode(
+    qemu_bin: str,
+    iso_path: Path,
+    log_path: Path,
+    mode: str,
+    ovmf_path: Path | None = None,
+    timeout_s: int = 120,
+    shot_dir: Path | None = None,
+) -> dict:
+    """Boot the ISO in QEMU for either 'bios' or 'uefi' mode, capturing serial & VGA evidence."""
+    qmp_sock = log_path.with_suffix(".qmp.sock")
+    if qmp_sock.exists():
+        try:
+            qmp_sock.unlink()
+        except OSError:
+            pass
+
     cmd = [
         qemu_bin,
         "-m", "2048",
@@ -74,12 +131,14 @@ def run_qemu_mode(qemu_bin: str, iso_path: Path, log_path: Path, mode: str, ovmf
         "-cdrom", str(iso_path),
         "-boot", "d",
         "-display", "none",
+        "-vga", "std",
         "-serial", f"file:{log_path}",
+        "-qmp", f"unix:{qmp_sock},server,nowait",
         "-no-reboot",
     ]
     if mode == "uefi":
         if not ovmf_path:
-            return {"mode": "uefi", "status": "NOT TESTED", "reason": "OVMF firmware image not installed", "log_bytes": 0}
+            return {"mode": "uefi", "status": "NOT TESTED", "reason": "OVMF firmware image not installed", "log_bytes": 0, "shots": []}
         cmd.extend(["-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_path}"])
 
     if os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.R_OK | os.W_OK):
@@ -91,21 +150,45 @@ def run_qemu_mode(qemu_bin: str, iso_path: Path, log_path: Path, mode: str, ovmf
         except OSError:
             pass
 
+    shots = []
     start = time.time()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     crashed = False
     exit_code = 0
+    capture_points = [20, 60, max(90, timeout_s - 5)] if shot_dir else []
+    taken = set()
+
     try:
-        proc.communicate(timeout=timeout_s)
-        exit_code = proc.returncode or 0
-        # Early non-zero exit before timeout indicates firmware/QEMU failure
-        crashed = exit_code != 0
-    except subprocess.TimeoutExpired:
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        while True:
+            elapsed = time.time() - start
+            rc = proc.poll()
+            if rc is not None:
+                exit_code = rc
+                crashed = rc != 0
+                break
+            if elapsed >= timeout_s:
+                break
+            if shot_dir:
+                for cp in capture_points:
+                    if cp not in taken and elapsed >= cp:
+                        taken.add(cp)
+                        ppm = shot_dir / f"qemu-{mode}-{cp}s.ppm"
+                        png = shot_dir / f"qemu-{mode}-{cp}s.png"
+                        if qmp_screendump(qmp_sock, ppm, png):
+                            shots.append(png.name if png.is_file() else ppm.name)
+            time.sleep(1.0)
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        if qmp_sock.exists():
+            try:
+                qmp_sock.unlink()
+            except OSError:
+                pass
 
     elapsed = time.time() - start
     log_text = log_path.read_text(encoding="utf-8", errors="ignore") if log_path.exists() else ""
@@ -117,25 +200,26 @@ def run_qemu_mode(qemu_bin: str, iso_path: Path, log_path: Path, mode: str, ovmf
             "status": "FAIL",
             "reason": f"QEMU exited with code {exit_code} after {elapsed:.1f}s",
             "log_bytes": log_bytes,
+            "shots": shots,
         }
 
-    # Look for real firmware/bootloader/kernel markers on serial if present.
-    # Standard live ISO kernel cmdline uses quiet splash without console=ttyS0,
-    # so a running QEMU without serial text is honestly reported as PARTIAL, not PASS.
     markers = ("GRUB", "ISOLINUX", "SYSLINUX", "Linux version", "Decompressing Linux", "EFI stub", "BdsDxe")
     matched = [m for m in markers if m.lower() in log_text.lower()]
+    shot_note = f", VGA shots: {', '.join(shots)}" if shots else ", VGA shots: none"
     if matched:
         return {
             "mode": mode,
             "status": "PASS",
-            "reason": f"Verified markers on serial ({', '.join(matched)}) in {elapsed:.1f}s",
+            "reason": f"Verified serial markers ({', '.join(matched)}) in {elapsed:.1f}s{shot_note}",
             "log_bytes": log_bytes,
+            "shots": shots,
         }
     return {
         "mode": mode,
         "status": "PARTIAL",
-        "reason": f"QEMU stayed alive {elapsed:.1f}s without crash, but serial log has no boot markers ({log_bytes} bytes; ISO cmdline lacks console=ttyS0)",
+        "reason": f"QEMU stayed alive {elapsed:.1f}s without crash; serial log {log_bytes} bytes (ISO cmdline lacks console=ttyS0){shot_note}",
         "log_bytes": log_bytes,
+        "shots": shots,
     }
 
 
@@ -193,9 +277,10 @@ def main():
         )
         return 0
 
+    boot_timeout = int(os.environ.get("GIRI_QEMU_TIMEOUT_S", "120"))
     ovmf = find_ovmf_code()
-    bios_res = run_qemu_mode(qemu_bin, iso_path, releases_dir / "qemu-boot.log", "bios")
-    uefi_res = run_qemu_mode(qemu_bin, iso_path, releases_dir / "qemu-uefi-boot.log", "uefi", ovmf)
+    bios_res = run_qemu_mode(qemu_bin, iso_path, releases_dir / "qemu-boot.log", "bios", None, boot_timeout, releases_dir)
+    uefi_res = run_qemu_mode(qemu_bin, iso_path, releases_dir / "qemu-uefi-boot.log", "uefi", ovmf, boot_timeout, releases_dir)
 
     print(f"[+] BIOS result : {bios_res['status']} — {bios_res['reason']}")
     print(f"[+] UEFI result : {uefi_res['status']} — {uefi_res['reason']}")

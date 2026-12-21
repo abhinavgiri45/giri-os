@@ -279,7 +279,22 @@ jobs:
             sudo umount /mnt/giri_iso_audit || true
             exit 1
           fi
-          echo "[+] PASSED: All 11 native binaries + Calamares security cleanup verified in final SquashFS!"
+          for req_cfg in \
+            /etc/xdg/picom/picom-modern.conf \
+            /etc/xdg/picom/picom.conf \
+            /etc/xdg/picom/picom-fallback.conf \
+            /etc/xdg/dunst/dunstrc \
+            /etc/skel/.config/openbox/rc.xml \
+            /usr/share/themes/Giri-Elegance/openbox-3/themerc \
+            /usr/share/giri-space/shell/icons/giri-mark.png; do
+            if [ ! -f "/mnt/giri_squashfs_audit${req_cfg}" ]; then
+              echo "[-] CRITICAL AUDIT FAILURE: ${req_cfg} is missing from SquashFS!"
+              sudo umount /mnt/giri_squashfs_audit || true
+              sudo umount /mnt/giri_iso_audit || true
+              exit 1
+            fi
+          done
+          echo "[+] PASSED: All 13 native binaries + desktop/compositor/theme configs + Calamares cleanup verified in final SquashFS!"
           sudo umount /mnt/giri_squashfs_audit || true
           sudo umount /mnt/giri_iso_audit || true
 
@@ -386,6 +401,8 @@ jobs:
             releases/build.log
             releases/qemu-boot.log
             releases/qemu-uefi-boot.log
+            releases/qemu-*.png
+            releases/qemu-*.ppm
             releases/BOOT-TEST-STATUS.txt
           retention-days: 30
           if-no-files-found: error

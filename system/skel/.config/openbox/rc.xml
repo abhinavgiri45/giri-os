@@ -71,7 +71,7 @@
       <action name="Execute"><command>giri-lock</command></action>
     </keybind>
     <keybind key="A-space">
-      <action name="Execute"><command>python3 /usr/share/giri-space/launcher/quick_search.py</command></action>
+      <action name="Execute"><command>sh -c 'command -v giri-search-native &gt;/dev/null 2&gt;&amp;1 &amp;&amp; exec giri-search-native || exec python3 /usr/share/giri-space/launcher/quick_search.py'</command></action>
     </keybind>
     <keybind key="Print">
       <action name="Execute"><command>python3 /usr/share/giri-space/shortcuts/giri_snip.py</command></action>

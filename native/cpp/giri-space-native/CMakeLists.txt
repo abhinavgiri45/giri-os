@@ -3,6 +3,11 @@ if(NOT TARGET GiriOS::giriglass)
     return()
 endif()
 
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(SPACE_XCB QUIET IMPORTED_TARGET xcb)
+endif()
+
 add_executable(giri-space-native
     src/main.cpp
 )
@@ -18,6 +23,11 @@ target_link_libraries(giri-space-native
         Qt6::Gui
         Qt6::Widgets
 )
+
+if(SPACE_XCB_FOUND)
+    target_compile_definitions(giri-space-native PRIVATE GIRI_SPACE_HAVE_XCB=1)
+    target_link_libraries(giri-space-native PRIVATE PkgConfig::SPACE_XCB)
+endif()
 
 giri_configure_cxx_target(giri-space-native)
 

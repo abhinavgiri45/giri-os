@@ -518,8 +518,15 @@ if [ -n "$SHELL_SCRIPT" ]; then
         xsetroot -solid "#0a0e1a" || true
     fi
 
-    # If recovery script is available, run recovery dialog
-    if [ -n "$RECOVERY_SCRIPT" ]; then
+    # Prefer native C++20/Qt6 recovery dialog; fall back to Python dialog if unavailable
+    if command -v giri-recovery-native >/dev/null 2>&1; then
+        giri-recovery-native "$SESSION_LOG"
+        RECOVERY_EXIT=$?
+        if [ "$RECOVERY_EXIT" -eq 42 ]; then
+            log_session "User requested Safe Graphics retry."
+            exec env GIRI_FORCE_PYTHON_SHELL=0 "$0" --profile classic >> "$SESSION_LOG" 2>&1
+        fi
+    elif [ -n "$RECOVERY_SCRIPT" ]; then
         python3 "$RECOVERY_SCRIPT" "$SESSION_LOG"
         RECOVERY_EXIT=$?
         # Exit code 42 indicates user requested Safe Graphics retry

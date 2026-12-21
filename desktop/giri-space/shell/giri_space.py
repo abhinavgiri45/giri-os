@@ -3507,6 +3507,12 @@ class GiriSpaceDesktop(tk.Tk):
             font_spec=ui.font(8),
             reduced_motion=rm,
         ).pack(pady=(10, 0))
+        inner.lift()
+        dialog.update_idletasks()
+        try:
+            dialog.update()
+        except tk.TclError:
+            pass
 
     def _is_point_over_dock(self, x_root, y_root):
         if not hasattr(self, "dock_win") or not self.dock_win.winfo_exists():

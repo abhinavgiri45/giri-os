@@ -168,11 +168,17 @@ chmod 0644 /usr/share/xsessions/giri-space-modern.desktop
 
 ln -sf /usr/share/xsessions/giri-space-classic.desktop /usr/share/xsessions/default.desktop
 
-mkdir -p /home/giri/Desktop
+mkdir -p /home/giri/Desktop /home/giri/.config /home/giri/.themes
 if [ -d /etc/skel/Desktop ]; then
     cp -rf /etc/skel/Desktop/* /home/giri/Desktop/ || true
 fi
-chown -R giri:users /home/giri/Desktop || true
+if [ -d /etc/skel/.config ]; then
+    cp -rn /etc/skel/.config/* /home/giri/.config/ || true
+fi
+if [ -d /etc/skel/.themes ]; then
+    cp -rn /etc/skel/.themes/* /home/giri/.themes/ || true
+fi
+chown -R giri:users /home/giri/Desktop /home/giri/.config /home/giri/.themes || true
 
 # 9. Ensure Bootloader Compatibility Symlinks & Directories
 mkdir -p /usr/lib/ISOLINUX /usr/lib/syslinux/modules/bios

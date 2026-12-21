@@ -303,11 +303,25 @@ cp -f "${PROJECT_ROOT}/system/etc/lsb-release" "${INCLUDES_CHROOT}/etc/lsb-relea
 cp -f "${PROJECT_ROOT}/system/etc/giri-wallpaper.json" "${INCLUDES_CHROOT}/etc/giri-wallpaper.json" || true
 cp -f "${PROJECT_ROOT}/system/etc/giri-desktop-prefs.json" "${INCLUDES_CHROOT}/etc/giri-desktop-prefs.json" || true
 
-# 4h. Copy Desktop shortcuts and user skeleton configs
+# 4h. Copy Desktop shortcuts and user skeleton configs (Openbox, Picom, Dunst, GTK3, Theme)
 cp -f "${PROJECT_ROOT}/desktop/giri-space/shortcuts/"*.desktop "${INCLUDES_CHROOT}/etc/skel/Desktop/" || true
 cp -f "${PROJECT_ROOT}/desktop/giri-space/shortcuts/"*.desktop "${INCLUDES_CHROOT}/usr/share/applications/" || true
-mkdir -p "${INCLUDES_CHROOT}/etc/skel/.config/openbox"
+mkdir -p "${INCLUDES_CHROOT}/etc/skel/.config/openbox" \
+         "${INCLUDES_CHROOT}/etc/skel/.config/picom" \
+         "${INCLUDES_CHROOT}/etc/skel/.config/dunst" \
+         "${INCLUDES_CHROOT}/etc/skel/.config/gtk-3.0" \
+         "${INCLUDES_CHROOT}/etc/skel/.themes" \
+         "${INCLUDES_CHROOT}/etc/xdg/picom" \
+         "${INCLUDES_CHROOT}/etc/xdg/dunst" \
+         "${INCLUDES_CHROOT}/usr/share/themes"
 cp -rf "${PROJECT_ROOT}/system/skel/.config/openbox/"* "${INCLUDES_CHROOT}/etc/skel/.config/openbox/" 2>/dev/null || true
+cp -rf "${PROJECT_ROOT}/system/skel/.config/picom/"* "${INCLUDES_CHROOT}/etc/skel/.config/picom/" 2>/dev/null || true
+cp -rf "${PROJECT_ROOT}/system/skel/.config/picom/"* "${INCLUDES_CHROOT}/etc/xdg/picom/" 2>/dev/null || true
+cp -rf "${PROJECT_ROOT}/system/skel/.config/dunst/"* "${INCLUDES_CHROOT}/etc/skel/.config/dunst/" 2>/dev/null || true
+cp -rf "${PROJECT_ROOT}/system/skel/.config/dunst/"* "${INCLUDES_CHROOT}/etc/xdg/dunst/" 2>/dev/null || true
+cp -rf "${PROJECT_ROOT}/system/skel/.config/gtk-3.0/"* "${INCLUDES_CHROOT}/etc/skel/.config/gtk-3.0/" 2>/dev/null || true
+cp -rf "${PROJECT_ROOT}/system/skel/.themes/"* "${INCLUDES_CHROOT}/etc/skel/.themes/" 2>/dev/null || true
+cp -rf "${PROJECT_ROOT}/system/skel/.themes/"* "${INCLUDES_CHROOT}/usr/share/themes/" 2>/dev/null || true
 
 # 4i. Stage Binary ISO Bootloader Assets (GRUB and ISOLINUX)
 echo "[+] Staging binary bootloader configurations for hybrid BIOS/UEFI boot..."
