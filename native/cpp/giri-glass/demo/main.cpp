@@ -248,10 +248,11 @@ private:
         const auto audRc = giri_sys_query_audio(&aud);
 
         m_sysSummary->setText(
-            QStringLiteral("X11: %1 | Compositor (_NET_WM_CM_S0): %2 | Screen: %3x%4 | Screen Depth32: %5 | Window ARGB: %6 (d=%7)\n"
-                           "RAM Used: %8/%9 MiB | Network: %10 | Audio: %11")
+            QStringLiteral("X11: %1 | Compositor (_NET_WM_CM_S0): %2 [%3] | Screen: %4x%5 | Screen Depth32: %6 | Window ARGB: %7 (d=%8)\n"
+                           "RAM Used: %9/%10 MiB | Network: %11 | Audio: %12")
                 .arg(disp.x11_available ? QStringLiteral("yes") : QStringLiteral("no"))
                 .arg(disp.compositor_active ? QStringLiteral("ACTIVE") : QStringLiteral("INACTIVE (fallback)"))
+                .arg(mgr.compositorBackendName())
                 .arg(disp.primary_width)
                 .arg(disp.primary_height)
                 .arg(mgr.x11ScreenHasDepth32() ? QStringLiteral("yes") : QStringLiteral("no"))
@@ -382,6 +383,7 @@ int main(int argc, char** argv) {
                 std::printf("GIRI_GLASS_WIN_ID=0x%llx\n", static_cast<unsigned long long>(win.winId()));
                 std::printf("GIRI_GLASS_SIZE=%dx%d\n", win.width(), win.height());
                 std::printf("GIRI_GLASS_COMPOSITOR=%s\n", mgr.compositorActive() ? "true" : "false");
+                std::printf("GIRI_GLASS_COMPOSITOR_BACKEND=%s\n", qPrintable(mgr.compositorBackendName()));
                 std::printf("GIRI_GLASS_SCREEN_DEPTH32=%s\n", mgr.x11ScreenHasDepth32() ? "true" : "false");
                 std::printf("GIRI_GLASS_WINDOW_DEPTH=%d\n", win.actualX11Depth());
                 std::printf("GIRI_GLASS_WINDOW_ALPHA_BITS=%d\n", win.actualAlphaBits());

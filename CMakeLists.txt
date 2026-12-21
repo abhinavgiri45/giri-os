@@ -32,12 +32,24 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/native/cmake/CompilerWarnings.cmake")
 # ==============================================================================
 add_subdirectory(native/c/girihw)
 add_subdirectory(native/c/girisys)
+add_subdirectory(native/c/giriaccounts)
+add_subdirectory(native/cpp/giri-shell-core)
 
 # ==============================================================================
 # Native C++20 Glass Design System & Verification Harness (Phase 2)
 # ==============================================================================
 if(GIRI_BUILD_GLASS)
     add_subdirectory(native/cpp/giri-glass)
+    add_subdirectory(native/cpp/giri-lock-ui)
+    add_subdirectory(native/cpp/giri-account-switcher)
+    add_subdirectory(native/cpp/giri-control-native)
+    add_subdirectory(native/cpp/giri-space-native)
+    add_subdirectory(native/cpp/giri-firstboot-native)
+    add_subdirectory(native/cpp/giri-welcome-native)
+    add_subdirectory(native/cpp/giri-update-native)
+    add_subdirectory(native/cpp/giri-search-native)
+    add_subdirectory(native/cpp/giri-recovery-native)
+    add_subdirectory(native/cpp/giri-nightlight-native)
 endif()
 
 # ==============================================================================

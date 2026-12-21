@@ -151,6 +151,11 @@ cp -f "${PROJECT_ROOT}/branding/wallpapers/thumbnails/"*.png "${INCLUDES_CHROOT}
 cp -f "${PROJECT_ROOT}/branding/logo/"*.svg "${INCLUDES_CHROOT}/usr/share/backgrounds/" || true
 cp -f "${PROJECT_ROOT}/branding/logo/"*.png "${INCLUDES_CHROOT}/usr/share/backgrounds/" || true
 cp -f "${PROJECT_ROOT}/branding/logo/giri-os-icon.png" "${INCLUDES_CHROOT}/usr/share/pixmaps/giri-os-icon.png" || true
+if [ -f "${PROJECT_ROOT}/branding/logo/giri-os-logo.png" ]; then
+    cp -f "${PROJECT_ROOT}/branding/logo/giri-os-logo.png" "${INCLUDES_CHROOT}/usr/share/pixmaps/giri-os-logo.png" || true
+elif [ -f "${PROJECT_ROOT}/installer/calamares/branding/giri/productLogo.png" ]; then
+    cp -f "${PROJECT_ROOT}/installer/calamares/branding/giri/productLogo.png" "${INCLUDES_CHROOT}/usr/share/pixmaps/giri-os-logo.png" || true
+fi
 cp -f "${PROJECT_ROOT}/branding/logo/giri-os-icon.svg" "${INCLUDES_CHROOT}/usr/share/icons/hicolor/scalable/apps/giri-os-icon.svg" || true
 cp -f "${PROJECT_ROOT}/branding/logo/giri-os-icon.png" "${INCLUDES_CHROOT}/usr/share/icons/hicolor/48x48/apps/giri-os-icon.png" || true
 
@@ -192,6 +197,10 @@ chmod 0755 "${INCLUDES_CHROOT}/usr/share/giri-space/session/giri-session" 2>/dev
 cp -f "${PROJECT_ROOT}/desktop/giri-space/session/giri-lock" "${INCLUDES_CHROOT}/usr/bin/giri-lock" 2>/dev/null || true
 chmod 0755 "${INCLUDES_CHROOT}/usr/bin/giri-lock" 2>/dev/null || true
 chmod 0755 "${INCLUDES_CHROOT}/usr/share/giri-space/session/giri-lock" 2>/dev/null || true
+chmod 0755 "${INCLUDES_CHROOT}/usr/share/giri-space/session/giri_lock_ui.py" 2>/dev/null || true
+chmod 0755 "${INCLUDES_CHROOT}/usr/share/giri-space/session/giri_account_switcher.py" 2>/dev/null || true
+mkdir -p "${INCLUDES_CHROOT}/usr/share/giri-space/shell/icons" 2>/dev/null || true
+cp -f "${PROJECT_ROOT}/desktop/giri-space/shell/icons/"*.png "${INCLUDES_CHROOT}/usr/share/giri-space/shell/icons/" 2>/dev/null || true
 ln -sf /usr/share/xsessions/giri-space-classic.desktop "${INCLUDES_CHROOT}/usr/share/xsessions/default.desktop" 2>/dev/null || true
 ln -sf /usr/share/giri-space/shell/giri_space.py "${INCLUDES_CHROOT}/usr/bin/giri-space" 2>/dev/null || true
 ln -sf /usr/lib/giri/hardware/giri-hw/detector.py "${INCLUDES_CHROOT}/usr/bin/giri-hw" 2>/dev/null || true
@@ -265,6 +274,27 @@ cp -f "${PROJECT_ROOT}/installer/calamares/settings.conf" "${INCLUDES_CHROOT}/et
 cp -rf "${PROJECT_ROOT}/installer/calamares/modules/"* "${INCLUDES_CHROOT}/etc/calamares/modules/" || true
 cp -f "${PROJECT_ROOT}/installer/calamares/modules/branding.desc" "${INCLUDES_CHROOT}/etc/calamares/branding/giri/branding.desc" || true
 cp -f "${PROJECT_ROOT}/installer/calamares/modules/branding.desc" "${INCLUDES_CHROOT}/usr/share/calamares/branding/giri/branding.desc" || true
+if [ -d "${PROJECT_ROOT}/installer/calamares/branding/giri" ]; then
+    cp -rf "${PROJECT_ROOT}/installer/calamares/branding/giri/"* "${INCLUDES_CHROOT}/etc/calamares/branding/giri/" || true
+    cp -rf "${PROJECT_ROOT}/installer/calamares/branding/giri/"* "${INCLUDES_CHROOT}/usr/share/calamares/branding/giri/" || true
+fi
+
+# 4f-native. Stage Prebuilt or Freshly Built Native C17/C++20 Libraries & Executables
+NATIVE_STAGE="${GIRI_NATIVE_STAGE_DIR:-${PROJECT_ROOT}/build-native-stage}"
+if [ -d "${NATIVE_STAGE}/usr" ]; then
+    echo "[+] Staging prebuilt native C17/C++20 artifacts from ${NATIVE_STAGE}/usr..."
+    cp -rf "${NATIVE_STAGE}/usr/"* "${INCLUDES_CHROOT}/usr/"
+elif [ -n "${GIRI_BUILD_NATIVE_IN_ISO:-}" ] && command -v cmake >/dev/null 2>&1; then
+    echo "[+] Compiling native C17/C++20 targets for ISO inclusion..."
+    cmake -S "${PROJECT_ROOT}" -B "${PROJECT_ROOT}/build-iso-native" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DGIRI_BUILD_TESTS=OFF \
+        -DGIRI_REQUIRE_GLASS=ON \
+        -DGIRI_WARNINGS_AS_ERRORS=ON
+    cmake --build "${PROJECT_ROOT}/build-iso-native" --parallel
+    DESTDIR="${INCLUDES_CHROOT}" cmake --install "${PROJECT_ROOT}/build-iso-native"
+fi
 
 # 4g. Copy System release files and configurations
 cp -f "${PROJECT_ROOT}/system/etc/os-release" "${INCLUDES_CHROOT}/etc/os-release"

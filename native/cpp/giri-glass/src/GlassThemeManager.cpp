@@ -94,6 +94,73 @@ bool GlassThemeManager::probeX11ScreenDepth32() const {
     return false;
 }
 
+CompositorBackend GlassThemeManager::probeX11CompositorBackend() const {
+    if (!m_compositorActive) {
+        return CompositorBackend::None;
+    }
+#if defined(GIRI_HAVE_XCB) && QT_CONFIG(xcb)
+    if (qGuiApp) {
+        if (auto* x11 = qGuiApp->nativeInterface<QNativeInterface::QX11Application>()) {
+            xcb_connection_t* conn = x11->connection();
+            if (conn) {
+                const char* atomName = "_GIRI_COMPOSITOR_BACKEND";
+                xcb_intern_atom_cookie_t atomCookie =
+                    xcb_intern_atom(conn, 1, static_cast<uint16_t>(std::strlen(atomName)), atomName);
+                xcb_intern_atom_reply_t* atomReply = xcb_intern_atom_reply(conn, atomCookie, nullptr);
+                if (atomReply && atomReply->atom != XCB_ATOM_NONE) {
+                    const xcb_setup_t* setup = xcb_get_setup(conn);
+                    if (setup) {
+                        xcb_screen_iterator_t scrIt = xcb_setup_roots_iterator(setup);
+                        if (scrIt.rem > 0) {
+                            xcb_get_property_cookie_t propCookie = xcb_get_property(
+                                conn, 0, scrIt.data->root, atomReply->atom, XCB_ATOM_ANY, 0, 16);
+                            xcb_get_property_reply_t* propReply =
+                                xcb_get_property_reply(conn, propCookie, nullptr);
+                            if (propReply) {
+                                const int len = xcb_get_property_value_length(propReply);
+                                const char* val = static_cast<const char*>(xcb_get_property_value(propReply));
+                                QString backendStr;
+                                if (val && len > 0) {
+                                    backendStr = QString::fromUtf8(val, len).trimmed().toLower();
+                                }
+                                std::free(propReply);
+                                std::free(atomReply);
+                                if (backendStr == QStringLiteral("glx")) {
+                                    return CompositorBackend::Glx;
+                                }
+                                if (backendStr == QStringLiteral("xrender")) {
+                                    return CompositorBackend::XRender;
+                                }
+                                if (backendStr == QStringLiteral("none")) {
+                                    return CompositorBackend::None;
+                                }
+                                return CompositorBackend::Unknown;
+                            }
+                        }
+                    }
+                }
+                std::free(atomReply);
+            }
+        }
+    }
+#endif
+    return CompositorBackend::Unknown;
+}
+
+QString GlassThemeManager::compositorBackendName() const {
+    switch (m_compositorBackend) {
+        case CompositorBackend::Glx:
+            return QStringLiteral("glx");
+        case CompositorBackend::XRender:
+            return QStringLiteral("xrender");
+        case CompositorBackend::Unknown:
+            return QStringLiteral("unknown");
+        case CompositorBackend::None:
+        default:
+            return QStringLiteral("none");
+    }
+}
+
 bool GlassThemeManager::probeWindowArgbVisual(const QWidget* window, int* outDepth, int* outAlphaBits) {
     if (outDepth) {
         *outDepth = 0;
@@ -206,7 +273,13 @@ void GlassThemeManager::refreshEnvironmentInternal(
     }
 
     m_screenHasDepth32 = probeX11ScreenDepth32();
+    m_compositorBackend = m_compositorActive ? probeX11CompositorBackend() : CompositorBackend::None;
     m_hardwareTier = tokens::mapHardwareTier(m_hwProfile.glass_tier, m_compositorActive);
+    // Honest degradation: XRender fallback owns _NET_WM_CM_S0 without GLX Dual-Kawase blur.
+    // Never advertise FULL GLASS when giri-session explicitly reported an xrender backend.
+    if (m_compositorActive && m_compositorBackend == CompositorBackend::XRender) {
+        m_hardwareTier = GlassRenderTier::SolidFallback;
+    }
     if (!m_hasManualTier && m_hardwareTier != GlassRenderTier::Full && m_hwProfile.glass_tier == GIRI_GLASS_TIER_SOLID_FALLBACK) {
         m_reducedMotion = true;
     }

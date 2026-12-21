@@ -38,7 +38,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates git build-essential gcc g++ cmake ninja-build pkg-config \
+            ca-certificates git build-essential gcc g++ cmake ninja-build pkg-config file \
             libfmt-dev qt6-base-dev qt6-svg-dev libgtest-dev \
             libsystemd-dev libpulse-dev libx11-dev libxrandr-dev libxcb1-dev \
             libvulkan-dev libgl1-mesa-dri jq
@@ -46,14 +46,37 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configure & Build Release-with-Debug-Info (-Wall -Wextra -Werror)
+      - name: Configure, Build & Install Release + Debug Matrix (-Wall -Wextra -Werror)
         run: |
           cmake -S . -B build-native -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_INSTALL_PREFIX=/usr \
             -DGIRI_REQUIRE_GLASS=ON \
             -DGIRI_REQUIRE_TESTS=ON \
             -DGIRI_WARNINGS_AS_ERRORS=ON
           cmake --build build-native --parallel
+          DESTDIR="$PWD/stage-rel" cmake --install build-native
+          echo "=== Installed Native Manifest ==="
+          find stage-rel -type f | sort
+          echo "=== Runtime Shared Library Audit (ldd) ==="
+          LD_LIBRARY_PATH="$PWD/stage-rel/usr/lib:$PWD/stage-rel/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}" \
+            bash -euo pipefail -c '
+              for f in stage-rel/usr/bin/*; do
+                if [ -f "$f" ] && file "$f" | grep -q "ELF"; then
+                  echo "--- $f ---"
+                  ldd "$f" | tee /dev/stderr | { ! grep -q "not found"; }
+                fi
+              done
+            '
+
+      - name: Verify Debug Build Configuration (Zero Warnings)
+        run: |
+          cmake -S . -B build-debug -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DGIRI_REQUIRE_GLASS=ON \
+            -DGIRI_REQUIRE_TESTS=ON \
+            -DGIRI_WARNINGS_AS_ERRORS=ON
+          cmake --build build-debug --parallel
 
       - name: Run Native CTest Suite
         run: |
@@ -78,7 +101,12 @@ jobs:
             -DCMAKE_EXE_LINKER_FLAGS="-no-pie"
           cmake --build build-san --parallel
 
-          for tbin in build-san/native/tests/giri_test_girihw build-san/native/tests/giri_test_girisys; do
+          for tbin in \
+            build-san/native/tests/giri_test_girihw \
+            build-san/native/tests/giri_test_girisys \
+            build-san/native/tests/giri_test_giriaccounts \
+            build-san/native/tests/giri_test_girishell_core \
+            build-san/native/tests/giri_test_giri_m1_3; do
             readelf -h "$tbin" | grep -q 'Type:[[:space:]]*EXEC'
             echo "Verified non-PIE ELF EXEC: $tbin"
           done
@@ -558,13 +586,10 @@ jobs:
           grep -q '^BACKDROP_WIN_ID=' artifacts/ci-screenshots/backdrop.log
           sleep 0.2
 
-          # 2. Generate clean temporary Openbox rc.xml (independent of untracked skel files)
-          cat << 'EOF' > "$TMP_CI_DIR/rc.xml"
-          <?xml version="1.0" encoding="UTF-8"?>
-          <openbox_config xmlns="http://openbox.org/3.4/rc">
-            <desktops><number>4</number></desktops>
-          </openbox_config>
-          EOF
+          # 2. Install Giri OS Openbox rc.xml and Giri-Elegance dark window decoration theme
+          mkdir -p "${HOME:-/root}/.themes"
+          cp -r system/skel/.themes/Giri-Elegance "${HOME:-/root}/.themes/"
+          cp system/skel/.config/openbox/rc.xml "$TMP_CI_DIR/rc.xml"
 
           openbox --config-file "$TMP_CI_DIR/rc.xml" > artifacts/ci-screenshots/openbox.log 2>&1 &
           OB_PID=$!
@@ -1028,15 +1053,19 @@ jobs:
           xprop -id "$TOPBAR_WID" _NET_WM_WINDOW_TYPE | grep -q '_NET_WM_WINDOW_TYPE_DOCK'
           xprop -id "$TOPBAR_WID" _NET_WM_STRUT_PARTIAL | grep -q 'CARDINAL'
           xwininfo -id "$TOPBAR_WID" < /dev/null | grep -q 'Absolute upper-left Y:[[:space:]]*0'
-          xwininfo -id "$TOPBAR_WID" < /dev/null | grep -q 'Height:[[:space:]]*38'
+          xwininfo -id "$TOPBAR_WID" < /dev/null | grep -q 'Height:[[:space:]]*40'
 
           xprop -id "$DOCK_WID" _NET_WM_WINDOW_TYPE | grep -q '_NET_WM_WINDOW_TYPE_DOCK'
           if xprop -id "$DOCK_WID" _NET_WM_STRUT_PARTIAL 2>/dev/null | grep -q 'CARDINAL'; then
             echo "ERROR: Floating Dock unexpectedly reserved _NET_WM_STRUT_PARTIAL" >&2
             exit 1
           fi
-          xwininfo -id "$DOCK_WID" < /dev/null | grep -q 'Width:[[:space:]]*460'
-          xwininfo -id "$DOCK_WID" < /dev/null | grep -q 'Height:[[:space:]]*58'
+          xwininfo -id "$DOCK_WID" < /dev/null | grep -q 'Width:[[:space:]]*508'
+          xwininfo -id "$DOCK_WID" < /dev/null | grep -q 'Height:[[:space:]]*64'
+          if xprop -id "$DOCK_WID" _GIRI_GLASS_NO_BLUR 2>/dev/null | grep -q 'CARDINAL'; then
+            echo "ERROR: Floating Dock unexpectedly opted out of GLX blur" >&2
+            exit 1
+          fi
 
           # Dedicated Application Stacking & Focus Test above Giri Space Desktop
           launch_and_wait_demo \
@@ -1068,13 +1097,100 @@ jobs:
           DEMO_PID=""
           sleep 0.3
 
+          # Verify lock-screen visual backdrop renderer (visual-only; NOT live PAM unlock validation)
+          python3 desktop/giri-space/session/giri_lock_ui.py --verify > artifacts/ci-screenshots/giri-lock-ui-verify.txt
+          grep -q '^GIRI_LOCK_UI_OK$' artifacts/ci-screenshots/giri-lock-ui-verify.txt
+          python3 desktop/giri-space/session/giri_lock_ui.py --width 1920 --height 1080 --no-status --output artifacts/ci-screenshots/13-lock-screen-backdrop.png
+          test -s artifacts/ci-screenshots/13-lock-screen-backdrop.png
+          file artifacts/ci-screenshots/13-lock-screen-backdrop.png | grep -qE 'PNG image data, 1920 x 1080,'
+          # Verify native C++20/Qt6 desktop executables headless under Debian 12
+          for bin in \
+            build-ci/native/cpp/giri-lock-ui/giri-lock-ui-native \
+            build-ci/native/cpp/giri-account-switcher/giri-account-switcher-native \
+            build-ci/native/cpp/giri-control-native/giri-control-native \
+            build-ci/native/cpp/giri-space-native/giri-space-native \
+            build-ci/native/cpp/giri-firstboot-native/giri-firstboot-native \
+            build-ci/native/cpp/giri-welcome-native/giri-welcome-native \
+            build-ci/native/cpp/giri-update-native/giri-update-native \
+            build-ci/native/cpp/giri-search-native/giri-search-native \
+            build-ci/native/cpp/giri-recovery-native/giri-recovery-native \
+            build-ci/native/cpp/giri-nightlight-native/giri-nightlight-native; do
+            if [ -x "$bin" ]; then
+              QT_QPA_PLATFORM=offscreen "$bin" --verify | tee -a artifacts/ci-screenshots/native-apps-verify.txt
+            fi
+          done
+
+          # Real X11 EWMH Dock Lifecycle Validation under Openbox (active, running, minimized, restored, multi-window, close)
+          python3 - << 'PY' > artifacts/ci-screenshots/dock-ewmh-lifecycle.txt
+          import subprocess, sys, time
+          sys.path.insert(0, "desktop/giri-space/shell")
+          from x11_windows import X11WindowTracker
+          tracker = X11WindowTracker()
+          assert tracker.available, "X11WindowTracker unavailable under Xvfb"
+
+          # Launch two real native windows with the same WM_CLASS to verify multi-window aggregation & lifecycle
+          p1 = subprocess.Popen(["./build-ci/native/cpp/giri-glass/giri-glass-demo", "--theme", "dark", "--tier", "full"])
+          time.sleep(0.9)
+          p2 = subprocess.Popen(["./build-ci/native/cpp/giri-glass/giri-glass-demo", "--theme", "dark", "--tier", "full"])
+          time.sleep(0.9)
+          try:
+              st1 = tracker.list_windows()
+              demos = [w for w in st1["windows"] if w["pid"] in (p1.pid, p2.pid)]
+              assert len(demos) == 2, f"Expected 2 tracked demo windows, got {demos}"
+              w1, w2 = demos[0]["wid"], demos[1]["wid"]
+              # Verify active vs running separation
+              active_flags = sorted([bool(w["active"]) for w in demos])
+              assert active_flags == [False, True], f"Expected [False, True] active states, got {demos}"
+
+              # Verify ICCCM WM_CHANGE_STATE minimize -> _NET_WM_STATE_HIDDEN
+              target = next(w["wid"] for w in demos if w["active"])
+              other = next(w["wid"] for w in demos if not w["active"])
+              assert tracker.minimize_window(target)
+              time.sleep(0.6)
+              st2 = tracker.list_windows()
+              t_state = next(w for w in st2["windows"] if w["wid"] == target)
+              assert t_state["minimized"], f"Expected _NET_WM_STATE_HIDDEN after minimize_window: {t_state}"
+              assert not t_state["active"], f"Minimized window must never be marked active: {t_state}"
+
+              # Verify restore via _NET_ACTIVE_WINDOW
+              assert tracker.activate_window(target)
+              time.sleep(0.6)
+              st3 = tracker.list_windows()
+              t_restored = next(w for w in st3["windows"] if w["wid"] == target)
+              assert not t_restored["minimized"], f"Window remained minimized after activate_window: {t_restored}"
+
+              # Verify switch to second window (multi-window cycling)
+              assert tracker.activate_window(other)
+              time.sleep(0.5)
+              st4 = tracker.list_windows()
+              assert st4["active_wid"] == other, f"Expected active_wid=0x{other:x}, got 0x{st4['active_wid']:x}"
+
+              # Verify graceful _NET_CLOSE_WINDOW removes window from _NET_CLIENT_LIST
+              assert tracker.close_window(other)
+              time.sleep(0.6)
+              st5 = tracker.list_windows()
+              remaining = [w for w in st5["windows"] if w["wid"] == other]
+              assert not remaining, f"Closed window remained in _NET_CLIENT_LIST: {remaining}"
+
+              print(f"DOCK_EWMH_LIFECYCLE_OK w1=0x{w1:x} w2=0x{w2:x} minimized_hidden=true restored=true cycled=true closed=true")
+          finally:
+              for p in (p1, p2):
+                  if p.poll() is None:
+                      p.terminate()
+                      try:
+                          p.wait(timeout=3)
+                      except subprocess.TimeoutExpired:
+                          p.kill()
+          PY
+
           scrot -z artifacts/ci-screenshots/08-desktop-shell-dock.png
           test -s artifacts/ci-screenshots/08-desktop-shell-dock.png
-          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/08-desktop-shell-dock.png 740 1014 440 46 8 20.0
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/08-desktop-shell-dock.png 716 1008 488 52 8 20.0
           "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/08-desktop-shell-dock.png 120 140 1680 760 4 5.0 artifacts/ci-screenshots/00-desktop-openbox-root.png 40.0
 
-          # Open Launcher via topbar GIRI button, verify stacking & keyboard input, and capture layered overlay
-          xdotool mousemove 45 19 click 1
+          # Open Launcher via topbar Giri button, verify centered floating placement above Dock,
+          # glass properties, search results, empty state, and Escape dismissal
+          xdotool mousemove 49 20 click 1
           LAUNCHER_WID=""
           for _ in $(seq 1 25); do
             LAUNCHER_WID="$(xdotool search --onlyvisible --name "^Giri Launcher$" 2>/dev/null | head -n1 || true)"
@@ -1085,13 +1201,25 @@ jobs:
           done
           test -n "$LAUNCHER_WID"
           sleep 0.4
+          xwininfo -id "$LAUNCHER_WID" < /dev/null > artifacts/ci-screenshots/xwininfo-launcher.txt
+          xprop -id "$LAUNCHER_WID" > artifacts/ci-screenshots/xprop-launcher.txt
+          xprop -id "$DOCK_WID" > artifacts/ci-screenshots/xprop-dock.txt
+          grep -q 'Absolute upper-left X:[[:space:]]*640' artifacts/ci-screenshots/xwininfo-launcher.txt
+          grep -q 'Absolute upper-left Y:[[:space:]]*528' artifacts/ci-screenshots/xwininfo-launcher.txt
           scrot -z artifacts/ci-screenshots/09-desktop-shell-launcher.png
           test -s artifacts/ci-screenshots/09-desktop-shell-launcher.png
-          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/09-desktop-shell-launcher.png 20 56 396 492 12 15.0 artifacts/ci-screenshots/08-desktop-shell-dock.png 20.0
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/09-desktop-shell-launcher.png 660 548 600 420 12 15.0 artifacts/ci-screenshots/08-desktop-shell-dock.png 20.0
 
-          # Test keyboard input + Escape dismissal on Launcher
-          xdotool type --window "$LAUNCHER_WID" "Term"
-          sleep 0.2
+          # Test keyboard search results, empty state, and Escape dismissal on Launcher
+          xdotool type --window "$LAUNCHER_WID" "pic"
+          sleep 0.25
+          scrot -z artifacts/ci-screenshots/09b-desktop-shell-launcher-search.png
+          test -s artifacts/ci-screenshots/09b-desktop-shell-launcher-search.png
+          xdotool key Control_L+a BackSpace
+          xdotool type --window "$LAUNCHER_WID" "zzzznonexistent"
+          sleep 0.25
+          scrot -z artifacts/ci-screenshots/09c-desktop-shell-launcher-empty.png
+          test -s artifacts/ci-screenshots/09c-desktop-shell-launcher-empty.png
           xdotool key Escape
           sleep 0.2
           if xwininfo -id "$LAUNCHER_WID" < /dev/null 2>/dev/null | grep -q 'Map State: IsViewable'; then
@@ -1099,8 +1227,8 @@ jobs:
             exit 1
           fi
 
-          # Open Quick Settings via topbar Settings button and capture overlay screenshot
-          xdotool mousemove 1814 19 click 1
+          # Open Quick Settings via topbar Controls button and capture overlay screenshot
+          xdotool mousemove 1838 20 click 1
           QS_WID=""
           for _ in $(seq 1 25); do
             QS_WID="$(xdotool search --onlyvisible --name "^Giri Quick Settings$" 2>/dev/null | head -n1 || true)"
@@ -1113,19 +1241,36 @@ jobs:
           sleep 0.3
           scrot -z artifacts/ci-screenshots/10-desktop-shell-quick-settings.png
           test -s artifacts/ci-screenshots/10-desktop-shell-quick-settings.png
-          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/10-desktop-shell-quick-settings.png 1548 50 344 480 8 15.0 artifacts/ci-screenshots/08-desktop-shell-dock.png 20.0
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/10-desktop-shell-quick-settings.png 1548 56 340 508 8 15.0 artifacts/ci-screenshots/08-desktop-shell-dock.png 20.0
           xdotool key Escape
           sleep 0.2
 
-          # Verify EWMH workspace switching via Topbar button "2 Dev" (click around x=205, y=19)
-          xdotool mousemove 205 19 click 1
+          # Open Session Control via topbar Power button, capture coordinated state, and dismiss with Escape
+          xdotool mousemove 1893 20 click 1
+          SESS_WID=""
+          for _ in $(seq 1 25); do
+            SESS_WID="$(xdotool search --onlyvisible --name "^Session Actions$" 2>/dev/null | head -n1 || true)"
+            if [ -n "$SESS_WID" ] && xwininfo -id "$SESS_WID" < /dev/null 2>/dev/null | grep -q 'Map State: IsViewable'; then
+              break
+            fi
+            sleep 0.1
+          done
+          test -n "$SESS_WID"
+          sleep 0.25
+          scrot -z artifacts/ci-screenshots/10b-desktop-shell-session-control.png
+          test -s artifacts/ci-screenshots/10b-desktop-shell-session-control.png
+          xdotool key Escape
+          sleep 0.2
+
+          # Verify EWMH workspace switching via keyboard shortcut (Core/Dev/Game/Media pills removed from Topbar)
+          xdotool key Alt+2
           sleep 0.4
           CUR_DESK="$(xprop -root _NET_CURRENT_DESKTOP | sed -n 's/.*= //p' | tr -d '[:space:]')"
-          echo "EWMH_AFTER_SPACE2_CLICK=${CUR_DESK}" > artifacts/ci-screenshots/giri-space-workspace.txt
+          echo "EWMH_AFTER_ALT2=${CUR_DESK}" > artifacts/ci-screenshots/giri-space-workspace.txt
           test "$CUR_DESK" = "1"
           scrot -z artifacts/ci-screenshots/12-desktop-shell-workspace-2.png
           test -s artifacts/ci-screenshots/12-desktop-shell-workspace-2.png
-          xdotool mousemove 140 19 click 1
+          xdotool key Alt+1
           sleep 0.3
 
           kill "$SHELL_PID"
@@ -1192,6 +1337,7 @@ jobs:
             artifacts/ci-screenshots/xprop-recovery.txt \
             --theme dark --tier auto --inspect-x11
           grep -q '^GIRI_GLASS_COMPOSITOR=true$' artifacts/ci-screenshots/demo-recovery-x11.txt
+          grep -q '^GIRI_GLASS_COMPOSITOR_BACKEND=xrender$' artifacts/ci-screenshots/demo-recovery-x11.txt
           grep -q '^GIRI_GLASS_OPAQUE_FALLBACK=true$' artifacts/ci-screenshots/demo-recovery-x11.txt
           grep -q '^GIRI_GLASS_WINDOW_ARGB=false$' artifacts/ci-screenshots/demo-recovery-x11.txt
           verify_compositor_live "$PICOM_PID"

@@ -256,6 +256,10 @@ class X11WindowTracker:
                     desk_data, _, _ = self._get_prop(dpy, wid, "_NET_WM_DESKTOP", self._XA_CARDINAL, 1)
                     desktop = int(desk_data[0]) if desk_data else 0
 
+                    state_atoms, _, _ = self._get_prop(dpy, wid, "_NET_WM_STATE", self._XA_ATOM, 16)
+                    wstates = [self._atom_name(dpy, a) for a in (state_atoms or []) if a]
+                    minimized = "_NET_WM_STATE_HIDDEN" in wstates
+
                     windows.append(
                         {
                             "wid": wid,
@@ -265,7 +269,9 @@ class X11WindowTracker:
                             "pid": pid,
                             "desktop": desktop,
                             "types": wtypes,
-                            "active": wid == active_wid,
+                            "states": wstates,
+                            "minimized": minimized,
+                            "active": (wid == active_wid) and (not minimized),
                         }
                     )
                 except Exception:
@@ -293,6 +299,18 @@ class X11WindowTracker:
             return True
 
         return bool(self._with_display(_act))
+
+    def minimize_window(self, wid):
+        """Requests the WM to iconify/minimize the specified window (ICCCM WM_CHANGE_STATE)."""
+        if not wid:
+            return False
+
+        def _min(dpy):
+            # IconicState = 3 per ICCCM 4.1.4
+            self._send_root_client_message(dpy, int(wid), "WM_CHANGE_STATE", 3, 0, 0)
+            return True
+
+        return bool(self._with_display(_min))
 
     def close_window(self, wid):
         """Requests graceful window close via EWMH _NET_CLOSE_WINDOW."""

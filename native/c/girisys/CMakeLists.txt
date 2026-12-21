@@ -11,6 +11,7 @@ add_library(girisys STATIC
     src/girisys_dbus.c
     src/girisys_audio.c
     src/girisys_x11.c
+    src/girisys_wm.c
 )
 
 add_library(GiriOS::girisys ALIAS girisys)

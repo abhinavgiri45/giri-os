@@ -22,8 +22,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  build-native-debian12:
+    name: Build Native C17/C++20 Binaries (Debian 12 Bookworm ABI)
+    runs-on: ubuntu-24.04
+    container:
+      image: debian:bookworm
+    steps:
+      - name: Install Debian 12 Native Build Dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git build-essential gcc g++ cmake ninja-build pkg-config \
+            libfmt-dev qt6-base-dev qt6-svg-dev libgtest-dev \
+            libsystemd-dev libpulse-dev libx11-dev libxrandr-dev libxcb1-dev \
+            libvulkan-dev libgl1-mesa-dri
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Build & Stage Native Artifacts (Release, Debian 12 ABI)
+        run: |
+          cmake -S . -B build-iso-native -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DGIRI_BUILD_TESTS=ON \
+            -DGIRI_REQUIRE_GLASS=ON \
+            -DGIRI_REQUIRE_TESTS=ON \
+            -DGIRI_WARNINGS_AS_ERRORS=ON
+          cmake --build build-iso-native --parallel
+          ctest --test-dir build-iso-native --output-on-failure
+          DESTDIR="$PWD/build-native-stage" cmake --install build-iso-native
+      - name: Upload Debian 12 Native Stage Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: giri-native-deb12-stage
+          path: build-native-stage/
+          retention-days: 7
+
   build-iso:
     name: Build Giri OS 0.1 Genesis ISO (Debian 12 Bookworm amd64)
+    needs: build-native-debian12
     runs-on: ubuntu-24.04
     timeout-minutes: 90
 
@@ -98,13 +134,20 @@ jobs:
           mkdir -p releases
           xvfb-run -a python3 tests/test_giri_suite.py
 
+      - name: Download Debian 12 Native Stage Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: giri-native-deb12-stage
+          path: build-native-stage
+
       - name: Compile Giri OS 0.1 Genesis Bootable ISO
         run: |
           echo "[+] Launching Master ISO Build Pipeline..."
           mkdir -p releases
           chmod +x scripts/*.sh scripts/*.py build/live-build/auto/* build/live-build/config/hooks/live/* 2>/dev/null || true
+          chmod +x build-native-stage/usr/bin/* 2>/dev/null || true
           set -o pipefail
-          sudo -E bash ./scripts/build-iso.sh 2>&1 | tee releases/build.log
+          sudo -E env GIRI_NATIVE_STAGE_DIR="$PWD/build-native-stage" bash ./scripts/build-iso.sh 2>&1 | tee releases/build.log
 
       - name: Validate ISO Filesystem & Bootloader
         run: |
@@ -162,8 +205,19 @@ jobs:
           fi
 
           echo "[+] Auditing UEFI Bootloader structures..."
-          if [ -d /mnt/giri_iso_audit/EFI/BOOT ] || [ -f /mnt/giri_iso_audit/boot/grub/grub.cfg ]; then
-            echo "[+] PASSED: UEFI boot structures verified on ISO."
+          if [ -f /mnt/giri_iso_audit/EFI/BOOT/BOOTX64.EFI ] || [ -f /mnt/giri_iso_audit/efi/boot/bootx64.efi ]; then
+            echo "[+] PASSED: UEFI BOOTX64.EFI binary verified on ISO."
+          else
+            echo "[-] CRITICAL AUDIT FAILURE: EFI/BOOT/BOOTX64.EFI is missing from ISO!"
+            sudo umount /mnt/giri_iso_audit || true
+            exit 1
+          fi
+          if [ -f /mnt/giri_iso_audit/boot/grub/grub.cfg ]; then
+            echo "[+] PASSED: /boot/grub/grub.cfg verified on ISO."
+          else
+            echo "[-] CRITICAL AUDIT FAILURE: /boot/grub/grub.cfg is missing from ISO!"
+            sudo umount /mnt/giri_iso_audit || true
+            exit 1
           fi
 
           echo "[+] Auditing Giri Space desktop session and assets in final SquashFS..."
@@ -309,6 +363,7 @@ jobs:
             releases/BUILD-REPORT.md
             releases/build.log
             releases/qemu-boot.log
+            releases/qemu-uefi-boot.log
             releases/BOOT-TEST-STATUS.txt
           retention-days: 30
           if-no-files-found: error

@@ -9,6 +9,13 @@ class QWidget;
 
 namespace giri::glass {
 
+enum class CompositorBackend {
+    None = 0,
+    Unknown = 1,
+    XRender = 2,
+    Glx = 3
+};
+
 class GlassThemeManager final : public QObject {
     Q_OBJECT
 
@@ -27,6 +34,8 @@ public:
     GlassRenderTier hardwareTier() const noexcept { return m_hardwareTier; }
     bool reducedMotion() const noexcept { return m_reducedMotion; }
     bool compositorActive() const noexcept { return m_compositorActive; }
+    CompositorBackend compositorBackend() const noexcept { return m_compositorBackend; }
+    QString compositorBackendName() const;
     bool x11ScreenHasDepth32() const noexcept { return m_screenHasDepth32; }
     const giri_hw_system_profile_t& hardwareProfile() const noexcept { return m_hwProfile; }
 
@@ -59,6 +68,7 @@ private:
     void refreshEnvironmentInternal(const char* sysrootOverride, bool skipVulkanProbe, bool emitSignal);
     void recomputeEffectiveTier();
     bool probeX11ScreenDepth32() const;
+    CompositorBackend probeX11CompositorBackend() const;
 
     ThemeMode m_themeMode{ThemeMode::Dark};
     GlassRenderTier m_hardwareTier{GlassRenderTier::Full};
@@ -69,6 +79,7 @@ private:
     bool m_manualCompositorActive{false};
     bool m_reducedMotion{false};
     bool m_compositorActive{false};
+    CompositorBackend m_compositorBackend{CompositorBackend::None};
     bool m_screenHasDepth32{false};
     giri_hw_system_profile_t m_hwProfile{};
 };

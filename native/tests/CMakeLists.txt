@@ -39,6 +39,47 @@ target_link_libraries(giri_test_girisys
 giri_configure_cxx_target(giri_test_girisys)
 add_test(NAME giri_test_girisys COMMAND giri_test_girisys)
 
+# 2b. C17 libgiriaccounts unit tests
+add_executable(giri_test_giriaccounts
+    test_giriaccounts.cpp
+)
+target_link_libraries(giri_test_giriaccounts
+    PRIVATE
+        GiriOS::giriaccounts
+        GTest::gtest
+        GTest::gtest_main
+)
+giri_configure_cxx_target(giri_test_giriaccounts)
+add_test(NAME giri_test_giriaccounts COMMAND giri_test_giriaccounts)
+
+# 2c. C++20 giri_shell_core unit tests (OverlayCoordinator, DockModel, Personalization, LockLayout)
+add_executable(giri_test_girishell_core
+    test_girishell_core.cpp
+)
+target_link_libraries(giri_test_girishell_core
+    PRIVATE
+        GiriOS::shell_core
+        GiriOS::girisys
+        GTest::gtest
+        GTest::gtest_main
+)
+giri_configure_cxx_target(giri_test_girishell_core)
+add_test(NAME giri_test_girishell_core COMMAND giri_test_girishell_core)
+
+# 2d. C++20 M1.3 subsystem unit tests (FirstBootModel, UpdateClient, QuickSearchModel, NightLightModel)
+add_executable(giri_test_giri_m1_3
+    test_giri_m1_3.cpp
+)
+target_link_libraries(giri_test_giri_m1_3
+    PRIVATE
+        GiriOS::shell_core
+        GiriOS::girisys
+        GTest::gtest
+        GTest::gtest_main
+)
+giri_configure_cxx_target(giri_test_giri_m1_3)
+add_test(NAME giri_test_giri_m1_3 COMMAND giri_test_giri_m1_3)
+
 # 3. C++20 GiriGlassKit tests (only when Qt6 target exists)
 if(TARGET GiriOS::giriglass)
     add_executable(giri_test_giriglass

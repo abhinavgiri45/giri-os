@@ -1,0 +1,295 @@
+/*
+ * Giri OS — Native C++20 / Qt6 Sliding Multi-User Account Switcher
+ *
+ * Security-separated presentation layer powered by GiriOS::giriaccounts
+ * and GiriOS::shell_core (LockLayout easing + PersonalizationConfig).
+ * - Circle-free rounded-square identity badges (zero decorative circles).
+ * - Lock-first switching: invokes `giri-lock` before `loginctl activate`
+ *   or `dm-tool switch-to-user`. Never checks passwords in UI code.
+ */
+
+#include <QApplication>
+#include <QDateTime>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QProcess>
+#include <QPushButton>
+#include <QScreen>
+#include <QStandardPaths>
+#include <QStringList>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QWidget>
+
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "girishell/ConfigStore.hpp"
+#include "girishell/DockModel.hpp"
+#include "girishell/LockLayout.hpp"
+#include "girishell/PersonalizationConfig.hpp"
+
+extern "C" {
+#include "giriaccounts/giriaccounts.h"
+}
+
+namespace {
+
+class AccountSwitcherWindow final : public QWidget {
+public:
+    explicit AccountSwitcherWindow(bool verifyMode = false)
+        : QWidget(nullptr), m_verifyMode(verifyMode) {
+        giri::shell::DockModel unusedDock;
+        giri::shell::ConfigStore store;
+        store.load(m_cfg, unusedDock);
+
+        setWindowTitle(QStringLiteral("Giri Space — Account Switcher"));
+        setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+        setStyleSheet(QStringLiteral("background: #050811; color: #f1f5f9;"));
+
+        if (const QScreen* scr = QGuiApplication::primaryScreen()) {
+            setGeometry(scr->geometry());
+        } else {
+            resize(1280, 720);
+        }
+
+        (void)giri_accounts_discover(nullptr, &m_accounts);
+
+        auto* root = new QVBoxLayout(this);
+        root->setContentsMargins(40, 28, 40, 32);
+
+        auto* brand = new QLabel(QStringLiteral("Giri OS"), this);
+        brand->setStyleSheet(QStringLiteral("font-size: 14px; font-weight: 700;"));
+        root->addWidget(brand, 0, Qt::AlignLeft);
+        root->addStretch(1);
+
+        // Cover view
+        m_coverPanel = new QWidget(this);
+        auto* coverLay = new QVBoxLayout(m_coverPanel);
+        m_clockLabel = new QLabel(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm")), m_coverPanel);
+        m_clockLabel->setStyleSheet(QStringLiteral("font-size: 68px; font-weight: 700;"));
+        m_clockLabel->setAlignment(Qt::AlignCenter);
+        coverLay->addWidget(m_clockLabel);
+
+        m_dateLabel = new QLabel(QDateTime::currentDateTime().toString(QStringLiteral("dddd, MMMM d")), m_coverPanel);
+        m_dateLabel->setStyleSheet(QStringLiteral("font-size: 18px; color: #94a3b8;"));
+        m_dateLabel->setAlignment(Qt::AlignCenter);
+        coverLay->addWidget(m_dateLabel);
+
+        auto* btnEnter = new QPushButton(QStringLiteral("Unlock or Switch Account"), m_coverPanel);
+        btnEnter->setStyleSheet(QStringLiteral(
+            "QPushButton { background: #1a3363; border: 1px solid %1; border-radius: 14px; padding: 10px 24px; font-weight: 700; }"
+            "QPushButton:hover { background: #22427d; }"
+        ).arg(QString::fromStdString(m_cfg.appearance().accentHex)));
+        connect(btnEnter, &QPushButton::clicked, this, [this]() { showAccounts(); });
+        coverLay->addWidget(btnEnter, 0, Qt::AlignCenter);
+        root->addWidget(m_coverPanel);
+
+        // Accounts view
+        m_accountsPanel = new QWidget(this);
+        m_accountsPanel->setStyleSheet(QStringLiteral("background: #0a1122; border: 1px solid #22365c; border-radius: 20px;"));
+        auto* acctLay = new QVBoxLayout(m_accountsPanel);
+        acctLay->setContentsMargins(28, 24, 28, 24);
+
+        auto* hdr = new QLabel(QStringLiteral("Select Account"), m_accountsPanel);
+        hdr->setStyleSheet(QStringLiteral("border: none; font-size: 20px; font-weight: 700;"));
+        acctLay->addWidget(hdr);
+
+        auto* sub = new QLabel(QStringLiteral("Switching locks your current session first. Authentication is enforced by PAM / LightDM."), m_accountsPanel);
+        sub->setStyleSheet(QStringLiteral("border: none; color: #94a3b8; font-size: 12px;"));
+        acctLay->addWidget(sub);
+
+        m_cardsRow = new QHBoxLayout();
+        acctLay->addLayout(m_cardsRow);
+
+        m_statusLabel = new QLabel(m_accountsPanel);
+        m_statusLabel->setStyleSheet(QStringLiteral("border: none; color: #94a3b8;"));
+        acctLay->addWidget(m_statusLabel);
+
+        auto* btnRow = new QHBoxLayout();
+        auto* btnBack = new QPushButton(QStringLiteral("Back"), m_accountsPanel);
+        btnBack->setStyleSheet(QStringLiteral("background: #101a30; border: 1px solid #1e2f52; border-radius: 10px; padding: 8px 18px;"));
+        connect(btnBack, &QPushButton::clicked, this, [this]() { showCover(); });
+        btnRow->addWidget(btnBack);
+        btnRow->addStretch(1);
+
+        m_primaryBtn = new QPushButton(QStringLiteral("Lock & Authenticate (PAM)"), m_accountsPanel);
+        m_primaryBtn->setStyleSheet(QStringLiteral(
+            "background: #1a3363; border: 1px solid %1; border-radius: 10px; padding: 8px 20px; font-weight: 700;"
+        ).arg(QString::fromStdString(m_cfg.appearance().accentHex)));
+        connect(m_primaryBtn, &QPushButton::clicked, this, [this]() { activateSelected(); });
+        btnRow->addWidget(m_primaryBtn);
+        acctLay->addLayout(btnRow);
+
+        m_accountsPanel->hide();
+        root->addWidget(m_accountsPanel);
+        root->addStretch(1);
+
+        renderCards();
+        if (!m_verifyMode) {
+            connect(&m_clockTimer, &QTimer::timeout, this, [this]() {
+                m_clockLabel->setText(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm")));
+                m_dateLabel->setText(QDateTime::currentDateTime().toString(QStringLiteral("dddd, MMMM d")));
+            });
+            m_clockTimer.start(1000);
+        }
+    }
+
+    void showAccounts() {
+        m_showingAccounts = true;
+        m_coverPanel->hide();
+        m_accountsPanel->show();
+    }
+
+    void showCover() {
+        m_showingAccounts = false;
+        m_accountsPanel->hide();
+        m_coverPanel->show();
+    }
+
+    bool showingAccounts() const noexcept { return m_showingAccounts; }
+
+protected:
+    void keyPressEvent(QKeyEvent* ev) override {
+        if (ev->key() == Qt::Key_Escape) {
+            close();
+            return;
+        }
+        if (ev->key() == Qt::Key_Return || ev->key() == Qt::Key_Enter) {
+            if (m_showingAccounts) {
+                activateSelected();
+            } else {
+                showAccounts();
+            }
+            return;
+        }
+        if (m_showingAccounts && m_accounts.count > 0U) {
+            if (ev->key() == Qt::Key_Left && m_selectedIdx > 0U) {
+                --m_selectedIdx;
+                renderCards();
+            } else if (ev->key() == Qt::Key_Right && m_selectedIdx + 1U < m_accounts.count) {
+                ++m_selectedIdx;
+                renderCards();
+            }
+        }
+    }
+
+private:
+    void renderCards() {
+        while (QLayoutItem* item = m_cardsRow->takeAt(0)) {
+            delete item->widget();
+            delete item;
+        }
+        if (!m_accounts.available || m_accounts.count == 0U) {
+            auto* empty = new QLabel(QStringLiteral("No eligible local Linux accounts discovered."), m_accountsPanel);
+            empty->setStyleSheet(QStringLiteral("border: none; color: #94a3b8; padding: 24px;"));
+            m_cardsRow->addWidget(empty);
+            m_primaryBtn->setText(QStringLiteral("Close"));
+            return;
+        }
+        for (std::size_t i = 0; i < m_accounts.count; ++i) {
+            const auto& ent = m_accounts.entries[i];
+            const bool sel = (i == m_selectedIdx);
+            auto* card = new QPushButton(m_accountsPanel);
+            const QString role = ent.is_current ? QStringLiteral("Current session") :
+                                 (ent.locked_known && ent.locked) ? QStringLiteral("Locked") :
+                                 QStringLiteral("Sign in");
+            card->setText(QString::fromUtf8(ent.display_name) + QStringLiteral("\n@") + QString::fromUtf8(ent.username) + QStringLiteral("\n") + role);
+            card->setMinimumSize(148, 128);
+            // Rounded-square card styling — zero circular badges
+            card->setStyleSheet(QStringLiteral(
+                "QPushButton { background: %1; border: 1px solid %2; border-radius: 14px; padding: 12px; font-weight: 600; }"
+            ).arg(sel ? QStringLiteral("#19305c") : QStringLiteral("#101a30"),
+                  sel ? QString::fromStdString(m_cfg.appearance().accentHex) : QStringLiteral("#1e2f52")));
+            connect(card, &QPushButton::clicked, this, [this, i]() {
+                m_selectedIdx = i;
+                renderCards();
+            });
+            m_cardsRow->addWidget(card);
+        }
+        const auto& cur = m_accounts.entries[m_selectedIdx];
+        m_primaryBtn->setText(cur.is_current ? QStringLiteral("Lock & Authenticate (PAM)") : QStringLiteral("Switch to @%1").arg(QString::fromUtf8(cur.username)));
+    }
+
+    void activateSelected() {
+        if (!m_accounts.available || m_accounts.count == 0U) {
+            close();
+            return;
+        }
+        const auto& ent = m_accounts.entries[m_selectedIdx];
+        giri_switch_plan_t plan{};
+        if (giri_accounts_build_switch_plan(&m_accounts, nullptr, 0U, ent.username, &plan) != GIRI_ACCOUNTS_OK) {
+            m_statusLabel->setText(QString::fromUtf8(plan.reason));
+            return;
+        }
+        const QString lockBin = QStandardPaths::findExecutable(QStringLiteral("giri-lock"));
+        if (!lockBin.isEmpty()) {
+            QProcess::startDetached(lockBin, {});
+        }
+        if (plan.action == GIRI_SWITCH_ACTIVATE_SESSION && plan.target_session_id[0] != '\0') {
+            const QString loginctl = QStandardPaths::findExecutable(QStringLiteral("loginctl"));
+            if (!loginctl.isEmpty()) {
+                QProcess::startDetached(loginctl, {QStringLiteral("activate"), QString::fromUtf8(plan.target_session_id)});
+                close();
+                return;
+            }
+        }
+        if (plan.action == GIRI_SWITCH_DM_TOOL_USER) {
+            const QString dmTool = QStandardPaths::findExecutable(QStringLiteral("dm-tool"));
+            if (!dmTool.isEmpty()) {
+                QProcess::startDetached(dmTool, {QStringLiteral("switch-to-user"), QString::fromUtf8(plan.target_username)});
+            } else {
+                m_statusLabel->setText(QStringLiteral("dm-tool not installed; current session lock requested."));
+                return;
+            }
+        }
+        close();
+    }
+
+    bool m_verifyMode{false};
+    bool m_showingAccounts{false};
+    std::size_t m_selectedIdx{0};
+    giri::shell::PersonalizationConfig m_cfg;
+    giri_accounts_list_t m_accounts{};
+    QWidget* m_coverPanel{nullptr};
+    QWidget* m_accountsPanel{nullptr};
+    QHBoxLayout* m_cardsRow{nullptr};
+    QLabel* m_clockLabel{nullptr};
+    QLabel* m_dateLabel{nullptr};
+    QLabel* m_statusLabel{nullptr};
+    QPushButton* m_primaryBtn{nullptr};
+    QTimer m_clockTimer;
+};
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+    bool verify = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--verify") {
+            verify = true;
+            if (std::getenv("QT_QPA_PLATFORM") == nullptr) {
+                qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
+            }
+        }
+    }
+    QApplication app(argc, argv);
+    AccountSwitcherWindow win(verify);
+    if (verify) {
+        win.showAccounts();
+        if (!win.showingAccounts()) {
+            return 1;
+        }
+        win.showCover();
+        if (win.showingAccounts()) {
+            return 1;
+        }
+        std::cout << "GIRI_ACCOUNT_SWITCHER_NATIVE_OK\n";
+        return 0;
+    }
+    win.showFullScreen();
+    return app.exec();
+}

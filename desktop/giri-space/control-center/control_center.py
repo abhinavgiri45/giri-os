@@ -52,6 +52,19 @@ else:
 
 # Import local subsystem modules
 sys.path.insert(0, ROOT_DIR)
+_SHELL_DIR = os.path.join(ROOT_DIR, "desktop", "giri-space", "shell")
+if os.path.isdir(_SHELL_DIR) and _SHELL_DIR not in sys.path:
+    sys.path.insert(0, _SHELL_DIR)
+
+try:
+    import giri_prefs
+except Exception:
+    giri_prefs = None
+
+try:
+    import giri_ui_tokens as ui_tokens
+except Exception:
+    ui_tokens = None
 try:
     import importlib.util
 
@@ -122,6 +135,7 @@ class GiriControlCenter(tk.Toplevel):
             self.hw_profile = self._default_hw_profile()
 
         # Load configurations
+        self.prefs = giri_prefs.PersonalizationManager() if giri_prefs else None
         self.wallpaper_config = self._load_wallpaper_config()
         self.desktop_prefs = self._load_desktop_prefs()
         self.wallpapers_manifest = self._load_wallpapers_manifest()
@@ -712,71 +726,171 @@ class GiriControlCenter(tk.Toplevel):
     # 3. Appearance, Dock & Profiles
     # =========================================================================
     def view_appearance(self):
-        tk.Label(self.content, text="Appearance, Dock & Visual Profiles", font=("Segoe UI", 18, "bold"), fg="#ffffff", bg="#080c1a").pack(anchor="w", pady=(0, 15))
+        tk.Label(self.content, text="Personalization, Glass & Dock Studio", font=("Segoe UI", 17, "bold"), fg="#f1f5f9", bg="#080c1a").pack(anchor="w", pady=(0, 8))
 
-        # Visual profile
-        card_p = tk.Frame(self.content, bg="#0f172a", padx=16, pady=12)
-        card_p.pack(fill="x", pady=6)
-        tk.Label(card_p, text="Rendering Profile Engine:", font=("Segoe UI", 11, "bold"), fg="#ffffff", bg="#0f172a").pack(anchor="w")
+        if self.prefs is not None:
+            self.prefs.begin_preview()
+            app_cfg = self.prefs.appearance
+            desk_cfg = self.prefs.desktop
+        else:
+            app_cfg = {"theme_mode": "dark", "accent_color": "#00d2ff", "surface_style": "glass", "transparency_intensity": 72, "blur_intensity": 55, "corner_radius": "rounded", "reduced_motion": False}
+            desk_cfg = {"dock_size": "standard", "dock_icon_size": 26, "dock_autohide": False, "topbar_compact": False, "clock_format": "24h", "show_seconds": True, "lock_timeout_seconds": 600}
 
-        p_choice = tk.StringVar(value="classic" if "Classic" in self.hw_profile.get("tier", {}).get("profile_name", "") else "modern")
-        tk.Radiobutton(card_p, text="Giri Classic — Lightweight, low RAM (< 450 MB), optimized for Intel HD 2000", variable=p_choice, value="classic", font=("Segoe UI", 9, "bold"), fg="#00d2ff", bg="#0f172a", selectcolor="#16223d").pack(anchor="w", pady=2)
-        tk.Radiobutton(card_p, text="Giri Modern — High fidelity, fluid glassmorphic compositing", variable=p_choice, value="modern", font=("Segoe UI", 9, "bold"), fg="#c2d5ee", bg="#0f172a", selectcolor="#16223d").pack(anchor="w", pady=2)
+        # Theme & Glass Surface card
+        card_g = tk.Frame(self.content, bg="#0d1629", padx=14, pady=10, highlightbackground="#1f3154", highlightthickness=1)
+        card_g.pack(fill="x", pady=4)
+        tk.Label(card_g, text="Theme & System Glass Appearance", font=("Segoe UI", 10, "bold"), fg="#00d2ff", bg="#0d1629").grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 6))
 
-        # Dock Preferences
-        card_d = tk.Frame(self.content, bg="#0f172a", padx=16, pady=12)
-        card_d.pack(fill="x", pady=6)
-        tk.Label(card_d, text="Floating Dock Configuration:", font=("Segoe UI", 11, "bold"), fg="#ffffff", bg="#0f172a").pack(anchor="w", pady=(0, 8))
+        tk.Label(card_g, text="Theme:", font=("Segoe UI", 9), fg="#94a3b8", bg="#0d1629").grid(row=1, column=0, sticky="w", pady=3)
+        self.p_theme_var = tk.StringVar(value=app_cfg.get("theme_mode", "dark"))
+        ttk.Combobox(card_g, textvariable=self.p_theme_var, values=["dark", "light", "auto"], width=10, state="readonly").grid(row=1, column=1, sticky="w", padx=(6, 18), pady=3)
 
-        dock_row = tk.Frame(card_d, bg="#0f172a")
-        dock_row.pack(fill="x")
+        tk.Label(card_g, text="Surface:", font=("Segoe UI", 9), fg="#94a3b8", bg="#0d1629").grid(row=1, column=2, sticky="w", pady=3)
+        self.p_surface_var = tk.StringVar(value=app_cfg.get("surface_style", "glass"))
+        ttk.Combobox(card_g, textvariable=self.p_surface_var, values=["glass", "balanced", "solid"], width=10, state="readonly").grid(row=1, column=3, sticky="w", padx=6, pady=3)
 
-        tk.Label(dock_row, text="Position:", font=("Segoe UI", 9, "bold"), fg="#8ea4c8", bg="#0f172a").pack(side="left")
-        self.dock_pos_var = tk.StringVar(value=self.desktop_prefs.get("dock_position", "bottom"))
-        cb_dp = ttk.Combobox(dock_row, textvariable=self.dock_pos_var, values=["bottom", "left", "right"], width=10, state="readonly")
-        cb_dp.pack(side="left", padx=(4, 16))
+        tk.Label(card_g, text="Corners:", font=("Segoe UI", 9), fg="#94a3b8", bg="#0d1629").grid(row=2, column=0, sticky="w", pady=3)
+        self.p_corner_var = tk.StringVar(value=app_cfg.get("corner_radius", "rounded"))
+        ttk.Combobox(card_g, textvariable=self.p_corner_var, values=["sharp", "rounded", "pill"], width=10, state="readonly").grid(row=2, column=1, sticky="w", padx=(6, 18), pady=3)
 
-        tk.Label(dock_row, text="Icon Size:", font=("Segoe UI", 9, "bold"), fg="#8ea4c8", bg="#0f172a").pack(side="left")
-        self.dock_size_var = tk.StringVar(value=self.desktop_prefs.get("dock_size", "medium"))
-        cb_ds = ttk.Combobox(dock_row, textvariable=self.dock_size_var, values=["small", "medium", "large"], width=10, state="readonly")
-        cb_ds.pack(side="left", padx=(4, 16))
+        self.p_reduced_var = tk.BooleanVar(value=bool(app_cfg.get("reduced_motion", False)))
+        tk.Checkbutton(card_g, text="Reduced Motion (recommended on Intel HD 2000)", variable=self.p_reduced_var, font=("Segoe UI", 9), fg="#cbd5e1", bg="#0d1629", selectcolor="#16223d", activebackground="#0d1629").grid(row=2, column=2, columnspan=2, sticky="w", pady=3)
 
-        self.anim_var = tk.BooleanVar(value=self.desktop_prefs.get("animations_enabled", True))
-        chk_anim = tk.Checkbutton(card_d, text="Enable Desktop Window Animations (Disable on low-spec GPUs)", variable=self.anim_var, font=("Segoe UI", 9), fg="#c2d5ee", bg="#0f172a", selectcolor="#16223d")
-        chk_anim.pack(anchor="w", pady=(8, 4))
+        tk.Label(card_g, text="Transparency (%):", font=("Segoe UI", 9), fg="#94a3b8", bg="#0d1629").grid(row=3, column=0, sticky="w", pady=3)
+        self.p_trans_var = tk.IntVar(value=int(app_cfg.get("transparency_intensity", 72)))
+        tk.Scale(card_g, from_=0, to=100, orient="horizontal", variable=self.p_trans_var, bg="#0d1629", fg="#f1f5f9", troughcolor="#1a2947", highlightthickness=0, length=150).grid(row=3, column=1, sticky="w", padx=(6, 18))
 
-        # Accent colors
-        card_a = tk.Frame(self.content, bg="#0f172a", padx=16, pady=12)
-        card_a.pack(fill="x", pady=6)
-        tk.Label(card_a, text="System Accent Colour:", font=("Segoe UI", 11, "bold"), fg="#ffffff", bg="#0f172a").pack(anchor="w", pady=(0, 6))
+        tk.Label(card_g, text="Blur Intensity (%):", font=("Segoe UI", 9), fg="#94a3b8", bg="#0d1629").grid(row=3, column=2, sticky="w", pady=3)
+        self.p_blur_var = tk.IntVar(value=int(app_cfg.get("blur_intensity", 55)))
+        tk.Scale(card_g, from_=0, to=100, orient="horizontal", variable=self.p_blur_var, bg="#0d1629", fg="#f1f5f9", troughcolor="#1a2947", highlightthickness=0, length=150).grid(row=3, column=3, sticky="w", padx=6)
 
-        accents = [
-            ("Electric Blue", "#00d2ff"),
-            ("Deep Violet", "#7928ca"),
-            ("Emerald Green", "#10b981"),
-            ("Cyber Amber", "#f59e0b"),
-            ("Coral Red", "#ef4444")
-        ]
-        acc_frame = tk.Frame(card_a, bg="#0f172a")
+        # Accent swatches
+        card_a = tk.Frame(self.content, bg="#0d1629", padx=14, pady=9, highlightbackground="#1f3154", highlightthickness=1)
+        card_a.pack(fill="x", pady=4)
+        tk.Label(card_a, text="Accent Color", font=("Segoe UI", 10, "bold"), fg="#00d2ff", bg="#0d1629").pack(anchor="w", pady=(0, 5))
+        acc_frame = tk.Frame(card_a, bg="#0d1629")
         acc_frame.pack(fill="x")
-        for aname, acolor in accents:
-            abtn = tk.Button(acc_frame, text=aname, font=("Segoe UI", 8, "bold"), bg=acolor, fg="#ffffff" if acolor != "#00d2ff" else "#050811", relief="flat", padx=8, pady=3, command=lambda c=acolor: self.set_accent_color(c))
-            abtn.pack(side="left", padx=4)
+        presets = giri_prefs.ACCENT_PRESETS if giri_prefs else [("Giri Cyan", "#00d2ff"), ("Electric Blue", "#2563eb"), ("Emerald", "#22c55e"), ("Amber", "#f59e0b")]
+        for aname, acolor in presets:
+            tk.Button(acc_frame, text=aname, font=("Segoe UI", 8, "bold"), bg=acolor, fg="#050811" if acolor in ("#00d2ff", "#38bdf8", "#f59e0b") else "#ffffff", relief="flat", padx=9, pady=3, command=lambda c=acolor: self.set_accent_color(c)).pack(side="left", padx=4)
 
-        btn_save = tk.Button(self.content, text="Save Appearance Preferences", font=("Segoe UI", 9, "bold"), bg="#0066ff", fg="#ffffff", relief="flat", padx=12, pady=5, command=self.save_appearance_preferences)
-        btn_save.pack(anchor="w", pady=(10, 0))
+        # Dock & Desktop Behaviour card
+        card_d = tk.Frame(self.content, bg="#0d1629", padx=14, pady=10, highlightbackground="#1f3154", highlightthickness=1)
+        card_d.pack(fill="x", pady=4)
+        tk.Label(card_d, text="Floating Dock, Clock & Security Timeout", font=("Segoe UI", 10, "bold"), fg="#00d2ff", bg="#0d1629").grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 6))
+
+        tk.Label(card_d, text="Dock Size:", font=("Segoe UI", 9), fg="#94a3b8", bg="#0d1629").grid(row=1, column=0, sticky="w", pady=3)
+        self.dock_size_var = tk.StringVar(value=desk_cfg.get("dock_size", "standard"))
+        ttk.Combobox(card_d, textvariable=self.dock_size_var, values=["compact", "standard", "large"], width=10, state="readonly").grid(row=1, column=1, sticky="w", padx=(6, 18), pady=3)
+
+        tk.Label(card_d, text="Icon Size (px):", font=("Segoe UI", 9), fg="#94a3b8", bg="#0d1629").grid(row=1, column=2, sticky="w", pady=3)
+        self.p_icon_var = tk.IntVar(value=int(desk_cfg.get("dock_icon_size", 26)))
+        tk.Spinbox(card_d, from_=22, to=34, textvariable=self.p_icon_var, width=6, bg="#101a30", fg="#f1f5f9", relief="flat").grid(row=1, column=3, sticky="w", padx=6, pady=3)
+
+        tk.Label(card_d, text="Clock Format:", font=("Segoe UI", 9), fg="#94a3b8", bg="#0d1629").grid(row=2, column=0, sticky="w", pady=3)
+        self.p_clock_var = tk.StringVar(value=desk_cfg.get("clock_format", "24h"))
+        ttk.Combobox(card_d, textvariable=self.p_clock_var, values=["24h", "12h"], width=10, state="readonly").grid(row=2, column=1, sticky="w", padx=(6, 18), pady=3)
+
+        tk.Label(card_d, text="Lock Timeout (s):", font=("Segoe UI", 9), fg="#94a3b8", bg="#0d1629").grid(row=2, column=2, sticky="w", pady=3)
+        self.p_lock_var = tk.StringVar(value=str(desk_cfg.get("lock_timeout_seconds", 600)))
+        ttk.Combobox(card_d, textvariable=self.p_lock_var, values=["0", "300", "600", "900", "1800"], width=8, state="readonly").grid(row=2, column=3, sticky="w", padx=6, pady=3)
+
+        self.dock_pos_var = tk.StringVar(value="bottom")
+        self.p_autohide_var = tk.BooleanVar(value=bool(desk_cfg.get("dock_autohide", False)))
+        tk.Checkbutton(card_d, text="Auto-hide Dock (when supported)", variable=self.p_autohide_var, font=("Segoe UI", 9), fg="#cbd5e1", bg="#0d1629", selectcolor="#16223d", activebackground="#0d1629").grid(row=3, column=0, columnspan=2, sticky="w", pady=4)
+        self.p_sec_var = tk.BooleanVar(value=bool(desk_cfg.get("show_seconds", True)))
+        tk.Checkbutton(card_d, text="Show seconds in Topbar clock", variable=self.p_sec_var, font=("Segoe UI", 9), fg="#cbd5e1", bg="#0d1629", selectcolor="#16223d", activebackground="#0d1629").grid(row=3, column=2, columnspan=2, sticky="w", pady=4)
+
+        self.anim_var = tk.BooleanVar(value=not bool(app_cfg.get("reduced_motion", False)))
+
+        # Action bar: Preview, Apply, Revert, Restore Defaults, Low-Power, Restore Default Dock
+        bar = tk.Frame(self.content, bg="#080c1a")
+        bar.pack(fill="x", pady=(10, 0))
+        tk.Button(bar, text="Apply & Save", font=("Segoe UI", 9, "bold"), bg="#2563eb", fg="#ffffff", relief="flat", padx=12, pady=5, command=self.save_appearance_preferences).pack(side="left", padx=(0, 6))
+        tk.Button(bar, text="Revert", font=("Segoe UI", 9), bg="#16223d", fg="#e2e8f0", relief="flat", padx=10, pady=5, command=self._revert_personalization).pack(side="left", padx=4)
+        tk.Button(bar, text="Low-Power (HD 2000)", font=("Segoe UI", 9), bg="#16223d", fg="#38bdf8", relief="flat", padx=10, pady=5, command=self._apply_low_power_preset).pack(side="left", padx=4)
+        tk.Button(bar, text="Restore Defaults", font=("Segoe UI", 9), bg="#1e293b", fg="#cbd5e1", relief="flat", padx=10, pady=5, command=self._restore_personalization_defaults).pack(side="left", padx=4)
+        tk.Button(bar, text="Restore Default Dock", font=("Segoe UI", 9), bg="#1e293b", fg="#cbd5e1", relief="flat", padx=10, pady=5, command=self._restore_default_dock).pack(side="right")
+
+        tk.Label(
+            self.content,
+            text="Note: Live background blur requires GLX compositor support; unsupported systems honestly use SolidFallback/XRender.",
+            font=("Segoe UI", 8),
+            fg="#64748b",
+            bg="#080c1a",
+        ).pack(anchor="w", pady=(8, 0))
+
+    def _collect_prefs_into_manager(self):
+        if self.prefs is None:
+            return
+        self.prefs.appearance.update({
+            "theme_mode": self.p_theme_var.get(),
+            "surface_style": self.p_surface_var.get(),
+            "corner_radius": self.p_corner_var.get(),
+            "transparency_intensity": self.p_trans_var.get(),
+            "blur_intensity": self.p_blur_var.get(),
+            "reduced_motion": bool(self.p_reduced_var.get()),
+        })
+        self.prefs.desktop.update({
+            "dock_size": self.dock_size_var.get(),
+            "dock_icon_size": self.p_icon_var.get(),
+            "dock_autohide": bool(self.p_autohide_var.get()),
+            "clock_format": self.p_clock_var.get(),
+            "show_seconds": bool(self.p_sec_var.get()),
+            "lock_timeout_seconds": int(self.p_lock_var.get() or 600),
+        })
+
+    def _notify_shell_live(self):
+        if self.parent and hasattr(self.parent, "apply_personalization_live"):
+            if getattr(self.parent, "prefs", None) is not None and self.prefs is not None:
+                self.parent.prefs.load_all()
+            self.parent.apply_personalization_live()
+
+    def _revert_personalization(self):
+        if self.prefs is not None and self.prefs.revert_preview():
+            self.switch_tab("Appearance & Dock", self.view_appearance)
+
+    def _apply_low_power_preset(self):
+        if self.prefs is not None:
+            self.prefs.apply_low_power_preset()
+            self._notify_shell_live()
+            self.switch_tab("Appearance & Dock", self.view_appearance)
+
+    def _restore_personalization_defaults(self):
+        if self.prefs is not None:
+            self.prefs.restore_defaults()
+            self._notify_shell_live()
+            self.switch_tab("Appearance & Dock", self.view_appearance)
+
+    def _restore_default_dock(self):
+        if self.prefs is not None:
+            self.prefs.restore_default_dock(persist=True)
+            if self.parent and hasattr(self.parent, "restore_default_dock"):
+                self.parent.restore_default_dock()
+        if not self.non_interactive:
+            messagebox.showinfo("Dock Restored", "Default Giri OS Dock pins have been restored.")
 
     def set_accent_color(self, hex_color):
         self.desktop_prefs["accent_color"] = hex_color
+        if self.prefs is not None:
+            self.prefs.appearance["accent_color"] = hex_color
+            self.prefs.save_all()
         self._save_desktop_prefs()
-        messagebox.showinfo("Accent Colour", f"System accent colour updated to {hex_color}.")
+        self._notify_shell_live()
+        if not self.non_interactive:
+            messagebox.showinfo("Accent Colour", f"System accent colour updated to {hex_color}.")
 
     def save_appearance_preferences(self):
+        if self.prefs is not None:
+            self._collect_prefs_into_manager()
+            self.prefs.save_all()
         self.desktop_prefs["dock_position"] = self.dock_pos_var.get()
         self.desktop_prefs["dock_size"] = self.dock_size_var.get()
-        self.desktop_prefs["animations_enabled"] = self.anim_var.get()
+        self.desktop_prefs["animations_enabled"] = not bool(getattr(self, "p_reduced_var", self.anim_var).get())
         self._save_desktop_prefs()
-        messagebox.showinfo("Appearance Saved", "Desktop and dock preferences saved successfully.")
+        self._notify_shell_live()
+        if not self.non_interactive:
+            messagebox.showinfo("Personalization Saved", "Appearance, glass, and Dock preferences saved.")
 
     # =========================================================================
     # 4. Hardware & System Specifications

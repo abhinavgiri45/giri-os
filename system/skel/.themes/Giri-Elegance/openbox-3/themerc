@@ -6,26 +6,26 @@
 
 # Window Geometry & Borders
 border.width: 1
-padding.width: 6
-padding.height: 5
+padding.width: 8
+padding.height: 6
 window.client.padding.width: 0
 window.client.padding.height: 0
 window.handle.width: 0
 
 window.active.border.color: #2563EB
-window.inactive.border.color: #1E293B
+window.inactive.border.color: #1E2F52
 menu.border.width: 1
-menu.border.color: #1E293B
+menu.border.color: #22365C
 
 # Titlebar Surfaces
 window.active.title.bg: flat solid
-window.active.title.bg.color: #0B0F19
+window.active.title.bg.color: #080D1A
 window.inactive.title.bg: flat solid
-window.inactive.title.bg.color: #060913
+window.inactive.title.bg.color: #050811
 
 # Window Title Labels
 window.active.label.bg: parentrelative
-window.active.label.text.color: #F8FAFC
+window.active.label.text.color: #F1F5F9
 window.inactive.label.bg: parentrelative
 window.inactive.label.text.color: #94A3B8
 
@@ -33,8 +33,8 @@ window.inactive.label.text.color: #94A3B8
 window.active.button.unpressed.bg: parentrelative
 window.active.button.unpressed.image.color: #94A3B8
 window.active.button.hover.bg: flat solid
-window.active.button.hover.bg.color: #182338
-window.active.button.hover.image.color: #06B6D4
+window.active.button.hover.bg.color: #19294D
+window.active.button.hover.image.color: #00D2FF
 window.active.button.pressed.bg: flat solid
 window.active.button.pressed.bg.color: #2563EB
 window.active.button.pressed.image.color: #FFFFFF
@@ -48,16 +48,16 @@ window.inactive.button.pressed.image.color: #FFFFFF
 
 # Openbox Desktop & Root Menus (Aligned with Giri Glass Level 2/3)
 menu.title.bg: flat solid
-menu.title.bg.color: #0E1424
-menu.title.text.color: #06B6D4
+menu.title.bg.color: #0A1122
+menu.title.text.color: #00D2FF
 menu.title.text.justify: Center
 menu.items.bg: flat solid
-menu.items.bg.color: #0B0F19
+menu.items.bg.color: #080D1A
 menu.items.text.color: #CBD5E1
 menu.items.active.bg: flat solid
-menu.items.active.bg.color: #1D3461
-menu.items.active.text.color: #F8FAFC
-menu.separator.color: #1E293B
+menu.items.active.bg.color: #19305C
+menu.items.active.text.color: #F1F5F9
+menu.separator.color: #1A2947
 menu.separator.width: 1
 menu.separator.padding.width: 2
 menu.separator.padding.height: 3

@@ -348,15 +348,17 @@ class TestGraphicsAndBootStabilization(unittest.TestCase):
             self.assertIsNot(surfaces["quick_settings"]["window"], surfaces["desktop"]["window"])
 
             # Verify resolution adaptation cleanly keeps Dock centered & floating
+            # and Launcher centered horizontally directly above the Floating Dock (never top-left 0,0)
             app._query_screen_size = lambda: (1920, 1080)
-            self.assertEqual(app._topbar_geometry(), (1920, 38, 0, 0))
-            self.assertEqual(app._dock_geometry(), (460, 58, 730, 1008))
-            self.assertEqual(app._launcher_geometry(), (420, 520, 8, 42))
-            self.assertEqual(app._qs_geometry(), (360, 500, 1540, 42))
+            self.assertEqual(app._topbar_geometry(), (1920, 40, 0, 0))
+            self.assertEqual(app._dock_geometry(), (508, 64, 706, 1002))
+            self.assertEqual(app._launcher_geometry(), (640, 460, 640, 528))
+            self.assertEqual(app._qs_geometry(), (364, 532, 1536, 44))
 
             app._query_screen_size = lambda: (800, 600)
-            self.assertEqual(app._topbar_geometry(), (800, 38, 0, 0))
-            self.assertEqual(app._dock_geometry(), (460, 58, 170, 528))
+            self.assertEqual(app._topbar_geometry(), (800, 40, 0, 0))
+            self.assertEqual(app._dock_geometry(), (508, 64, 146, 522))
+            self.assertEqual(app._launcher_geometry(), (640, 456, 80, 52))
             app.sync_layout_to_screen()
 
             # Verify Launcher search filtering & clean open/close transitions
@@ -427,9 +429,9 @@ class TestGraphicsAndBootStabilization(unittest.TestCase):
         self.assertIn(("del", 2001, "_NET_WM_STRUT_PARTIAL"), calls)
 
         calls.clear()
-        helper.apply_role(fw, "topbar", top_strut_h=38, screen_w=1920)
+        helper.apply_role(fw, "topbar", top_strut_h=40, screen_w=1920)
         self.assertIn(("atom", 2001, "_NET_WM_WINDOW_TYPE", ["_NET_WM_WINDOW_TYPE_DOCK"]), calls)
-        self.assertIn(("card", 2001, "_NET_WM_STRUT_PARTIAL", [0, 0, 38, 0, 0, 0, 0, 0, 0, 1919, 0, 0]), calls)
+        self.assertIn(("card", 2001, "_NET_WM_STRUT_PARTIAL", [0, 0, 40, 0, 0, 0, 0, 0, 0, 1919, 0, 0]), calls)
 
         calls.clear()
         helper.apply_role(fw, "dock", screen_w=1920)

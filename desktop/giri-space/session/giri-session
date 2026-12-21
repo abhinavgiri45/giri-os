@@ -40,7 +40,20 @@ mkdir -p "$LOG_DIR"
 SESSION_LOG="$LOG_DIR/session.log"
 PICOM_LOG="$LOG_DIR/picom.log"
 PICOM_PID=""
+PICOM_BACKEND="none"
 OB_PID=""
+
+set_compositor_backend_prop() {
+    backend_val="$1"
+    PICOM_BACKEND="$backend_val"
+    if [ -n "${DISPLAY:-}" ] && command -v xprop >/dev/null 2>&1; then
+        if [ "$backend_val" = "none" ]; then
+            xprop -root -remove _GIRI_COMPOSITOR_BACKEND >/dev/null 2>&1 || true
+        else
+            xprop -root -f _GIRI_COMPOSITOR_BACKEND 8s -set _GIRI_COMPOSITOR_BACKEND "$backend_val" >/dev/null 2>&1 || true
+        fi
+    fi
+}
 DUNST_PID=""
 POLKIT_PID=""
 NM_PID=""
@@ -288,7 +301,12 @@ try_start_picom() {
     PICOM_PID=$!
 
     if wait_for_cm_selection "$PICOM_PID"; then
-        log_session "Compositor started ($mode_label, pid=$PICOM_PID, conf=$conf_path)."
+        case "$mode_label" in
+            glx-*) set_compositor_backend_prop "glx" ;;
+            xrender-*) set_compositor_backend_prop "xrender" ;;
+            *) set_compositor_backend_prop "unknown" ;;
+        esac
+        log_session "Compositor started ($mode_label, backend=$PICOM_BACKEND, pid=$PICOM_PID, conf=$conf_path)."
         return 0
     fi
 
@@ -345,6 +363,7 @@ start_session_compositor() {
         return 0
     fi
 
+    set_compositor_backend_prop "none"
     log_session "WARNING: Compositor unavailable after fallback; continuing uncomposited for desktop availability."
     return 0
 }
@@ -355,6 +374,9 @@ if [ "${GIRI_SESSION_COMPOSITOR_ONLY:-0}" = "1" ]; then
     start_session_compositor
     if [ -n "$PICOM_PID" ]; then
         printf 'GIRI_SESSION_PICOM_PID=%s\n' "$PICOM_PID"
+        printf 'GIRI_SESSION_BACKEND=%s\n' "$PICOM_BACKEND"
+    else
+        printf 'GIRI_SESSION_BACKEND=none\n'
     fi
     exit 0
 fi
@@ -433,7 +455,21 @@ fi
 
 log_session "Giri Space shell starting (profile: $PROFILE, tier: $SHELL_TIER)..."
 
-# Locate shell script
+# Prefer native C++20/Qt6 Giri Space shell when installed; retain Python/Tkinter as controlled fallback
+if command -v giri-space-native >/dev/null 2>&1 && [ "${GIRI_FORCE_PYTHON_SHELL:-0}" != "1" ]; then
+    log_session "Launching native C++20/Qt6 Giri Space shell (giri-space-native)..."
+    giri-space-native >> "$SESSION_LOG" 2>&1
+    SHELL_EXIT=$?
+    if [ "$SHELL_EXIT" -eq 0 ]; then
+        log_session "Native Giri Space session exited cleanly."
+        set_compositor_backend_prop "none"
+        cleanup_session_daemons
+        exit 0
+    fi
+    log_session "WARNING: giri-space-native exited with code $SHELL_EXIT; falling back to transitional Python shell."
+fi
+
+# Locate shell script (transitional fallback)
 SHELL_SCRIPT=""
 if [ -f /usr/share/giri-space/shell/giri_space.py ]; then
     SHELL_SCRIPT="/usr/share/giri-space/shell/giri_space.py"
@@ -460,6 +496,7 @@ if [ -n "$SHELL_SCRIPT" ]; then
     # If exit code is 0, user intentionally exited/logged out
     if [ "$SHELL_EXIT" -eq 0 ]; then
         log_session "Giri Space session exited cleanly."
+        set_compositor_backend_prop "none"
         cleanup_session_daemons
         exit 0
     fi

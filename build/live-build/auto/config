@@ -33,6 +33,6 @@ lb config noauto \
     --keyring-packages debian-archive-keyring \
     --apt-indices false \
     --apt-recommends true \
-    --security false \
+    --security true \
     --win32-loader false \
     "${@}"

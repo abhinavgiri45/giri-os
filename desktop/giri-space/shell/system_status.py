@@ -163,8 +163,30 @@ def get_battery_status():
     return {"available": False, "percent": None, "status": "unavailable"}
 
 
+def _probe_cellular_generation():
+    """Reads genuine cellular radio generation via ModemManager (mmcli). Never guesses 5G."""
+    if not shutil.which("mmcli"):
+        return None
+    ok, out, _ = _run_cmd(["mmcli", "-m", "any"], timeout=1.0)
+    if not ok or not out:
+        return None
+    m = re.search(r"access tech\s*:\s*([^\n]+)", out, flags=re.IGNORECASE)
+    if not m:
+        return None
+    tech = m.group(1).strip().lower()
+    if "5gnr" in tech or re.search(r"\b5g\b", tech):
+        return "5G"
+    if "lte" in tech or "4g" in tech:
+        return "4G"
+    if any(tok in tech for tok in ("umts", "hspa", "hsdpa", "hsupa", "3g", "evdo")):
+        return "3G"
+    if any(tok in tech for tok in ("gsm", "edge", "gprs", "2g", "cdma")):
+        return "2G"
+    return None
+
+
 def get_network_status():
-    """Queries NetworkManager via nmcli. Returns honest dict without fabricated state."""
+    """Queries NetworkManager via nmcli. Returns honest dict without fabricated state or fake 5G."""
     if not shutil.which("nmcli"):
         return {
             "available": False,
@@ -172,6 +194,7 @@ def get_network_status():
             "kind": "unavailable",
             "name": "Unavailable",
             "wifi_enabled": None,
+            "generation": None,
         }
     ok_r, out_r, _ = _run_cmd(["nmcli", "radio", "wifi"])
     wifi_enabled = None
@@ -190,20 +213,26 @@ def get_network_status():
             "kind": "unavailable",
             "name": "Unavailable",
             "wifi_enabled": wifi_enabled,
+            "generation": None,
         }
 
     for line in out_d.splitlines():
         parts = line.split(":", 2)
         if len(parts) < 3:
             continue
-        dev_type, state, conn = parts[0].strip(), parts[1].strip().lower(), parts[2].strip()
+        dev_type, state, conn = parts[0].strip().lower(), parts[1].strip().lower(), parts[2].strip()
         if state == "connected":
+            # Only cellular connections may query/report cellular generation (never treat Wi-Fi "5G" SSID as 5G).
+            is_cell = dev_type in ("gsm", "cdma", "wwan", "cellular")
+            norm_kind = "cellular" if is_cell else (dev_type or "network")
+            generation = _probe_cellular_generation() if is_cell else None
             return {
                 "available": True,
                 "connected": True,
-                "kind": dev_type or "network",
-                "name": conn or dev_type,
+                "kind": norm_kind,
+                "name": conn or norm_kind,
                 "wifi_enabled": wifi_enabled,
+                "generation": generation,
             }
 
     return {
@@ -212,6 +241,7 @@ def get_network_status():
         "kind": "disconnected",
         "name": "Disconnected",
         "wifi_enabled": wifi_enabled,
+        "generation": None,
     }
 
 
@@ -225,7 +255,7 @@ def set_wifi_enabled(enabled):
 
 
 def get_audio_status():
-    """Queries default sink volume/mute via wpctl (PipeWire) or pactl fallback."""
+    """Queries default sink volume/mute via wpctl (PipeWire), pactl (PulseAudio), or amixer (ALSA)."""
     if shutil.which("wpctl"):
         ok, out, _ = _run_cmd(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])
         if ok and "Volume:" in out:
@@ -244,6 +274,15 @@ def get_audio_status():
                 vol = int(m.group(1))
                 muted = ok_m and ("yes" in out_m.lower())
                 return {"available": True, "backend": "pactl", "volume": max(0, min(150, vol)), "muted": muted}
+
+    if shutil.which("amixer"):
+        ok_a, out_a, _ = _run_cmd(["amixer", "sget", "Master"])
+        if ok_a and out_a:
+            m = re.search(r"\[(\d{1,3})%\]", out_a)
+            if m:
+                vol = int(m.group(1))
+                muted = "[off]" in out_a.lower()
+                return {"available": True, "backend": "amixer", "volume": max(0, min(100, vol)), "muted": muted}
 
     return {"available": False, "backend": None, "volume": None, "muted": None}
 
@@ -344,6 +383,53 @@ def get_dnd_status():
     return {"available": True, "paused": out.strip().lower() == "true"}
 
 
+def get_notification_status():
+    """
+    Queries real Dunst notification queue state via dunstctl without fabricating counts.
+    Only truly queued/waiting notifications count as unread (history is reported separately).
+    """
+    if not shutil.which("dunstctl"):
+        return {"available": False, "paused": None, "displayed": 0, "waiting": 0, "unread": 0, "history": 0}
+    ok_p, out_p, _ = _run_cmd(["dunstctl", "is-paused"])
+    if not ok_p:
+        return {"available": False, "paused": None, "displayed": 0, "waiting": 0, "unread": 0, "history": 0}
+    paused = out_p.strip().lower() == "true"
+
+    def _read_count(kind):
+        ok_c, out_c, _ = _run_cmd(["dunstctl", "count", kind])
+        if ok_c and out_c.strip().isdigit():
+            return int(out_c.strip())
+        return 0
+
+    displayed = _read_count("displayed")
+    waiting = _read_count("waiting")
+    history = _read_count("history")
+    return {
+        "available": True,
+        "paused": paused,
+        "displayed": displayed,
+        "waiting": waiting,
+        "unread": waiting,
+        "history": history,
+    }
+
+
+def pop_notification_history():
+    """Reopens the most recent notification via dunstctl history-pop."""
+    if not shutil.which("dunstctl"):
+        return False, "dunstctl unavailable"
+    ok, _, err = _run_cmd(["dunstctl", "history-pop"])
+    return ok, ("Opened notification" if ok else (err or "Failed"))
+
+
+def clear_notification_history():
+    """Clears notification history via dunstctl history-clear."""
+    if not shutil.which("dunstctl"):
+        return False, "dunstctl unavailable"
+    ok, _, err = _run_cmd(["dunstctl", "history-clear"])
+    return ok, ("Cleared notifications" if ok else (err or "Failed"))
+
+
 def set_dnd_enabled(paused):
     """Sets Dunst Do Not Disturb pause state via dunstctl."""
     if not shutil.which("dunstctl"):
@@ -439,6 +525,7 @@ def parse_desktop_file(path, check_executable=True):
         return None
 
     return {
+        "desktop_id": os.path.splitext(os.path.basename(path))[0].lower(),
         "name": name,
         "comment": fields.get("Comment", "").strip() or "Installed Application",
         "category": _map_category(fields.get("Categories", "")),

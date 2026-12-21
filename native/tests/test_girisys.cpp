@@ -171,3 +171,29 @@ TEST(GiriSysTest, SysfsBatteryAndBacklightTruncateOversizedNamesSafely) {
     EXPECT_EQ(bl.percent, 60U);
     EXPECT_EQ(std::strlen(bl.controller), 63U);
 }
+
+TEST(GiriSysTest, ClassifiesWindowLifecycleStrictlyAndHandlesHiddenOverActive) {
+    EXPECT_EQ(giri_sys_classify_app_state(nullptr, 0U), GIRI_WIN_CLOSED);
+
+    giri_sys_window_info_t running[1]{};
+    running[0].wid = 1ULL;
+    EXPECT_EQ(giri_sys_classify_app_state(running, 1U), GIRI_WIN_RUNNING);
+
+    giri_sys_window_info_t active[1]{};
+    active[0].wid = 2ULL;
+    active[0].active = true;
+    EXPECT_EQ(giri_sys_classify_app_state(active, 1U), GIRI_WIN_ACTIVE);
+
+    giri_sys_window_info_t staleHidden[1]{};
+    staleHidden[0].wid = 3ULL;
+    staleHidden[0].active = true;
+    staleHidden[0].minimized = true;
+    EXPECT_EQ(giri_sys_classify_app_state(staleHidden, 1U), GIRI_WIN_MINIMIZED);
+
+    giri_sys_window_info_t mixed[2]{};
+    mixed[0].wid = 4ULL;
+    mixed[0].minimized = true;
+    mixed[1].wid = 5ULL;
+    mixed[1].active = true;
+    EXPECT_EQ(giri_sys_classify_app_state(mixed, 2U), GIRI_WIN_ACTIVE);
+}

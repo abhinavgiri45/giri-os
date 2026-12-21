@@ -1,0 +1,201 @@
+#include <gtest/gtest.h>
+
+#include "girishell/FirstBootModel.hpp"
+#include "girishell/NightLightModel.hpp"
+#include "girishell/QuickSearchModel.hpp"
+#include "girishell/UpdateClient.hpp"
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+fs::path makeTempDir(const std::string& name) {
+    fs::path dir = fs::temp_directory_path() / ("giri_m1_3_test_" + name);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    return dir;
+}
+
+TEST(FirstBootModelTest, StepsAndDuplicateAccountSkip) {
+    girishell::FirstBootConfig cfg;
+    EXPECT_EQ(girishell::FirstBootModel::stepCount(), 11u);
+    auto all = girishell::FirstBootModel::activeSteps(cfg);
+    EXPECT_EQ(all.size(), 11u);
+
+    cfg.accountAlreadyProvisioned = true;
+    auto skipped = girishell::FirstBootModel::activeSteps(cfg);
+    EXPECT_EQ(skipped.size(), 10u);
+    for (auto s : skipped) {
+        EXPECT_NE(s, girishell::FirstBootStep::UserSetup);
+    }
+}
+
+TEST(FirstBootModelTest, LiveSessionDetectionAndSafety) {
+    EXPECT_TRUE(girishell::FirstBootModel::isLiveSessionFromPaths("", true, false));
+    EXPECT_TRUE(girishell::FirstBootModel::isLiveSessionFromPaths("", false, true));
+    EXPECT_TRUE(girishell::FirstBootModel::isLiveSessionFromPaths("BOOT_IMAGE=/live/vmlinuz boot=live quiet", false, false));
+    EXPECT_FALSE(girishell::FirstBootModel::isLiveSessionFromPaths("root=/dev/sda2 quiet splash", false, false));
+
+    fs::path dir = makeTempDir("fb_flags");
+    std::string uFlag = (dir / "user-done").string();
+    std::string sFlag = (dir / "sys-done").string();
+    EXPECT_TRUE(girishell::FirstBootModel::writeCompletionFlag(uFlag, sFlag, true));
+    EXPECT_TRUE(fs::exists(uFlag));
+    EXPECT_FALSE(fs::exists(sFlag));
+
+    EXPECT_TRUE(girishell::FirstBootModel::writeCompletionFlag(uFlag, sFlag, false));
+    EXPECT_TRUE(fs::exists(sFlag));
+    fs::remove_all(dir);
+}
+
+TEST(FirstBootModelTest, ValidationAndAtomicPersistence) {
+    girishell::FirstBootConfig cfg;
+    cfg.username = "abhinav_01";
+    EXPECT_TRUE(girishell::FirstBootModel::validate(cfg).ok);
+
+    cfg.username = "Root;rm -rf /";
+    EXPECT_FALSE(girishell::FirstBootModel::validate(cfg).ok);
+
+    cfg.username = "abhinav";
+    cfg.themeMode = "neon";
+    EXPECT_FALSE(girishell::FirstBootModel::validate(cfg).ok);
+
+    cfg.themeMode = "light";
+    cfg.desktopProfile = "classic";
+    cfg.privacyTelemetry = false;
+    cfg.lastCompletedStep = 5;
+
+    fs::path dir = makeTempDir("fb_persist");
+    std::string path = (dir / "user-setup.json").string();
+    EXPECT_TRUE(girishell::FirstBootModel::saveToFileAtomic(path, cfg));
+
+    girishell::FirstBootConfig loaded;
+    EXPECT_TRUE(girishell::FirstBootModel::loadFromFile(path, loaded));
+    EXPECT_EQ(loaded.themeMode, "light");
+    EXPECT_EQ(loaded.desktopProfile, "classic");
+    EXPECT_EQ(loaded.lastCompletedStep, 5);
+    EXPECT_FALSE(loaded.privacyTelemetry);
+
+    std::string corruptPath = (dir / "corrupt.json").string();
+    {
+        std::ofstream ofs(corruptPath);
+        ofs << "not valid json";
+    }
+    EXPECT_FALSE(girishell::FirstBootModel::loadFromFile(corruptPath, loaded));
+    fs::remove_all(dir);
+}
+
+TEST(UpdateClientTest, SourcesKeyringsSecurityAndLock) {
+    fs::path dir = makeTempDir("update");
+    fs::create_directories(dir / "etc" / "apt" / "sources.list.d");
+    fs::create_directories(dir / "usr" / "share" / "keyrings");
+    fs::create_directories(dir / "var" / "run");
+    {
+        std::ofstream ofs(dir / "etc" / "os-release");
+        ofs << "NAME=\"Giri OS\"\nVERSION=\"0.2 Beta\"\nID=girios\nDEBIAN_CODENAME=bookworm\n";
+    }
+    {
+        std::ofstream ofs(dir / "etc" / "apt" / "sources.list");
+        ofs << "deb http://deb.debian.org/debian bookworm main\n";
+    }
+    {
+        std::ofstream ofs(dir / "usr" / "share" / "keyrings" / "debian-archive-keyring.gpg");
+        ofs << "dummy-keyring-bytes";
+    }
+    {
+        std::ofstream ofs(dir / "var" / "run" / "reboot-required");
+        ofs << "*** System restart required ***\n";
+    }
+
+    girishell::UpdateClient client(dir.string(), (dir / "history.json").string());
+    auto os = client.readOsRelease();
+    EXPECT_EQ(os.id, "girios");
+    EXPECT_EQ(os.debianCodename, "bookworm");
+
+    auto src = client.inspectAptSources();
+    EXPECT_TRUE(src.officialDebianActive);
+    EXPECT_FALSE(src.customGiriActive);
+    EXPECT_EQ(src.sources.size(), 1u);
+
+    auto keys = client.inspectKeyrings();
+    EXPECT_EQ(keys.size(), 1u);
+    EXPECT_TRUE(client.isRebootRequired());
+
+    EXPECT_TRUE(girishell::UpdateClient::areAptArgsSafe({"-s", "upgrade"}));
+    EXPECT_FALSE(girishell::UpdateClient::areAptArgsSafe({"--allow-unauthenticated", "upgrade"}));
+    EXPECT_FALSE(girishell::UpdateClient::areAptArgsSafe({"-o", "Acquire::AllowInsecureRepositories=true"}));
+    EXPECT_FALSE(girishell::UpdateClient::areAptArgsSafe({"upgrade;id"}));
+    EXPECT_EQ(girishell::UpdateClient::countUpgradableLines("Inst foo [1] (2 Debian)\nConf foo\nInst bar\n"), 2);
+
+    std::string lockFile = (dir / "update.lock").string();
+    girishell::UpdateOperationLock lock1(lockFile);
+    girishell::UpdateOperationLock lock2(lockFile);
+    EXPECT_TRUE(lock1.acquire());
+    EXPECT_FALSE(lock2.acquire());
+    lock1.release();
+    EXPECT_TRUE(lock2.acquire());
+    lock2.release();
+
+    girishell::UpdateHistory hist;
+    hist.lastCheckedUtc = "2026-12-21T02:30:00Z";
+    hist.lastResult = "dry_run_ok";
+    hist.upgradableCount = 3;
+    EXPECT_TRUE(client.saveHistoryAtomic(hist));
+    auto loadedHist = client.loadHistory();
+    EXPECT_EQ(loadedHist.lastResult, "dry_run_ok");
+    EXPECT_EQ(loadedHist.upgradableCount, 3);
+
+    fs::remove_all(dir);
+}
+
+TEST(QuickSearchModelTest, SafeCalculatorAndRanking) {
+    EXPECT_EQ(girishell::SafeCalculator::formatResult("2 + 3 * 4"), "= 14");
+    EXPECT_EQ(girishell::SafeCalculator::formatResult("sqrt(144) + 2^3"), "= 20");
+    EXPECT_EQ(girishell::SafeCalculator::formatResult("abs(-7.5)"), "= 7.5");
+    EXPECT_TRUE(girishell::SafeCalculator::formatResult("1 / 0").empty());
+    EXPECT_TRUE(girishell::SafeCalculator::formatResult("2^9999").empty());
+    EXPECT_TRUE(girishell::SafeCalculator::formatResult("__import__('os')").empty());
+
+    std::vector<girishell::SearchResult> apps = {
+        {girishell::SearchResultKind::Application, "Thunar Files", "File Manager", "thunar.desktop", {"thunar"}}
+    };
+    auto res = girishell::QuickSearchModel::query("2+2", apps);
+    ASSERT_FALSE(res.empty());
+    EXPECT_EQ(res[0].kind, girishell::SearchResultKind::Calculator);
+    EXPECT_EQ(res[0].title, "= 4");
+
+    auto filtered = girishell::QuickSearchModel::query("thunar", apps);
+    ASSERT_FALSE(filtered.empty());
+    EXPECT_EQ(filtered[0].title, "Thunar Files");
+}
+
+TEST(NightLightModelTest, PresetsToggleAndPersistence) {
+    girishell::NightLightConfig cfg;
+    EXPECT_TRUE(girishell::NightLightModel::isValidGamma("1.0:0.78:0.60"));
+    EXPECT_FALSE(girishell::NightLightModel::isValidGamma("1.0:9.9:0.60"));
+    EXPECT_FALSE(girishell::NightLightModel::isValidGamma("bad"));
+
+    EXPECT_EQ(girishell::NightLightModel::toggle(cfg), "Warm Night");
+    EXPECT_TRUE(cfg.enabled);
+    EXPECT_EQ(cfg.currentPreset, "warm");
+    EXPECT_EQ(girishell::NightLightModel::toggle(cfg), "Daylight");
+    EXPECT_FALSE(cfg.enabled);
+    EXPECT_FALSE(girishell::NightLightModel::applyPreset(cfg, "nonexistent"));
+
+    fs::path dir = makeTempDir("nightlight");
+    std::string path = (dir / "nightlight.json").string();
+    EXPECT_TRUE(girishell::NightLightModel::applyPreset(cfg, "bedtime"));
+    EXPECT_TRUE(girishell::NightLightModel::saveConfigAtomic(path, cfg));
+    girishell::NightLightConfig loaded;
+    EXPECT_TRUE(girishell::NightLightModel::loadConfig(path, loaded));
+    EXPECT_TRUE(loaded.enabled);
+    EXPECT_EQ(loaded.currentPreset, "bedtime");
+    fs::remove_all(dir);
+}
+
+} // namespace

@@ -82,8 +82,32 @@ if [ -f /usr/bin/giri-display-setup ]; then
     chmod 0755 /usr/bin/giri-display-setup
 fi
 
+if [ -f /usr/share/giri-space/session/giri-lock ]; then
+    chmod 0755 /usr/share/giri-space/session/giri-lock
+    cp -f /usr/share/giri-space/session/giri-lock /usr/bin/giri-lock
+fi
+if [ -f /usr/share/giri-space/session/giri_lock_ui.py ]; then
+    chmod 0755 /usr/share/giri-space/session/giri_lock_ui.py
+fi
+if [ -f /usr/share/giri-space/session/giri_account_switcher.py ]; then
+    chmod 0755 /usr/share/giri-space/session/giri_account_switcher.py
+fi
+
+if [ -f /usr/bin/giri-lock ]; then
+    chmod 0755 /usr/bin/giri-lock
+else
+    echo "[-] CRITICAL AUDIT FAILURE: /usr/bin/giri-lock is missing!" >&2
+    exit 1
+fi
+
+# 6b. Refresh dynamic linker cache when native C17/C++20 libraries are staged
+if command -v ldconfig >/dev/null 2>&1; then
+    ldconfig || true
+fi
+
 # 7. Final Hard Assertion
 test -f /usr/share/xsessions/giri-space-classic.desktop || { echo "[-] ASSERTION FAILED: missing classic desktop"; exit 1; }
 test -x /usr/bin/giri-session || { echo "[-] ASSERTION FAILED: /usr/bin/giri-session not executable"; exit 1; }
+test -x /usr/bin/giri-lock || { echo "[-] ASSERTION FAILED: /usr/bin/giri-lock not executable"; exit 1; }
 
 echo ">>> [Giri OS Audit] Giri Space session verification PASSED."

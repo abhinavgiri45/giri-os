@@ -4,17 +4,30 @@
 # Author: Abhinav Giri / Giri OS Core Engineering Team
 # License: GPL-3.0-or-later
 #
-# Integrates i3lock (X11 keyboard/pointer grab + PAM authentication)
-# with xss-lock and systemd-logind without ever falling back to an
-# insecure/dismissible GUI dialog.
-# Never accepts, stores, or logs passwords or credentials.
+# Integrates stock Debian 12 i3lock (X11 keyboard/pointer grab + PAM
+# authentication) with:
+#   - `-u` (--no-unlock-indicator): permanently disables i3lock's
+#     built-in circular ring indicator at the source.
+#   - xss-lock + systemd-logind XSS_SLEEP_LOCK_FD sleep-lock transfer.
+#   - Dunst notification privacy pause/restore guard.
+#   - Visual-only circle-free frosted-glass backdrop (prefers native
+#     C++20/Qt6 giri-lock-ui-native when installed; falls back cleanly
+#     to giri_lock_ui.py, and always to solid #050811 on any error).
+#
+# SECURITY CONTRACT:
+# - Never accepts, stores, compares, or logs passwords or credentials.
+# - Never falls back to an insecure/dismissible GUI dialog.
+# - Never bypasses PAM or X11 input grabs.
 # ====================================================================
 
 set -u
 umask 077
 
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
 LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/giri/logs"
 mkdir -p "$LOG_DIR" 2>/dev/null || true
+chmod 0700 "$LOG_DIR" 2>/dev/null || true
 LOCK_LOG="$LOG_DIR/lock.log"
 
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
@@ -42,10 +55,26 @@ if [ -z "$LOCKER_BIN" ]; then
     LOCKER_BIN="$(command -v i3lock 2>/dev/null || true)"
 fi
 
+LOCK_UI_NATIVE="$(command -v giri-lock-ui-native 2>/dev/null || true)"
+LOCK_UI=""
+for cand in \
+    "$SCRIPT_DIR/giri_lock_ui.py" \
+    "/usr/share/giri-space/session/giri_lock_ui.py"
+do
+    if [ -f "$cand" ]; then
+        LOCK_UI="$cand"
+        break
+    fi
+done
+
 if [ "$MODE" = "verify" ]; then
     printf 'GIRI_LOCK_BINARY=%s\n' "${LOCKER_BIN:-MISSING}"
+    printf 'GIRI_LOCK_INDICATOR_DISABLED=true\n'
+    printf 'GIRI_LOCK_UI_NATIVE=%s\n' "${LOCK_UI_NATIVE:-MISSING}"
+    printf 'GIRI_LOCK_UI=%s\n' "${LOCK_UI:-MISSING}"
     printf 'GIRI_XSS_LOCK=%s\n' "$(command -v xss-lock 2>/dev/null || printf 'MISSING')"
     printf 'GIRI_FLOCK=%s\n' "$(command -v flock 2>/dev/null || printf 'MISSING')"
+    printf 'GIRI_DUNSTCTL=%s\n' "$(command -v dunstctl 2>/dev/null || printf 'MISSING')"
     if [ -n "$LOCKER_BIN" ]; then
         printf 'GIRI_LOCK_AVAILABLE=true\n'
         exit 0
@@ -85,15 +114,104 @@ else
     fi
 fi
 
-# If launched manually (not by xss-lock) and xss-lock is actively guarding logind,
-# let the lock proceed directly via i3lock --nofork so exit status is always honest.
+# Privacy guard: pause Dunst while locked so override_redirect popups cannot expose private text.
+DUNST_WAS_PAUSED=""
+LOCK_BG_FILE=""
+
+cleanup_lock() {
+    if [ -n "$LOCK_BG_FILE" ] && [ -f "$LOCK_BG_FILE" ]; then
+        rm -f "$LOCK_BG_FILE" 2>/dev/null || true
+    fi
+    if [ "$DUNST_WAS_PAUSED" = "false" ] && command -v dunstctl >/dev/null 2>&1; then
+        dunstctl set-paused false >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup_lock EXIT INT TERM
+
+if command -v dunstctl >/dev/null 2>&1; then
+    DUNST_WAS_PAUSED="$(dunstctl is-paused 2>/dev/null || printf '')"
+    if [ "$DUNST_WAS_PAUSED" = "false" ]; then
+        dunstctl set-paused true >/dev/null 2>&1 || true
+    fi
+fi
+
+# Render visual-only circle-free frosted-glass backdrop (native C++/Qt6 preferred, Python fallback).
+if [ "${GIRI_LOCK_SOLID:-0}" != "1" ] && [ -d "$RUNTIME_DIR" ] && [ ! -L "$RUNTIME_DIR" ]; then
+    BG_CAND=""
+    if [ -n "$LOCK_UI_NATIVE" ] && [ -x "$LOCK_UI_NATIVE" ]; then
+        TMP_BG="$(mktemp "$RUNTIME_DIR/giri-lock-bg-XXXXXX.png" 2>/dev/null || printf '')"
+        if [ -n "$TMP_BG" ]; then
+            if "$LOCK_UI_NATIVE" --render "$TMP_BG" >/dev/null 2>&1 && [ -s "$TMP_BG" ] && [ ! -L "$TMP_BG" ]; then
+                BG_CAND="$TMP_BG"
+            else
+                rm -f "$TMP_BG" 2>/dev/null || true
+            fi
+        fi
+    fi
+    if [ -z "$BG_CAND" ] && [ -n "$LOCK_UI" ] && command -v python3 >/dev/null 2>&1; then
+        BG_CAND="$(python3 "$LOCK_UI" 2>/dev/null || true)"
+    fi
+    if [ -n "$BG_CAND" ] && [ -f "$BG_CAND" ] && [ ! -L "$BG_CAND" ]; then
+        LOCK_BG_FILE="$BG_CAND"
+    fi
+fi
+
 if [ -n "${GIRI_LOCKER_BIN:-}" ]; then
     log_lock "INFO: Custom GIRI_LOCKER_BIN override active."
 fi
-log_lock "INFO: Engaging session lock via $LOCKER_BIN (mode=$MODE)."
+log_lock "INFO: Engaging session lock via $LOCKER_BIN (mode=$MODE, indicator=disabled, backdrop=${LOCK_BG_FILE:+png}${LOCK_BG_FILE:-solid})."
 
-"$LOCKER_BIN" -n -c 050811 -e
-RC=$?
+# Always pass -u (--no-unlock-indicator) to disable i3lock's built-in circle at the source.
+run_locker() {
+    if [ -n "$LOCK_BG_FILE" ]; then
+        "$LOCKER_BIN" -n -u -c 050811 -e -i "$LOCK_BG_FILE"
+        _rc=$?
+        if [ "$_rc" -eq 0 ]; then
+            return 0
+        fi
+        log_lock "WARNING: Styled backdrop lock exited rc=$_rc; retrying solid fail-closed lock."
+        "$LOCKER_BIN" -n -u -c 050811 -e
+        return $?
+    fi
+    "$LOCKER_BIN" -n -u -c 050811 -e
+    return $?
+}
+
+# Handle xss-lock --transfer-sleep-lock FD handoff cleanly in POSIX sh.
+if [ "$MODE" = "from-xss" ] && [ -n "${XSS_SLEEP_LOCK_FD:-}" ]; then
+    case "$XSS_SLEEP_LOCK_FD" in
+        ''|*[!0-9]*)
+            log_lock "WARNING: Ignoring non-numeric XSS_SLEEP_LOCK_FD."
+            run_locker
+            RC=$?
+            ;;
+        *)
+            if [ -n "$LOCK_BG_FILE" ]; then
+                "$LOCKER_BIN" -n -u -c 050811 -e -i "$LOCK_BG_FILE" &
+            else
+                "$LOCKER_BIN" -n -u -c 050811 -e &
+            fi
+            LOCK_PID=$!
+            sleep 0.25
+            if ! kill -0 "$LOCK_PID" 2>/dev/null; then
+                wait "$LOCK_PID"
+                RC=$?
+                log_lock "WARNING: Locker exited early during sleep-lock startup (rc=$RC); retrying solid lock."
+                "$LOCKER_BIN" -n -u -c 050811 -e &
+                LOCK_PID=$!
+                sleep 0.25
+            fi
+            if kill -0 "$LOCK_PID" 2>/dev/null; then
+                eval "exec ${XSS_SLEEP_LOCK_FD}>&-" 2>/dev/null || true
+            fi
+            wait "$LOCK_PID"
+            RC=$?
+            ;;
+    esac
+else
+    run_locker
+    RC=$?
+fi
 
 if [ "$RC" -eq 0 ]; then
     log_lock "INFO: Session unlocked after successful authentication."

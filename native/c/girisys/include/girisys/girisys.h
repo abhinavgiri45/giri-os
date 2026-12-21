@@ -151,6 +151,41 @@ GIRI_SYS_API giri_sys_status_t giri_sys_query_display_state(giri_sys_display_sta
 GIRI_SYS_API giri_sys_status_t giri_sys_switch_workspace(uint32_t index);
 GIRI_SYS_API giri_sys_status_t giri_sys_set_xrandr_brightness(double factor_0_to_1);
 
+/* EWMH / ICCCM window lifecycle tracking & control (native Dock backend). */
+typedef enum giri_sys_window_state {
+    GIRI_WIN_CLOSED = 0,
+    GIRI_WIN_RUNNING = 1,
+    GIRI_WIN_ACTIVE = 2,
+    GIRI_WIN_MINIMIZED = 3
+} giri_sys_window_state_t;
+
+typedef struct giri_sys_window_info {
+    uint64_t wid;
+    uint32_t pid;
+    uint32_t desktop;
+    bool active;
+    bool minimized;
+    char title[256];
+    char wm_class[128];
+    char wm_instance[128];
+} giri_sys_window_info_t;
+
+GIRI_SYS_API giri_sys_window_state_t giri_sys_classify_app_state(
+    const giri_sys_window_info_t *windows,
+    size_t count
+);
+
+GIRI_SYS_API giri_sys_status_t giri_sys_list_windows(
+    giri_sys_window_info_t *out_windows,
+    size_t max_windows,
+    size_t *out_count,
+    uint64_t *out_active_wid
+);
+
+GIRI_SYS_API giri_sys_status_t giri_sys_activate_window(uint64_t wid);
+GIRI_SYS_API giri_sys_status_t giri_sys_minimize_window(uint64_t wid);
+GIRI_SYS_API giri_sys_status_t giri_sys_close_window(uint64_t wid);
+
 #ifdef __cplusplus
 }
 #endif
