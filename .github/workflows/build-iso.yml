@@ -390,6 +390,21 @@ jobs:
           # Output to GitHub Step Summary
           cat "${REPORT_FILE}" >> $GITHUB_STEP_SUMMARY
 
+      - name: Upload Giri OS Boot Smoke Test Evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Giri-OS-Boot-Evidence
+          path: |
+            releases/SHA256SUMS.txt
+            releases/BUILD-REPORT.md
+            releases/BOOT-TEST-STATUS.txt
+            releases/qemu-boot.log
+            releases/qemu-uefi-boot.log
+            releases/qemu-*.png
+          retention-days: 30
+          if-no-files-found: warn
+
       - name: Upload Giri OS 0.1 Genesis Artifacts
         uses: actions/upload-artifact@v4
         with:

@@ -905,7 +905,7 @@ jobs:
             exit 1
           fi
           SHELL_LAUNCH_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          GIRI_DEBUG_KEYS=1 python3 -u desktop/giri-space/shell/giri_space.py --profile modern > artifacts/ci-screenshots/giri-space.log 2>&1 &
+          python3 -u desktop/giri-space/shell/giri_space.py --profile modern > artifacts/ci-screenshots/giri-space.log 2>&1 &
           SHELL_PID=$!
           SHELL_EXIT_INFO="still_running"
           POLL_LAST_STATE=""
@@ -1380,16 +1380,42 @@ jobs:
 
           # Open native Launcher via Topbar Giri button and verify centered overlay + real keyboard search
           xdotool mousemove 40 20 click 1
-          sleep 0.6
+          N_LAUNCH_WID=""
+          for _ in $(seq 1 25); do
+            N_LAUNCH_WID="$(xdotool search --onlyvisible --name '^Giri Launcher$' 2>/dev/null | head -n1 || true)"
+            if [ -n "$N_LAUNCH_WID" ] && xwininfo -id "$N_LAUNCH_WID" < /dev/null 2>/dev/null | grep -q 'Map State: IsViewable'; then
+              break
+            fi
+            sleep 0.1
+          done
+          echo "N_LAUNCH_WID=${N_LAUNCH_WID}" >> artifacts/ci-screenshots/native-space-debug.txt
+          if [ -z "$N_LAUNCH_WID" ]; then
+            echo "ERROR: Native Launcher window did not become viewable after Topbar click" >> artifacts/ci-screenshots/native-space-debug.txt
+            NATIVE_STEP8B_OK=0
+          else
+            xwininfo -id "$N_LAUNCH_WID" < /dev/null >> artifacts/ci-screenshots/native-space-debug.txt 2>&1 || true
+            xprop -id "$N_LAUNCH_WID" _NET_WM_WINDOW_TYPE _NET_WM_STATE >> artifacts/ci-screenshots/native-space-debug.txt 2>&1 || true
+          fi
+          sleep 0.45
           scrot -z artifacts/ci-screenshots/18-native-space-launcher-glx.png
           test -s artifacts/ci-screenshots/18-native-space-launcher-glx.png
+          if ! "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/18-native-space-launcher-glx.png 660 548 600 420 12 15.0 artifacts/ci-screenshots/17-native-space-desktop-glx.png 20.0; then
+            echo "ERROR_NATIVE_LAUNCHER_OPEN_DIFF" >> artifacts/ci-screenshots/native-space-debug.txt
+            NATIVE_STEP8B_OK=0
+          fi
+          if [ -n "$N_LAUNCH_WID" ]; then
+            xdotool windowactivate --sync "$N_LAUNCH_WID" || true
+          fi
           xdotool mousemove 820 568 click 1
           sleep 0.15
           xdotool key --clearmodifiers z z z z n o m a t c h
           sleep 0.45
           scrot -z artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png
           test -s artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png
-          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png 660 540 600 180 3 5.0 artifacts/ci-screenshots/18-native-space-launcher-glx.png 0.5 || echo "WARN_NATIVE_LAUNCHER_DIFF" >> artifacts/ci-screenshots/native-space-debug.txt
+          if ! "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png 660 540 600 180 3 5.0 artifacts/ci-screenshots/18-native-space-launcher-glx.png 0.5; then
+            echo "ERROR_NATIVE_LAUNCHER_SEARCH_DIFF" >> artifacts/ci-screenshots/native-space-debug.txt
+            NATIVE_STEP8B_OK=0
+          fi
           xdotool key Escape
           sleep 0.3
 

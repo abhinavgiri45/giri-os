@@ -1344,33 +1344,72 @@ private:
         }
     }
 
+    void rebindOverlaySurface(RoundedGlassWindow& win, giri::shell::OverlayState expectedState, bool focusSearch = false) {
+        const QSize targetSize = win.size();
+        win.update();
+        win.repaint();
+        QTimer::singleShot(120, this, [this, &win, expectedState, targetSize, focusSearch]() {
+            if (m_overlays.state() != expectedState || !win.isVisible()) {
+                return;
+            }
+            // Trigger GLX damage/pixmap rebind under Picom 9.1 (mirrors GiriGlassKit Fix C)
+            if (targetSize.width() > 2 && targetSize.height() > 2) {
+                win.resize(targetSize.width() - 1, targetSize.height());
+                win.resize(targetSize.width(), targetSize.height());
+            }
+            win.raise();
+            win.activateWindow();
+            win.update();
+            win.repaint();
+            if (focusSearch && m_launcherSearch) {
+                m_launcherSearch->setFocus();
+                m_launcherSearch->selectAll();
+            }
+        });
+    }
+
     void applyOverlayState(giri::shell::OverlayState next) {
         const bool showLaunch = !m_verifyMode && next == giri::shell::OverlayState::Launcher;
         const bool showQs = !m_verifyMode && next == giri::shell::OverlayState::QuickSettings;
         const bool showSess = !m_verifyMode && next == giri::shell::OverlayState::Session;
+
+        // Apply EWMH _NET_WM_WINDOW_TYPE_DIALOG & _NET_WM_STATE_ABOVE BEFORE first map
+        // so Openbox & Picom never bind the overlay as WINDOW_TYPE_NORMAL / blank shadow frame.
+        if (showLaunch) {
+            if (m_launcherStatus) {
+                m_launcherStatus->setText(honestCompositorBadge());
+            }
+            applyX11OverlayHints(m_launcher);
+        } else if (showQs) {
+            refreshQuickSettingsState();
+            applyX11OverlayHints(m_quickSettings);
+        } else if (showSess) {
+            applyX11OverlayHints(m_sessionDialog);
+        }
 
         m_launcher.setVisible(showLaunch);
         m_quickSettings.setVisible(showQs);
         m_sessionDialog.setVisible(showSess);
 
         if (showLaunch) {
-            if (m_launcherStatus) {
-                m_launcherStatus->setText(honestCompositorBadge());
-            }
             applyX11OverlayHints(m_launcher);
             m_launcher.raise();
             m_launcher.activateWindow();
-            m_launcherSearch->setFocus();
-            m_launcherSearch->selectAll();
+            if (m_launcherSearch) {
+                m_launcherSearch->setFocus();
+                m_launcherSearch->selectAll();
+            }
+            rebindOverlaySurface(m_launcher, giri::shell::OverlayState::Launcher, true);
         } else if (showQs) {
-            refreshQuickSettingsState();
             applyX11OverlayHints(m_quickSettings);
             m_quickSettings.raise();
             m_quickSettings.activateWindow();
+            rebindOverlaySurface(m_quickSettings, giri::shell::OverlayState::QuickSettings, false);
         } else if (showSess) {
             applyX11OverlayHints(m_sessionDialog);
             m_sessionDialog.raise();
             m_sessionDialog.activateWindow();
+            rebindOverlaySurface(m_sessionDialog, giri::shell::OverlayState::Session, false);
         }
         updateDockBorder();
     }
