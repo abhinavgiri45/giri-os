@@ -264,6 +264,39 @@ jobs:
             ls -la /mnt/giri_squashfs_audit/var/cache/fontconfig/ || true
           fi
 
+          echo "[+] Verifying live-build hooks executed and Plymouth/live user/canonical kernel are real..."
+          for hook_marker in \
+            "Configuring System Branding & Live User Environment" \
+            "Giri Space session verification PASSED" \
+            "Ensuring Canonical Bootloader Kernel & Initrd"; do
+            if ! grep -qF "${hook_marker}" releases/build.log; then
+              echo "[-] CRITICAL AUDIT FAILURE: live-build hook did NOT execute (missing marker: ${hook_marker})"
+              sudo umount /mnt/giri_squashfs_audit || true
+              sudo umount /mnt/giri_iso_audit || true
+              exit 1
+            fi
+          done
+          if [ ! -f /mnt/giri_iso_audit/live/vmlinuz ] || [ ! -f /mnt/giri_iso_audit/live/initrd.img ]; then
+            echo "[-] CRITICAL AUDIT FAILURE: canonical /live/vmlinuz or /live/initrd.img missing on ISO!"
+            sudo umount /mnt/giri_squashfs_audit || true
+            sudo umount /mnt/giri_iso_audit || true
+            exit 1
+          fi
+          if ! grep -q '^Theme=giri-genesis$' /mnt/giri_squashfs_audit/etc/plymouth/plymouthd.conf 2>/dev/null; then
+            echo "[-] CRITICAL AUDIT FAILURE: /etc/plymouth/plymouthd.conf is not set to Theme=giri-genesis!"
+            sudo cat /mnt/giri_squashfs_audit/etc/plymouth/plymouthd.conf 2>/dev/null || true
+            sudo umount /mnt/giri_squashfs_audit || true
+            sudo umount /mnt/giri_iso_audit || true
+            exit 1
+          fi
+          if ! grep -q '^giri:' /mnt/giri_squashfs_audit/etc/passwd 2>/dev/null; then
+            echo "[-] CRITICAL AUDIT FAILURE: live user 'giri' missing from /etc/passwd!"
+            sudo umount /mnt/giri_squashfs_audit || true
+            sudo umount /mnt/giri_iso_audit || true
+            exit 1
+          fi
+          echo "[+] PASSED: All 3 live-build hooks executed, giri-genesis Plymouth configured, live user 'giri' exists, canonical /live/vmlinuz & /live/initrd.img present!"
+
           echo "[+] Verifying native C++20/Qt6 executables and Calamares security cleanup in final SquashFS..."
           for bin in giri-space-native giri-lock-ui-native giri-control-native giri-account-switcher-native giri-firstboot-native giri-welcome-native giri-update-native giri-search-native giri-recovery-native giri-nightlight-native giri-hello-native giri-files-native giri-hw-native; do
             if [ ! -x "/mnt/giri_squashfs_audit/usr/bin/${bin}" ]; then

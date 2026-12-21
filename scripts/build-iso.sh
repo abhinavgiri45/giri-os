@@ -59,13 +59,26 @@ if [[ ${#MISSING_TOOLS[@]} -gt 0 ]]; then
 fi
 
 # Ensure executable permissions on helper scripts and hooks
-mkdir -p "${LIVE_BUILD_DIR}/config/hooks/binary"
-if [ -f "${LIVE_BUILD_DIR}/config/hooks/live/99-link-canonical-kernel.hook.binary" ]; then
-    cp -f "${LIVE_BUILD_DIR}/config/hooks/live/99-link-canonical-kernel.hook.binary" "${LIVE_BUILD_DIR}/config/hooks/binary/99-link-canonical-kernel.hook.binary" 2>/dev/null || true
-fi
 chmod +x "${LIVE_BUILD_DIR}/auto/"* 2>/dev/null || true
 chmod +x "${LIVE_BUILD_DIR}/config/hooks/live/"* 2>/dev/null || true
-chmod +x "${LIVE_BUILD_DIR}/config/hooks/binary/"* 2>/dev/null || true
+# Ubuntu 24.04 ships live-build 3.0~a57, which discovers hooks directly in config/hooks/*.{chroot,binary}
+# rather than config/hooks/live/. Stage them there when running live-build 3.x so branding, Plymouth,
+# live user, ldconfig, and canonical kernel links actually execute!
+LB_VER="$(lb --version 2>/dev/null | head -n 1 || true)"
+if [[ "${LB_VER}" == 3.* ]] || [[ "${LB_VER}" == *"3.0~"* ]]; then
+    echo "[+] Detected live-build 3.x (${LB_VER}); staging hooks into config/hooks/..."
+    rm -f "${LIVE_BUILD_DIR}/config/hooks/"*.chroot "${LIVE_BUILD_DIR}/config/hooks/"*.binary 2>/dev/null || true
+    cp -f "${LIVE_BUILD_DIR}/config/hooks/live/"*.hook.chroot "${LIVE_BUILD_DIR}/config/hooks/"
+    cp -f "${LIVE_BUILD_DIR}/config/hooks/live/"*.hook.binary "${LIVE_BUILD_DIR}/config/hooks/"
+    chmod +x "${LIVE_BUILD_DIR}/config/hooks/"*.chroot "${LIVE_BUILD_DIR}/config/hooks/"*.binary 2>/dev/null || true
+    rm -rf "${LIVE_BUILD_DIR}/config/hooks/binary" 2>/dev/null || true
+else
+    mkdir -p "${LIVE_BUILD_DIR}/config/hooks/binary"
+    if [ -f "${LIVE_BUILD_DIR}/config/hooks/live/99-link-canonical-kernel.hook.binary" ]; then
+        cp -f "${LIVE_BUILD_DIR}/config/hooks/live/99-link-canonical-kernel.hook.binary" "${LIVE_BUILD_DIR}/config/hooks/binary/99-link-canonical-kernel.hook.binary" 2>/dev/null || true
+    fi
+    chmod +x "${LIVE_BUILD_DIR}/config/hooks/binary/"* 2>/dev/null || true
+fi
 
 # Patch live-build helper scripts for Debian Bookworm archive layout and bootloader compatibility
 if [ -f "${PROJECT_ROOT}/scripts/patch-live-build.py" ]; then
@@ -424,10 +437,15 @@ if command -v grub-mkstandalone >/dev/null 2>&1 && command -v mkfs.vfat >/dev/nu
     UEFI_WORK="$(mktemp -d)"
     trap 'rm -rf "${UEFI_WORK}"' EXIT
 
+    # Do NOT overwrite $prefix: grub-mkstandalone embeds all x86_64-efi/*.mod inside
+    # (memdisk)/boot/grub/x86_64-efi/. Overwriting prefix to ($root)/boot/grub caused
+    # "error: file '/boot/grub/x86_64-efi/configfile.mod' not found." and dropped UEFI to grub>.
     cat << 'EOF' > "${UEFI_WORK}/grub-early.cfg"
-search --no-floppy --set=root --file /live/vmlinuz
-set prefix=($root)/boot/grub
-configfile /boot/grub/grub.cfg
+if search --no-floppy --set=root --file /live/vmlinuz; then
+    configfile ($root)/boot/grub/grub.cfg
+elif search --no-floppy --set=root --file /boot/grub/grub.cfg; then
+    configfile ($root)/boot/grub/grub.cfg
+fi
 EOF
 
     mkdir -p "${LIVE_BUILD_DIR}/binary/EFI/BOOT" "${LIVE_BUILD_DIR}/binary/boot/grub"

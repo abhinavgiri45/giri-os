@@ -203,14 +203,45 @@ def run_qemu_mode(
             "shots": shots,
         }
 
-    markers = ("GRUB", "ISOLINUX", "SYSLINUX", "Linux version", "Decompressing Linux", "EFI stub", "BdsDxe")
-    matched = [m for m in markers if m.lower() in log_text.lower()]
     shot_note = f", VGA shots: {', '.join(shots)}" if shots else ", VGA shots: none"
-    if matched:
+    lower_log = log_text.lower()
+    fatal_markers = (
+        "configfile.mod",
+        "not found.",
+        "unknown command",
+        "error: file",
+        "kernel panic",
+        "grub rescue>",
+        "grub>",
+    )
+    matched_fatal = [m for m in fatal_markers if m in lower_log]
+    if matched_fatal:
+        return {
+            "mode": mode,
+            "status": "FAIL",
+            "reason": f"Boot failure markers detected on serial ({', '.join(matched_fatal)}) in {elapsed:.1f}s{shot_note}",
+            "log_bytes": log_bytes,
+            "shots": shots,
+        }
+
+    # Firmware/bootloader banner alone (BdsDxe/GRUB) only proves firmware started, not OS boot.
+    os_markers = ("Linux version", "Decompressing Linux", "EFI stub", "systemd")
+    matched_os = [m for m in os_markers if m.lower() in lower_log]
+    early_markers = ("GRUB", "ISOLINUX", "SYSLINUX", "BdsDxe")
+    matched_early = [m for m in early_markers if m.lower() in lower_log]
+    if matched_os:
         return {
             "mode": mode,
             "status": "PASS",
-            "reason": f"Verified serial markers ({', '.join(matched)}) in {elapsed:.1f}s{shot_note}",
+            "reason": f"Verified OS boot markers ({', '.join(matched_os)}) in {elapsed:.1f}s{shot_note}",
+            "log_bytes": log_bytes,
+            "shots": shots,
+        }
+    if matched_early:
+        return {
+            "mode": mode,
+            "status": "PARTIAL",
+            "reason": f"Reached firmware/bootloader ({', '.join(matched_early)}) without fatal error in {elapsed:.1f}s; no kernel serial markers (ISO cmdline lacks console=ttyS0){shot_note}",
             "log_bytes": log_bytes,
             "shots": shots,
         }
