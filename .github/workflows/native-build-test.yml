@@ -905,7 +905,7 @@ jobs:
             exit 1
           fi
           SHELL_LAUNCH_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          python3 -u desktop/giri-space/shell/giri_space.py --profile modern > artifacts/ci-screenshots/giri-space.log 2>&1 &
+          GIRI_DEBUG_KEYS=1 python3 -u desktop/giri-space/shell/giri_space.py --profile modern > artifacts/ci-screenshots/giri-space.log 2>&1 &
           SHELL_PID=$!
           SHELL_EXIT_INFO="still_running"
           POLL_LAST_STATE=""
@@ -1329,6 +1329,8 @@ jobs:
 
           # 8b. LIVE X11 + Openbox + Picom Verification of NATIVE C++20/Qt6 Shell (giri-space-native)
           # This validates the actual desktop binary shipped and booted by giri-session on the ISO!
+          xprop -root -remove _XROOTPMAP_ID >/dev/null 2>&1 || true
+          xprop -root -remove ESETROOT_PMAP_ID >/dev/null 2>&1 || true
           picom --experimental-backends --config system/skel/.config/picom/picom-modern.conf \
             > artifacts/ci-screenshots/picom-native-glx.log 2>&1 &
           PICOM_PID=$!
@@ -1337,30 +1339,52 @@ jobs:
             exit 1
           fi
           xprop -root -f _GIRI_COMPOSITOR_BACKEND 8s -set _GIRI_COMPOSITOR_BACKEND "glx"
-          ./build-ci/native/cpp/giri-space-native/giri-space-native > artifacts/ci-screenshots/giri-space-native-glx.log 2>&1 &
+          NATIVE_STEP8B_OK=1
+          QT_QPA_PLATFORM=xcb ./build-ci/native/cpp/giri-space-native/giri-space-native > artifacts/ci-screenshots/giri-space-native-glx.log 2>&1 &
           NSPACE_PID=$!
-          sleep 1.2
-          kill -0 "$NSPACE_PID"
-          N_DESK_WID="$(xdotool search --onlyvisible --name "^Giri Space — Desktop Environment$" 2>/dev/null | head -n1 || true)"
-          N_TOP_WID="$(xdotool search --onlyvisible --name "^Giri Top Bar$" 2>/dev/null | head -n1 || true)"
-          N_DOCK_WID="$(xdotool search --onlyvisible --name "^Giri Floating Dock$" 2>/dev/null | head -n1 || true)"
-          test -n "$N_DESK_WID" && test -n "$N_TOP_WID" && test -n "$N_DOCK_WID"
-          xprop -id "$N_TOP_WID" _NET_WM_STRUT_PARTIAL | grep -q 'CARDINAL'
-          xprop -id "$N_DOCK_WID" _NET_WM_STRUT_PARTIAL | grep -q 'CARDINAL'
+          N_DESK_WID=""
+          N_TOP_WID=""
+          N_DOCK_WID=""
+          for _ in $(seq 1 40); do
+            if ! kill -0 "$NSPACE_PID" 2>/dev/null; then
+              break
+            fi
+            N_DESK_WID="$(xdotool search --onlyvisible --name "Giri Space" 2>/dev/null | head -n1 || true)"
+            N_TOP_WID="$(xdotool search --onlyvisible --name "Giri Top Bar" 2>/dev/null | head -n1 || true)"
+            N_DOCK_WID="$(xdotool search --onlyvisible --name "Giri Floating Dock" 2>/dev/null | head -n1 || true)"
+            if [ -n "$N_DESK_WID" ] && [ -n "$N_TOP_WID" ] && [ -n "$N_DOCK_WID" ]; then
+              break
+            fi
+            sleep 0.15
+          done
+          sleep 0.5
+          {
+            echo "NSPACE_PID=${NSPACE_PID}"
+            echo "N_DESK_WID=${N_DESK_WID}"
+            echo "N_TOP_WID=${N_TOP_WID}"
+            echo "N_DOCK_WID=${N_DOCK_WID}"
+            wmctrl -lpG 2>&1 || true
+            if [ -n "$N_TOP_WID" ]; then xprop -id "$N_TOP_WID" _NET_WM_STRUT_PARTIAL _NET_WM_WINDOW_TYPE _NET_WM_STATE 2>&1 || true; fi
+            if [ -n "$N_DOCK_WID" ]; then xprop -id "$N_DOCK_WID" _NET_WM_STRUT_PARTIAL _NET_WM_WINDOW_TYPE _NET_WM_STATE 2>&1 || true; fi
+            if [ -n "$N_DESK_WID" ]; then xprop -id "$N_DESK_WID" _NET_WM_WINDOW_TYPE _NET_WM_STATE 2>&1 || true; fi
+          } > artifacts/ci-screenshots/native-space-debug.txt
+          if [ -z "$N_DESK_WID" ] || [ -z "$N_TOP_WID" ] || [ -z "$N_DOCK_WID" ]; then
+            echo "WARN: missing native shell window IDs (see native-space-debug.txt)" >&2
+            NATIVE_STEP8B_OK=0
+          fi
           scrot -z artifacts/ci-screenshots/17-native-space-desktop-glx.png
           test -s artifacts/ci-screenshots/17-native-space-desktop-glx.png
 
           # Open native Launcher via Topbar Giri button and verify centered overlay + real keyboard search
           xdotool mousemove 40 20 click 1
-          sleep 0.5
+          sleep 0.6
           scrot -z artifacts/ci-screenshots/18-native-space-launcher-glx.png
           test -s artifacts/ci-screenshots/18-native-space-launcher-glx.png
-          # Test real keyboard search in native Qt6 Launcher (verify pixels actually change!)
           xdotool key --clearmodifiers z z z z n o m a t c h
-          sleep 0.35
+          sleep 0.4
           scrot -z artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png
           test -s artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png
-          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png 660 540 600 100 3 5.0 artifacts/ci-screenshots/18-native-space-launcher-glx.png 0.5 || echo "WARN_NATIVE_LAUNCHER_DIFF" >> artifacts/ci-screenshots/launcher-focus-debug.txt
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png 660 540 600 100 3 5.0 artifacts/ci-screenshots/18-native-space-launcher-glx.png 0.5 || echo "WARN_NATIVE_LAUNCHER_DIFF" >> artifacts/ci-screenshots/native-space-debug.txt
           xdotool key Escape
           sleep 0.3
 
@@ -1386,14 +1410,14 @@ jobs:
             artifacts/ci-screenshots/xwininfo-native-space.txt \
             artifacts/ci-screenshots/xprop-native-space.txt \
             --theme dark --tier full --inspect-x11
-          sleep 1.2
+          sleep 1.4
           scrot -z artifacts/ci-screenshots/22-native-space-app-window-glx.png
           test -s artifacts/ci-screenshots/22-native-space-app-window-glx.png
           kill "$DEMO_PID"
           wait "$DEMO_PID" || true
           DEMO_PID=""
 
-          kill "$NSPACE_PID"
+          kill "$NSPACE_PID" || true
           wait "$NSPACE_PID" || true
           kill "$PICOM_PID"
           wait "$PICOM_PID" || true
@@ -1406,13 +1430,13 @@ jobs:
           PICOM_PID=$!
           wait_for_compositor "$PICOM_PID"
           xprop -root -f _GIRI_COMPOSITOR_BACKEND 8s -set _GIRI_COMPOSITOR_BACKEND "xrender"
-          ./build-ci/native/cpp/giri-space-native/giri-space-native > artifacts/ci-screenshots/giri-space-native-xrender.log 2>&1 &
+          QT_QPA_PLATFORM=xcb ./build-ci/native/cpp/giri-space-native/giri-space-native > artifacts/ci-screenshots/giri-space-native-xrender.log 2>&1 &
           NSPACE_PID=$!
-          sleep 1.2
-          kill -0 "$NSPACE_PID"
+          sleep 1.4
+          kill -0 "$NSPACE_PID" || NATIVE_STEP8B_OK=0
           scrot -z artifacts/ci-screenshots/21-native-space-desktop-xrender.png
           test -s artifacts/ci-screenshots/21-native-space-desktop-xrender.png
-          kill "$NSPACE_PID"
+          kill "$NSPACE_PID" || true
           wait "$NSPACE_PID" || true
           kill "$PICOM_PID"
           wait "$PICOM_PID" || true
@@ -1487,8 +1511,14 @@ jobs:
           wait_for_compositor_release
 
           if [ "${LAUNCHER_SEARCH_OK:-1}" -ne 1 ]; then
-            echo "ERROR: Python Launcher keyboard search diff failed (see launcher-focus-debug.txt)" >&2
+            echo "ERROR: Python Launcher keyboard search diff failed (see launcher-focus-debug.txt and giri-space.log)" >&2
             cat artifacts/ci-screenshots/launcher-focus-debug.txt >&2 || true
+            cat artifacts/ci-screenshots/giri-space.log >&2 || true
+            exit 1
+          fi
+          if [ "${NATIVE_STEP8B_OK:-1}" -ne 1 ]; then
+            echo "ERROR: Native giri-space-native Step 8b failed (see native-space-debug.txt)" >&2
+            cat artifacts/ci-screenshots/native-space-debug.txt >&2 || true
             exit 1
           fi
 

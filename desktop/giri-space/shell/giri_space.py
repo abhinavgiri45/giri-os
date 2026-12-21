@@ -2380,6 +2380,8 @@ class GiriSpaceDesktop(tk.Tk):
 
     def _on_launcher_key(self, event=None):
         self._sync_search_placeholder()
+        if os.environ.get("GIRI_DEBUG_KEYS") == "1" and event is not None:
+            print(f"LAUNCHER_KEY keysym={event.keysym!r} char={event.char!r} val={self.search_entry.get()!r}", flush=True)
         if event is not None and event.keysym in ("Up", "Down", "Left", "Right", "Return", "Escape"):
             return
         self.filter_apps()
@@ -3437,6 +3439,7 @@ class GiriSpaceDesktop(tk.Tk):
         pbg = ui.PALETTE["panel_bg"]
 
         dialog = tk.Toplevel(self)
+        dialog.withdraw()
         self._active_session_dialog = dialog
         dialog.title("Session Actions")
         dialog.resizable(False, False)
@@ -3448,12 +3451,6 @@ class GiriSpaceDesktop(tk.Tk):
         dialog.protocol("WM_DELETE_WINDOW", self.close_session_dialog)
         dialog.bind("<Escape>", lambda _e: self.close_session_dialog())
         self.overlays.transition("session")
-        if not self.non_interactive:
-            try:
-                dialog.grab_set()
-            except tk.TclError:
-                pass
-            dialog.lift()
 
         canvas = tk.Canvas(dialog, width=dw, height=dh, bg=pbg, bd=0, highlightthickness=0)
         canvas.pack(fill="both", expand=True)
@@ -3461,9 +3458,6 @@ class GiriSpaceDesktop(tk.Tk):
             dw, dh, ui.RADII["panel"], fill_hex=pbg, border_hex=ui.PALETTE["panel_border"], border_width=1, specular_hex=ui.PALETTE["panel_specular"], bg_hex=pbg
         )
         canvas.create_image(0, 0, image=dialog._bg_ref, anchor="nw")
-        dialog.update_idletasks()
-        self._x11.apply_glass_properties(dialog, "dialog")
-        self._x11.apply_rounded_shape(dialog, dw, dh, ui.RADII["panel"])
         inner = tk.Frame(canvas, bg=pbg, bd=0, highlightthickness=0)
         canvas.create_window(20, 18, window=inner, width=dw - 40, height=dh - 36, anchor="nw")
 
@@ -3523,10 +3517,24 @@ class GiriSpaceDesktop(tk.Tk):
         ).pack(pady=(10, 0))
         inner.lift()
         dialog.update_idletasks()
-        try:
-            dialog.update()
-        except tk.TclError:
-            pass
+        if not self.non_interactive:
+            self._x11.apply_role(dialog, "dialog", screen_w=sw)
+            self._x11.apply_glass_properties(dialog, "dialog")
+            dialog.deiconify()
+            dialog.geometry(f"{dw}x{dh}+{x}+{y}")
+            dialog.lift()
+            dialog.update_idletasks()
+            self._x11.move_resize_wm_window(dialog, x, y, dw, dh)
+            self._x11.apply_rounded_shape(dialog, dw, dh, ui.RADII["panel"])
+            self._x11.enforce_post_map_stacking(dialog, "dialog")
+            try:
+                dialog.grab_set()
+            except tk.TclError:
+                pass
+            try:
+                dialog.update()
+            except tk.TclError:
+                pass
 
     def _is_point_over_dock(self, x_root, y_root):
         if not hasattr(self, "dock_win") or not self.dock_win.winfo_exists():
