@@ -826,6 +826,7 @@ jobs:
             exit 1
           fi
           verify_compositor_live "$PICOM_PID"
+          xprop -root -f _GIRI_COMPOSITOR_BACKEND 8s -set _GIRI_COMPOSITOR_BACKEND "glx"
           if grep -qE 'Dual-kawase blur is not implemented|FATAL ERROR|Failed to initialize backend' artifacts/ci-screenshots/picom-glx-modern.log; then
             echo "ERROR: Modern GLX Picom logged unsupported dual_kawase or fatal backend error" >&2
             cat artifacts/ci-screenshots/picom-glx-modern.log >&2
