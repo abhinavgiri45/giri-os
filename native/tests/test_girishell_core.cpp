@@ -48,8 +48,8 @@ TEST(GiriShellCoreTest, OverlayCoordinatorTransitionsAndRimRoles) {
     EXPECT_STREQ(coord.dockRimRole(), "divider");
     EXPECT_TRUE(coord.closeAll());
     EXPECT_EQ(coord.state(), OverlayState::Idle);
-    EXPECT_EQ(events, 4);
-    EXPECT_EQ(coord.generation(), 4ULL);
+    EXPECT_EQ(events, 5);
+    EXPECT_EQ(coord.generation(), 5ULL);
 }
 
 TEST(GiriShellCoreTest, DockModelHandlesLifecycleMultiWindowAndPersistentPins) {

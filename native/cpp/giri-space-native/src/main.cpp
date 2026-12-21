@@ -1245,9 +1245,9 @@ private:
         m_topbar.setStyleSheet(QStringLiteral(
             "QWidget#TopBarRoot { background: %1; color: %3; border-bottom: 1px solid %2; }"
             "QLabel { background: transparent; border: none; color: %3; }"
-            "QPushButton { background: %5; color: %3; border: 1px solid %6; border-radius: 8px; padding: 4px 9px; font-weight: 600; font-size: 11px; }"
-            "QPushButton:hover { background: %7; border-color: %8; }"
-        ).arg(barBg, barBorder, fg, fgStrong, btnBg, btnBd, btnHover, acc));
+            "QPushButton { background: %4; color: %3; border: 1px solid %5; border-radius: 8px; padding: 4px 9px; font-weight: 600; font-size: 11px; }"
+            "QPushButton:hover { background: %6; border-color: %7; }"
+        ).arg(barBg, barBorder, fg, btnBg, btnBd, btnHover, acc));
 
         if (m_clockLabel) {
             m_clockLabel->setStyleSheet(QStringLiteral("font-weight: 700; font-size: 13px; color: %1;").arg(fgStrong));
@@ -1273,19 +1273,19 @@ private:
 
         const QString overlayCss = QStringLiteral(
             "QLabel { background: transparent; border: none; color: %2; }"
-            "QLineEdit { background: %4; color: %1; border: 1px solid %6; border-radius: 12px; padding: 9px 14px; font-size: 13px; }"
-            "QLineEdit:focus { border-color: %8; }"
+            "QLineEdit { background: %3; color: %1; border: 1px solid %5; border-radius: 12px; padding: 9px 14px; font-size: 13px; }"
+            "QLineEdit:focus { border-color: %7; }"
             "QListWidget { background: transparent; color: %1; border: none; outline: 0; }"
             "QListWidget::item { padding: 8px 12px; border-radius: 10px; margin: 2px 0; }"
             "QListWidget::item:selected { background: rgba(37, 99, 235, 210); color: #ffffff; }"
             "QListWidget::item:hover { background: rgba(56, 189, 248, 36); }"
-            "QPushButton { background: %5; color: %1; border: 1px solid %6; border-radius: 9px; padding: 7px 12px; font-weight: 600; font-size: 12px; }"
-            "QPushButton:hover { background: %7; border-color: %8; }"
+            "QPushButton { background: %4; color: %1; border: 1px solid %5; border-radius: 9px; padding: 7px 12px; font-weight: 600; font-size: 12px; }"
+            "QPushButton:hover { background: %6; border-color: %7; }"
             "QPushButton:disabled { color: %2; opacity: 0.6; }"
             "QSlider::groove:horizontal { height: 6px; border-radius: 3px; background: rgba(148,163,184,75); }"
-            "QSlider::sub-page:horizontal { height: 6px; border-radius: 3px; background: %8; }"
-            "QSlider::handle:horizontal { width: 14px; height: 14px; margin: -4px 0; border-radius: 7px; background: #ffffff; border: 2px solid %8; }"
-        ).arg(fgStrong, muted, fg, fieldBg, btnBg, btnBd, btnHover, acc);
+            "QSlider::sub-page:horizontal { height: 6px; border-radius: 3px; background: %7; }"
+            "QSlider::handle:horizontal { width: 14px; height: 14px; margin: -4px 0; border-radius: 7px; background: #ffffff; border: 2px solid %7; }"
+        ).arg(fgStrong, muted, fieldBg, btnBg, btnBd, btnHover, acc);
         m_launcher.setStyleSheet(overlayCss);
         m_quickSettings.setStyleSheet(overlayCss);
         m_notifPanel.setStyleSheet(overlayCss);

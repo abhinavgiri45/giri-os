@@ -385,6 +385,25 @@ bool saveFilesState(const QStringList& starred, const QStringList& recent, const
     return giri::shell::ConfigStore::atomicWriteFile(target.toStdString(), data.toStdString());
 }
 
+class GiriFileSystemModel final : public QFileSystemModel {
+public:
+    explicit GiriFileSystemModel(const GiriFileIconProvider& provider, QObject* parent = nullptr)
+        : QFileSystemModel(parent)
+        , m_provider(provider) {
+        setOption(QFileSystemModel::DontUseCustomDirectoryIcons, true);
+    }
+
+    QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override {
+        if (role == Qt::DecorationRole && index.column() == 0 && index.isValid()) {
+            return m_provider.icon(fileInfo(index));
+        }
+        return QFileSystemModel::data(index, role);
+    }
+
+private:
+    const GiriFileIconProvider& m_provider;
+};
+
 class GiriFilesWindow final : public QWidget {
 public:
     explicit GiriFilesWindow(const QString& startDir, bool previewMode = false, QWidget* parent = nullptr)
@@ -402,31 +421,31 @@ public:
         resize(1240, 740);
         setMinimumSize(780, 500);
 
-        m_model = new QFileSystemModel(this);
+        m_model = new GiriFileSystemModel(m_iconProvider, this);
         m_model->setReadOnly(false);
-        m_model->setIconProvider(&m_iconProvider);
         connect(m_model, &QFileSystemModel::directoryLoaded, this, [this](const QString& path) {
             m_loadedDirs.insert(QDir::cleanPath(path));
-            if (QDir::cleanPath(path) == QDir::cleanPath(m_currentDir) && m_virtualPlace == VirtualPlace::None) {
+            if (m_viewStack && m_searchEdit && m_statusLabel &&
+                QDir::cleanPath(path) == QDir::cleanPath(m_currentDir) &&
+                m_virtualPlace == VirtualPlace::None) {
                 refreshEmptyState();
                 updateStatus();
             }
         });
-        m_model->setRootPath(QDir::rootPath());
         applyFilters();
 
         buildUi();
         applyTheme();
         populateSidebar();
         setupShortcuts();
+        m_model->setRootPath(QDir::rootPath());
         navigateTo(QDir(startDir).exists() ? QDir(startDir).absolutePath() : QDir::homePath(), true);
         (void)m_previewMode;
     }
 
     ~GiriFilesWindow() override {
-        if (m_model) {
-            m_model->setIconProvider(nullptr);
-        }
+        delete m_model;
+        m_model = nullptr;
     }
 
     void setGridMode(bool grid) {
