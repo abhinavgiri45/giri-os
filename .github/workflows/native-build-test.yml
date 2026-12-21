@@ -1224,21 +1224,43 @@ jobs:
           "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/09-desktop-shell-launcher.png 660 548 600 420 12 15.0 artifacts/ci-screenshots/08-desktop-shell-dock.png 20.0
 
           # Test keyboard search results, empty state, and Escape dismissal on Launcher
-          # Click directly into the search entry inside the centered Launcher window (640,528 -> entry around 820,568)
+          {
+            echo "LAUNCHER_WID=${LAUNCHER_WID}"
+            echo "ACTIVE_BEFORE=$(xdotool getactivewindow 2>&1 || true)"
+            echo "FOCUS_BEFORE=$(xdotool getwindowfocus 2>&1 || true)"
+          } > artifacts/ci-screenshots/launcher-focus-debug.txt
+          xdotool windowactivate --sync "$LAUNCHER_WID" || true
+          xdotool windowfocus --sync "$LAUNCHER_WID" || true
           xdotool mousemove 820 568 click 1
-          sleep 0.15
-          xdotool type --delay 25 "pic"
-          sleep 0.3
+          sleep 0.2
+          {
+            echo "ACTIVE_AFTER_CLICK=$(xdotool getactivewindow 2>&1 || true)"
+            echo "FOCUS_AFTER_CLICK=$(xdotool getwindowfocus 2>&1 || true)"
+            xprop -root _NET_ACTIVE_WINDOW 2>&1 || true
+          } >> artifacts/ci-screenshots/launcher-focus-debug.txt
+          xdotool key --clearmodifiers p i c
+          sleep 0.35
           scrot -z artifacts/ci-screenshots/09b-desktop-shell-launcher-search.png
           test -s artifacts/ci-screenshots/09b-desktop-shell-launcher-search.png
-          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/09b-desktop-shell-launcher-search.png 660 540 600 80 3 5.0 artifacts/ci-screenshots/09-desktop-shell-launcher.png 0.5
-          xdotool key Control_L+a BackSpace
+          LAUNCHER_SEARCH_OK=1
+          if ! "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/09b-desktop-shell-launcher-search.png 660 540 600 80 3 5.0 artifacts/ci-screenshots/09-desktop-shell-launcher.png 0.5; then
+            echo "WARN: key p i c diff failed; retrying with xdotool type --window" >> artifacts/ci-screenshots/launcher-focus-debug.txt
+            xdotool type --window "$LAUNCHER_WID" --clearmodifiers --delay 30 "pic" || true
+            sleep 0.35
+            scrot -z artifacts/ci-screenshots/09b-desktop-shell-launcher-search.png
+            if ! "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/09b-desktop-shell-launcher-search.png 660 540 600 80 3 5.0 artifacts/ci-screenshots/09-desktop-shell-launcher.png 0.5; then
+              LAUNCHER_SEARCH_OK=0
+            fi
+          fi
+          xdotool key --clearmodifiers Control_L+a BackSpace
           sleep 0.1
-          xdotool type --delay 25 "zzzznonexistent"
-          sleep 0.3
+          xdotool key --clearmodifiers z z z z n o n e x i s t e n t
+          sleep 0.35
           scrot -z artifacts/ci-screenshots/09c-desktop-shell-launcher-empty.png
           test -s artifacts/ci-screenshots/09c-desktop-shell-launcher-empty.png
-          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/09c-desktop-shell-launcher-empty.png 660 540 600 320 3 5.0 artifacts/ci-screenshots/09-desktop-shell-launcher.png 1.5
+          if ! "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/09c-desktop-shell-launcher-empty.png 660 540 600 320 3 5.0 artifacts/ci-screenshots/09-desktop-shell-launcher.png 1.5; then
+            LAUNCHER_SEARCH_OK=0
+          fi
           xdotool key Escape
           sleep 0.2
           if xwininfo -id "$LAUNCHER_WID" < /dev/null 2>/dev/null | grep -q 'Map State: IsViewable'; then
@@ -1333,6 +1355,12 @@ jobs:
           sleep 0.5
           scrot -z artifacts/ci-screenshots/18-native-space-launcher-glx.png
           test -s artifacts/ci-screenshots/18-native-space-launcher-glx.png
+          # Test real keyboard search in native Qt6 Launcher (verify pixels actually change!)
+          xdotool key --clearmodifiers z z z z n o m a t c h
+          sleep 0.35
+          scrot -z artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png
+          test -s artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/18b-native-space-launcher-search-glx.png 660 540 600 100 3 5.0 artifacts/ci-screenshots/18-native-space-launcher-glx.png 0.5 || echo "WARN_NATIVE_LAUNCHER_DIFF" >> artifacts/ci-screenshots/launcher-focus-debug.txt
           xdotool key Escape
           sleep 0.3
 
@@ -1457,6 +1485,12 @@ jobs:
           wait "$PICOM_PID" || true
           PICOM_PID=""
           wait_for_compositor_release
+
+          if [ "${LAUNCHER_SEARCH_OK:-1}" -ne 1 ]; then
+            echo "ERROR: Python Launcher keyboard search diff failed (see launcher-focus-debug.txt)" >&2
+            cat artifacts/ci-screenshots/launcher-focus-debug.txt >&2 || true
+            exit 1
+          fi
 
       - name: Upload CI Verification Evidence Artifacts
         if: always()

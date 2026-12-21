@@ -3149,9 +3149,23 @@ class GiriSpaceDesktop(tk.Tk):
             if not self.non_interactive:
                 try:
                     self.launcher_win.focus_force()
-                    self.search_entry.focus_set()
+                    self.search_entry.focus_force()
                 except tk.TclError:
                     pass
+                self.after(60, self._focus_launcher_entry)
+
+    def _focus_launcher_entry(self):
+        if self.overlays.state != "launcher":
+            return
+        if not hasattr(self, "search_entry") or not self.search_entry.winfo_exists():
+            return
+        try:
+            if hasattr(self, "launcher_win") and self.launcher_win.winfo_exists():
+                self.launcher_win.lift()
+                self.launcher_win.focus_force()
+            self.search_entry.focus_force()
+        except tk.TclError:
+            pass
 
     def toggle_quick_settings(self):
         if self.overlays.state == "quick_settings":
