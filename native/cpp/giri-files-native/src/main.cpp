@@ -17,6 +17,7 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemModel>
@@ -25,16 +26,19 @@
 #include <QImage>
 #include <QInputDialog>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QModelIndexList>
 #include <QPushButton>
+#include <QSet>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QTimer>
 #include <QToolBar>
 #include <QTreeView>
 #include <QListView>
@@ -84,6 +88,9 @@ public:
 
         m_model = new QFileSystemModel(this);
         m_model->setReadOnly(false);
+        connect(m_model, &QFileSystemModel::directoryLoaded, this, [this](const QString& path) {
+            m_loadedDirs.insert(QDir::cleanPath(path));
+        });
         m_model->setRootPath(QDir::rootPath());
         applyFilters();
 
@@ -92,6 +99,30 @@ public:
         populateSidebar();
         navigateTo(QDir(startDir).exists() ? QDir(startDir).absolutePath() : QDir::homePath(), true);
         (void)m_previewMode;
+    }
+
+    void ensurePreviewLoaded(int timeoutMs = 2500) {
+        const QString cleanDir = QDir::cleanPath(m_currentDir);
+        if (!m_loadedDirs.contains(cleanDir)) {
+            QEventLoop loop;
+            QTimer timer;
+            timer.setSingleShot(true);
+            connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+            const auto conn = connect(m_model, &QFileSystemModel::directoryLoaded, &loop, [&](const QString& path) {
+                if (QDir::cleanPath(path) == cleanDir) {
+                    loop.quit();
+                }
+            });
+            timer.start(timeoutMs);
+            loop.exec();
+            disconnect(conn);
+        }
+        m_treeView->setRootIndex(m_model->index(m_currentDir));
+        m_treeView->doItemsLayout();
+        if (layout()) {
+            layout()->activate();
+        }
+        QApplication::processEvents();
     }
 
 private:
@@ -104,6 +135,7 @@ private:
     QStringList m_history;
     int m_histIdx = -1;
     QString m_currentDir;
+    QSet<QString> m_loadedDirs;
 
     QFileSystemModel* m_model = nullptr;
     QListWidget* m_sidebar = nullptr;
@@ -349,7 +381,9 @@ private:
                 rootP.startsWith(QStringLiteral("/proc")) ||
                 rootP.startsWith(QStringLiteral("/sys")) ||
                 rootP.startsWith(QStringLiteral("/dev")) ||
-                rootP.startsWith(QStringLiteral("/run/user"))) {
+                rootP.startsWith(QStringLiteral("/run/user")) ||
+                rootP.startsWith(QStringLiteral("/__")) ||
+                rootP.startsWith(QStringLiteral("/github/"))) {
                 continue;
             }
             const QString volName = vol.displayName().isEmpty() ? rootP : vol.displayName();
@@ -372,7 +406,7 @@ private:
             return;
         }
         m_currentDir = QDir(dirPath).absolutePath();
-        const QModelIndex idx = m_model->index(m_currentDir);
+        const QModelIndex idx = m_model->setRootPath(m_currentDir);
         m_treeView->setRootIndex(idx);
         m_gridView->setRootIndex(idx);
         m_pathEdit->setText(m_currentDir);
@@ -598,6 +632,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     GiriFilesWindow win(startDir, !previewOut.empty());
     if (!previewOut.empty()) {
+        win.ensurePreviewLoaded();
         QImage img(win.size(), QImage::Format_ARGB32_Premultiplied);
         win.render(&img);
         if (!img.save(QString::fromStdString(previewOut))) {

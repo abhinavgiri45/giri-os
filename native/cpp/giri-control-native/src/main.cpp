@@ -145,6 +145,9 @@ private:
             "QPushButton#Primary { background: #2563EB; border-color: #38BDF8; color: #FFFFFF; }"
             "QPushButton:hover { background: #1D4ED8; color: #FFFFFF; }"
             "QLabel { color: %4; background: transparent; }"
+            "QCheckBox { color: %4; background: transparent; spacing: 8px; }"
+            "QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid %5; border-radius: 4px; background: %2; }"
+            "QCheckBox::indicator:checked { background: #2563EB; border-color: #38BDF8; }"
         ).arg(bg, side, card, fg, border));
     }
 
@@ -217,7 +220,7 @@ private:
         // Persistent action bar
         auto* bar = new QHBoxLayout;
         m_statusMsg = new QLabel;
-        auto* btnApply = new QPushButton(QStringLiteral("Apply & Save"));
+        auto* btnApply = new QPushButton(QStringLiteral("Apply && Save"));
         btnApply->setObjectName(QStringLiteral("Primary"));
         auto* btnRevert = new QPushButton(QStringLiteral("Revert"));
         auto* btnLowPwr = new QPushButton(QStringLiteral("HD 2000 Preset"));
@@ -312,7 +315,7 @@ private:
         m_blurSlider->setRange(0, 100);
         form->addRow(QStringLiteral("Blur Intensity:"), m_blurSlider);
 
-        m_reducedChk = new QCheckBox(QStringLiteral("Reduce animations (accessibility & legacy GPUs)"));
+        m_reducedChk = new QCheckBox(QStringLiteral("Reduce animations (accessibility && legacy GPUs)"));
         form->addRow(QStringLiteral("Motion:"), m_reducedChk);
         return page;
     }

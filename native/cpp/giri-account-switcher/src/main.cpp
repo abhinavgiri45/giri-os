@@ -116,7 +116,7 @@ public:
         btnRow->addWidget(btnBack);
         btnRow->addStretch(1);
 
-        m_primaryBtn = new QPushButton(QStringLiteral("Lock & Authenticate (PAM)"), m_accountsPanel);
+        m_primaryBtn = new QPushButton(QStringLiteral("Lock && Authenticate (PAM)"), m_accountsPanel);
         m_primaryBtn->setStyleSheet(QStringLiteral(
             "background: #1a3363; border: 1px solid %1; border-radius: 10px; padding: 8px 20px; font-weight: 700;"
         ).arg(QString::fromStdString(m_cfg.appearance().accentHex)));

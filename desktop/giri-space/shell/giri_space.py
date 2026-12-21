@@ -1813,6 +1813,8 @@ class GiriSpaceDesktop(tk.Tk):
             dw, dh, dx, dy = self._dock_geometry()
             self.dock_win.geometry(f"{dw}x{dh}+{dx}+{dy}")
             self._redraw_dock_surface(dw, dh)
+            self.dock_frame.lift()
+            self.dock_win.update_idletasks()
             if not self.non_interactive:
                 self._x11.apply_rounded_shape(self.dock_win, dw, dh, min(ui.RADII["capsule"], dh // 2))
 
@@ -2084,10 +2086,6 @@ class GiriSpaceDesktop(tk.Tk):
         if set(new_unpinned.keys()) != set(self._dynamic_unpinned_apps.keys()):
             self._dynamic_unpinned_apps = new_unpinned
             self._rebuild_dock_slots()
-            if hasattr(self, "dock_win") and self.dock_win.winfo_exists():
-                dw, dh, dx, dy = self._dock_geometry()
-                self.dock_win.geometry(f"{dw}x{dh}+{dx}+{dy}")
-                self._redraw_dock_surface(dw, dh)
 
     def refresh_running_windows(self):
         """Updates Dock running/active/minimized indicators strictly from real X11 EWMH properties."""

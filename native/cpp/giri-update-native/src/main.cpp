@@ -68,7 +68,7 @@ public:
         auto* btns = new QHBoxLayout;
         m_checkBtn = new QPushButton(QStringLiteral("Check Updates (Dry-Run)"));
         m_checkBtn->setObjectName(QStringLiteral("Primary"));
-        auto* auditBtn = new QPushButton(QStringLiteral("Audit Sources & Keyrings"));
+        auto* auditBtn = new QPushButton(QStringLiteral("Audit Sources && Keyrings"));
         connect(m_checkBtn, &QPushButton::clicked, this, &UpdateWindow::runDryRunCheck);
         connect(auditBtn, &QPushButton::clicked, this, &UpdateWindow::showAudit);
         btns->addWidget(auditBtn);
