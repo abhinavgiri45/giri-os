@@ -52,6 +52,7 @@ ln -sf /usr/share/xsessions/giri-space-classic.desktop /usr/share/xsessions/defa
 # 5. Ensure /usr/bin/giri-session exists and has 0755 permissions
 if [ -f /usr/share/giri-space/session/giri-session ]; then
     chmod 0755 /usr/share/giri-space/session/giri-session
+    rm -f /usr/bin/giri-session
     cp -f /usr/share/giri-space/session/giri-session /usr/bin/giri-session
 fi
 
@@ -84,6 +85,7 @@ fi
 
 if [ -f /usr/share/giri-space/session/giri-lock ]; then
     chmod 0755 /usr/share/giri-space/session/giri-lock
+    rm -f /usr/bin/giri-lock
     cp -f /usr/share/giri-space/session/giri-lock /usr/bin/giri-lock
 fi
 if [ -f /usr/share/giri-space/session/giri_lock_ui.py ]; then
