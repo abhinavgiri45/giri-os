@@ -1267,15 +1267,15 @@ jobs:
           xdotool key Escape
           sleep 0.2
 
-          # Verify EWMH workspace switching via keyboard shortcut (Core/Dev/Game/Media pills removed from Topbar)
-          xdotool key Alt+2
+          # Verify EWMH workspace switching via Openbox configured keyboard shortcut (C-A-Right / C-A-Left)
+          xdotool key Control_L+Alt_L+Right
           sleep 0.4
           CUR_DESK="$(xprop -root _NET_CURRENT_DESKTOP | sed -n 's/.*= //p' | tr -d '[:space:]')"
-          echo "EWMH_AFTER_ALT2=${CUR_DESK}" > artifacts/ci-screenshots/giri-space-workspace.txt
+          echo "EWMH_AFTER_CA_RIGHT=${CUR_DESK}" > artifacts/ci-screenshots/giri-space-workspace.txt
           test "$CUR_DESK" = "1"
           scrot -z artifacts/ci-screenshots/12-desktop-shell-workspace-2.png
           test -s artifacts/ci-screenshots/12-desktop-shell-workspace-2.png
-          xdotool key Alt+1
+          xdotool key Control_L+Alt_L+Left
           sleep 0.3
 
           kill "$SHELL_PID"
