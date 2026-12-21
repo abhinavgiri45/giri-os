@@ -34,7 +34,7 @@ fi
 # 3. Configure Plymouth Boot Splash Theme
 if [ -d /usr/share/plymouth/themes/giri-genesis ]; then
     echo ">>> Setting Plymouth default theme to giri-genesis..."
-    plymouth-set-default-theme giri-genesis
+    plymouth-set-default-theme -R giri-genesis
     if command -v update-initramfs >/dev/null 2>&1; then
         update-initramfs -u -k all
     fi
