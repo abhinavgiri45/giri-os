@@ -556,7 +556,7 @@ private:
             m_audioBtn->setText(QStringLiteral("Vol N/A"));
         }
         giri_sys_battery_t bat{};
-        if (giri_sys_query_battery(&bat) == GIRI_SYS_OK && bat.available && bat.present) {
+        if (giri_sys_query_battery(nullptr, &bat) == GIRI_SYS_OK && bat.available && bat.present) {
             m_batteryLabel->setText(QStringLiteral("%1%").arg(bat.percent));
             m_batteryLabel->show();
         } else {
