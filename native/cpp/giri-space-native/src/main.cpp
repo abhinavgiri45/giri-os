@@ -1138,7 +1138,42 @@ private:
         return launchCandidatesForPin(appId);
     }
 
-    QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int sizePx, const QColor& accent) const {
+QString contextMenuStyleSheet(bool light) {
+    if (light) {
+        return QStringLiteral(
+            "QMenu { background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 10px; padding: 6px; }"
+            "QMenu::item { padding: 6px 14px; border-radius: 6px; }"
+            "QMenu::item:selected { background: #dbeafe; color: #0f172a; }"
+            "QMenu::separator { height: 1px; background: #cbd5e1; margin: 4px 8px; }");
+    }
+    return QStringLiteral(
+        "QMenu { background: #0f172a; color: #e2eeff; border: 1px solid #263a5f; border-radius: 10px; padding: 6px; }"
+        "QMenu::item { padding: 6px 14px; border-radius: 6px; }"
+        "QMenu::item:selected { background: #1d4ed8; color: #ffffff; }"
+        "QMenu::separator { height: 1px; background: #1e2f52; margin: 4px 8px; }");
+}
+
+QPixmap tintIconForLightMode(const QPixmap& src) {
+    if (src.isNull()) {
+        return src;
+    }
+    QImage img = src.toImage().convertToFormat(QImage::Format_ARGB32);
+    for (int y = 0; y < img.height(); ++y) {
+        for (int x = 0; x < img.width(); ++x) {
+            const QRgb px = img.pixel(x, y);
+            const int a = qAlpha(px);
+            if (a < 16) continue;
+            // Darken bright silver/white strokes so they remain crisp on Light glass docks
+            const int luma = (qRed(px) * 299 + qGreen(px) * 587 + qBlue(px) * 114) / 1000;
+            if (luma > 135) {
+                img.setPixel(x, y, qRgba(30, 41, 59, a));
+            }
+        }
+    }
+    return QPixmap::fromImage(img);
+}
+
+QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int sizePx, const QColor& accent) const {
         const QString mapped = iconFileForPinId(slot.appId);
         const QString path1 = resolveShellIconPath(mapped);
         if (!path1.isEmpty()) {
@@ -1229,7 +1264,7 @@ private:
         m_sessionDialog.setLightMode(light);
         m_sessionDialog.setSurfaceAlpha(std::min(250, elevAlpha + 6));
 
-        const QString barBg = light ? QStringLiteral("rgba(241, 245, 251, 238)") : QStringLiteral("#080d1a");
+        const QString barBg = light ? QStringLiteral("#f1f5fb") : QStringLiteral("#080d1a");
         const QString barBorder = light ? QStringLiteral("#cbd5e1") : QStringLiteral("#192642");
         const QString fg = light ? QStringLiteral("#0f172a") : QStringLiteral("#e2eeff");
         const QString fgStrong = light ? QStringLiteral("#020617") : QStringLiteral("#f8fafc");
@@ -1242,12 +1277,19 @@ private:
         const QString pwrFg = light ? QStringLiteral("#b91c1c") : QStringLiteral("#f87171");
         const QString pwrBd = light ? QStringLiteral("#fca5a5") : QStringLiteral("#4c1d2e");
 
+        m_topbar.setAttribute(Qt::WA_StyledBackground, true);
+        m_topbar.setAutoFillBackground(true);
+        QPalette tbPal = m_topbar.palette();
+        tbPal.setColor(QPalette::Window, light ? QColor(241, 245, 251) : QColor(8, 13, 26));
+        tbPal.setColor(QPalette::WindowText, light ? QColor(15, 23, 42) : QColor(226, 238, 255));
+        m_topbar.setPalette(tbPal);
         m_topbar.setStyleSheet(QStringLiteral(
             "QWidget#TopBarRoot { background: %1; color: %3; border-bottom: 1px solid %2; }"
             "QLabel { background: transparent; border: none; color: %3; }"
             "QPushButton { background: %4; color: %3; border: 1px solid %5; border-radius: 8px; padding: 4px 9px; font-weight: 600; font-size: 11px; }"
             "QPushButton:hover { background: %6; border-color: %7; }"
         ).arg(barBg, barBorder, fg, btnBg, btnBd, btnHover, acc));
+        m_topbar.update();
 
         if (m_clockLabel) {
             m_clockLabel->setStyleSheet(QStringLiteral("font-weight: 700; font-size: 13px; color: %1;").arg(fgStrong));
@@ -1359,6 +1401,7 @@ private:
     void setupDesktopMenu() {
         connect(&m_desktop, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
             QMenu menu;
+            menu.setStyleSheet(contextMenuStyleSheet(m_cfg.appearance().themeMode == giri::shell::ThemeMode::Light));
             menu.addAction(QStringLiteral("Open Files"), [this]() { launchSpecList(launchCandidatesForPin("giri-files"), QStringLiteral("Giri Files")); });
             menu.addAction(QStringLiteral("Open Terminal"), [this]() { launchSpecList(launchCandidatesForPin("giri-terminal"), QStringLiteral("Terminal")); });
             menu.addAction(QStringLiteral("Open Settings"), [this]() { launchSpecList(launchCandidatesForPin("giri-control"), QStringLiteral("Giri Control")); });
@@ -1475,6 +1518,7 @@ private:
         m_dock.setContextMenuPolicy(Qt::CustomContextMenu);
         connect(&m_dock, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
             QMenu menu;
+            menu.setStyleSheet(contextMenuStyleSheet(m_cfg.appearance().themeMode == giri::shell::ThemeMode::Light));
             menu.addAction(QStringLiteral("Restore Defaults"), [this]() {
                 m_dockModel.restoreDefaults();
                 refreshPinAvailability();
@@ -1529,7 +1573,10 @@ private:
 
         const auto dockSlots = m_dockModel.computeSlots(m_windows);
         for (const auto& slot : dockSlots) {
-            const QPixmap px = resolveDockIconPixmap(slot, iconSz, acc);
+            QPixmap px = resolveDockIconPixmap(slot, iconSz, acc);
+            if (light && slot.appId == "giri-control") {
+                px = tintIconForLightMode(px);
+            }
             QString tip = QString::fromStdString(slot.name);
             if (slot.pinned && !slot.available && slot.state == GIRI_WIN_CLOSED) {
                 tip += QStringLiteral(" (Not installed)");
@@ -1569,6 +1616,7 @@ private:
             connect(btn, &QPushButton::customContextMenuRequested, this,
                     [this, btn, appId, appName, isPinned, primaryWid, winState, wids](const QPoint& pos) {
                 QMenu menu;
+                menu.setStyleSheet(contextMenuStyleSheet(m_cfg.appearance().themeMode == giri::shell::ThemeMode::Light));
                 if (wids.size() > 1U) {
                     for (std::uint64_t wid : wids) {
                         QString wLabel = QStringLiteral("Window");
@@ -1757,6 +1805,7 @@ private:
             const std::string normId = giri::shell::DockModel::normalizeAppId(app.desktopId);
             const bool pinned = m_dockModel.isPinned(normId);
             QMenu menu;
+            menu.setStyleSheet(contextMenuStyleSheet(m_cfg.appearance().themeMode == giri::shell::ThemeMode::Light));
             if (pinned) {
                 menu.addAction(QStringLiteral("Unpin %1 from Dock").arg(QString::fromStdString(app.name)), [this, normId]() {
                     if (m_dockModel.unpinApp(normId)) {
