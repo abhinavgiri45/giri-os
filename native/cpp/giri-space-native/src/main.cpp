@@ -53,6 +53,7 @@
 #include <QSlider>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QStyle>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -1283,12 +1284,25 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         tbPal.setColor(QPalette::Window, light ? QColor(241, 245, 251) : QColor(8, 13, 26));
         tbPal.setColor(QPalette::WindowText, light ? QColor(15, 23, 42) : QColor(226, 238, 255));
         m_topbar.setPalette(tbPal);
-        m_topbar.setStyleSheet(QStringLiteral(
-            "QWidget#TopBarRoot { background: %1; color: %3; border-bottom: 1px solid %2; }"
-            "QLabel { background: transparent; border: none; color: %3; }"
-            "QPushButton { background: %4; color: %3; border: 1px solid %5; border-radius: 8px; padding: 4px 9px; font-weight: 600; font-size: 11px; }"
-            "QPushButton:hover { background: %6; border-color: %7; }"
-        ).arg(barBg, barBorder, fg, btnBg, btnBd, btnHover, acc));
+        const QString topbarCss = QStringLiteral(
+            "QWidget#TopBarRoot { background-color: %1; color: %3; border-bottom: 1px solid %2; }"
+            "QLabel { background-color: transparent; border: none; color: %3; }"
+            "QPushButton { background-color: %4; color: %3; border: 1px solid %5; border-radius: 8px; padding: 4px 9px; font-weight: 600; font-size: 11px; }"
+            "QPushButton:hover { background-color: %6; border-color: %7; }"
+        ).arg(barBg, barBorder, fg, btnBg, btnBd, btnHover, acc);
+        m_topbar.setStyleSheet(QString());
+        m_topbar.setStyleSheet(topbarCss);
+        if (QStyle* st = m_topbar.style()) {
+            st->unpolish(&m_topbar);
+            st->polish(&m_topbar);
+        }
+        for (QPushButton* tbBtn : m_topbar.findChildren<QPushButton*>()) {
+            tbBtn->setStyleSheet(QStringLiteral(
+                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 9px; font-weight: 600; font-size: 11px; }"
+                "QPushButton:hover { background-color: %4; border-color: %5; }"
+            ).arg(btnBg, fg, btnBd, btnHover, acc));
+            tbBtn->update();
+        }
         m_topbar.update();
 
         if (m_clockLabel) {
