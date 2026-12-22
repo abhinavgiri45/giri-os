@@ -665,7 +665,7 @@ private:
         blurWidget->setLayout(blurWrap);
         glassForm->addRow(QStringLiteral("Blur Intensity:"), blurWidget);
 
-        m_reducedChk = new QCheckBox(QStringLiteral("Reduce animations (recommended for Intel HD 2000 & accessibility)"));
+        m_reducedChk = new QCheckBox(QStringLiteral("Reduce animations (recommended for Intel HD 2000 and accessibility)"));
         connect(m_reducedChk, &QCheckBox::toggled, this, [this](bool c) {
             if (m_a11yReducedChk && m_a11yReducedChk->isChecked() != c) {
                 m_a11yReducedChk->setChecked(c);
@@ -713,6 +713,8 @@ private:
         form->addRow(QStringLiteral("Positioning:"), m_wallpaperModeBox);
 
         auto* restoreBtn = new QPushButton(QStringLiteral("Restore Default (wallpaper_001)"));
+        restoreBtn->setMinimumHeight(34);
+        restoreBtn->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         connect(restoreBtn, &QPushButton::clicked, this, [this] {
             if (!m_wallpaperGallery) return;
             for (int i = 0; i < m_wallpaperGallery->count(); ++i) {
@@ -728,29 +730,36 @@ private:
                 }
             }
         });
-        form->addRow(QStringLiteral("Default:"), restoreBtn);
+        auto* defaultRow = new QHBoxLayout;
+        defaultRow->setContentsMargins(0, 4, 0, 2);
+        defaultRow->addWidget(restoreBtn);
+        defaultRow->addStretch();
+        auto* defaultWrap = new QWidget;
+        defaultWrap->setLayout(defaultRow);
+        form->addRow(QStringLiteral("Default:"), defaultWrap);
 
         m_wallpaperPreview = new QLabel;
         m_wallpaperPreview->setAlignment(Qt::AlignCenter);
-        m_wallpaperPreview->setMinimumHeight(230);
+        m_wallpaperPreview->setMinimumHeight(190);
         m_wallpaperPreview->setStyleSheet(QStringLiteral("background: #060B17; border: 1px solid rgba(56,189,248,46); border-radius: 12px; padding: 8px;"));
         body->addWidget(m_wallpaperPreview);
 
         m_wallpaperMeta = new QLabel;
-        m_wallpaperMeta->setStyleSheet(QStringLiteral("color: #94A3B8; font-size: 12px;"));
+        m_wallpaperMeta->setStyleSheet(QStringLiteral("color: #94A3B8; font-size: 12px; padding: 2px 0;"));
         body->addWidget(m_wallpaperMeta);
 
         m_wallpaperGallery = new QListWidget;
         m_wallpaperGallery->setViewMode(QListView::IconMode);
         m_wallpaperGallery->setResizeMode(QListView::Adjust);
         m_wallpaperGallery->setMovement(QListView::Static);
+        m_wallpaperGallery->setWordWrap(true);
         m_wallpaperGallery->setIconSize(QSize(160, 90));
-        m_wallpaperGallery->setGridSize(QSize(184, 126));
-        m_wallpaperGallery->setSpacing(8);
-        m_wallpaperGallery->setMinimumHeight(270);
+        m_wallpaperGallery->setGridSize(QSize(188, 138));
+        m_wallpaperGallery->setSpacing(10);
+        m_wallpaperGallery->setMinimumHeight(310);
         m_wallpaperGallery->setStyleSheet(QStringLiteral(
-            "QListWidget { background: #060B17; border: 1px solid rgba(56,189,248,36); border-radius: 12px; padding: 8px; }"
-            "QListWidget::item { color: #CBD5E1; border: 2px solid transparent; border-radius: 10px; padding: 4px; }"
+            "QListWidget { background: #060B17; border: 1px solid rgba(56,189,248,36); border-radius: 12px; padding: 10px; }"
+            "QListWidget::item { color: #CBD5E1; border: 2px solid transparent; border-radius: 10px; padding: 6px; }"
             "QListWidget::item:selected { background: rgba(14,165,233,52); border: 2px solid #38BDF8; color: #FFFFFF; }"));
 
         const QStringList wpDirs = {
@@ -824,7 +833,7 @@ private:
                     ? Qt::IgnoreAspectRatio
                     : Qt::KeepAspectRatio;
                 m_wallpaperPreview->setPixmap(
-                    QPixmap::fromImage(img).scaled(QSize(640, 220), aspectMode, Qt::SmoothTransformation));
+                    QPixmap::fromImage(img).scaled(QSize(640, 174), aspectMode, Qt::SmoothTransformation));
                 m_wallpaperPreview->setText(QString());
                 if (m_wallpaperMeta) {
                     const QFileInfo fi(p);
@@ -1123,7 +1132,7 @@ private:
 
         QFormLayout* form = nullptr;
         body->addWidget(makeCard(QStringLiteral("Visual Comfort & Motion"), QString(), form));
-        m_a11yReducedChk = new QCheckBox(QStringLiteral("Prefer reduced motion across desktop & native apps"));
+        m_a11yReducedChk = new QCheckBox(QStringLiteral("Prefer reduced motion across desktop and native apps"));
         connect(m_a11yReducedChk, &QCheckBox::toggled, this, [this](bool c) {
             if (m_reducedChk && m_reducedChk->isChecked() != c) {
                 m_reducedChk->setChecked(c);
