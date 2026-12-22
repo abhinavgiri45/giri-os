@@ -282,6 +282,7 @@ QIcon renderSectionIcon(const QString& key, int size = 18) {
 QWidget* wrapScrollable(QWidget* inner) {
     auto* scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidget(inner);
     return scroll;
