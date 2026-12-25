@@ -9,7 +9,7 @@
 # Automatically adapts to Intel HD 2000, VirtualBox, and Modern GPUs.
 # ====================================================================
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 PROFILE="classic"
 if [ "$1" = "--profile" ] && [ -n "$2" ]; then
@@ -93,12 +93,11 @@ PY
             fi
         fi
     done
-    for fallback in /usr/share/backgrounds/giri-os/wallpaper_001.png; do
-        if [ -f "$fallback" ]; then
-            printf '%s\n' "$fallback"
-            return 0
-        fi
-    done
+    fallback="/usr/share/backgrounds/giri-os/wallpaper_001.png"
+    if [ -f "$fallback" ]; then
+        printf '%s\n' "$fallback"
+        return 0
+    fi
     return 1
 }
 

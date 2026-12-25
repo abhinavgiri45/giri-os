@@ -1586,7 +1586,7 @@ jobs:
           kill -0 "$NSPACE_PID" || NATIVE_STEP8B_OK=0
           xprop -root _NET_WORKAREA > artifacts/ci-screenshots/workarea-native.txt || true
           cat artifacts/ci-screenshots/workarea-native.txt
-          QT_QPA_PLATFORM=xcb ./build-ci/native/cpp/giri-glass/giri-glass-demo --window-mode decorated > artifacts/ci-screenshots/max-app.log 2>&1 &
+          QT_QPA_PLATFORM=xcb ./build-ci/native/cpp/giri-glass/giri-glass-demo --theme dark --tier full --decorated > artifacts/ci-screenshots/max-app.log 2>&1 &
           MAXAPP_PID=$!
           sleep 1.0
           APP_WID="$(xdotool search --onlyvisible --name "GiriGlassKit" | tail -n 1 || true)"

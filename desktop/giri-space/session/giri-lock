@@ -23,7 +23,7 @@
 set -u
 umask 077
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/giri/logs"
 mkdir -p "$LOG_DIR" 2>/dev/null || true
