@@ -1,5 +1,9 @@
 name: Build Giri OS 0.1 Genesis ISO
 
+# Default-deny repository writes; elevate only in a job that demonstrably needs it.
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
     inputs:

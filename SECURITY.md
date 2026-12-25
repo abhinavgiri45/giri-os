@@ -1,49 +1,38 @@
-# Security Policy & Vulnerability Reporting
+# Giri OS Security Policy
 
-Security and user trust are primary design pillars of **Giri OS**. As a Linux distribution designed to integrate external application compatibility, gaming, and automatic system updates, rigorous security controls are maintained at every tier.
+Giri OS welcomes responsible security research. This document describes how to report suspected vulnerabilities and what maintainers can currently commit to.
 
----
+## Supported versions
 
-## 🔒 Supported Versions
+Giri OS is under active development. Security support for a released version will be stated in that release's notes. Do not assume that an unreleased branch or an old ISO receives security updates.
 
-| Version | Supported | Security Maintenance Level |
-| :--- | :--- | :--- |
-| **0.1 (Genesis)** | ✅ Yes | Active development / Base system patches |
-| **Future Releases** | ✅ Yes | Upstream Debian security tracking + Giri updates |
+| Version | Support status |
+| --- | --- |
+| Development branches | Best-effort triage; not a production security guarantee |
+| Published releases | See the specific release notes |
 
----
+## Reporting a vulnerability
 
-## 🛡️ Security Principles of Giri OS
+**Please do not publish suspected vulnerabilities in public issues, discussions, or pull requests.**
 
-1. **Cryptographically Signed Updates:**
-   - All Giri OS package indices and repository metadata (`Release`, `InRelease`) are signed with an official GPG key.
-   - SHA-256 / SHA-512 package checksums are strictly verified prior to installation.
-   - Giri Update rejects unsigned or tampered packages by default.
+Use GitHub's **Private vulnerability reporting** feature for this repository if it is enabled. If that option is unavailable, contact the repository maintainer privately through a verified contact channel listed on the repository owner's GitHub profile and ask for a secure reporting method.
 
-2. **Isolation for Windows Applications (Giri Bridge):**
-   - Untrusted `.exe` and `.msi` files are never silently executed with host root permissions.
-   - Giri Bridge runs Windows binaries within isolated prefix containers with restricted direct system access.
-   - Windows software requiring proprietary kernel drivers or ring-0 anti-cheat mechanisms are explicitly flagged, warning the user of security and compatibility boundaries.
+Include, where possible:
+- Affected component and commit, release, or package version.
+- Impact and conditions required to reproduce the issue.
+- A minimal proof of concept that does not access other people's data or disrupt systems.
+- Relevant logs with passwords, tokens, personal data, and machine identifiers removed.
 
-3. **Linux PAM Authentication:**
-   - Giri OS never stores passwords in plaintext or unhashed formats.
-   - Standard Linux PAM (`pam_unix`, `pam_faillock`) handles user authentication, session escalation via `sudo`/`polkit`, and login verification.
+Do not include live credentials or private user data in the report.
 
-4. **Zero Hidden Telemetry:**
-   - No background behavioral profiling, keystroke logging, or unsolicited network telemetry is embedded within Giri OS.
-   - All update network requests query only official, transparent repository mirrors.
+## Response expectations
 
----
+The maintainers will make a reasonable effort to acknowledge reports, investigate impact, coordinate a fix, and publish an advisory when appropriate. No fixed response or remediation deadline is promised at this stage.
 
-## 🚨 Reporting a Vulnerability
+Please allow maintainers reasonable time to investigate before public disclosure. Coordinated disclosure helps protect users.
 
-If you discover a security vulnerability in Giri OS:
+## Security claims and verification
 
-1. **Do not create a public GitHub issue.**
-2. Prepare a detailed vulnerability report including:
-   - Component affected (e.g., Giri Bridge, Giri Update, Giri Space shell, bootloader script).
-   - Steps to reproduce or proof-of-concept (PoC).
-   - Potential impact (privilege escalation, denial of service, sandbox bypass).
-   - Mitigation suggestions if known.
-3. Submit the report directly to the lead architect:
-   - **Contact:** `abhinavgiri370@gmail.com` (or directly via private vulnerability reporting on the GitHub repository).
+Security features must be described as implemented only after they have been verified in the corresponding source, build, and release. In particular, signed update metadata, package verification, application isolation, authentication controls, telemetry behavior, and secure boot or release signing must not be assumed from design documents alone.
+
+A passing CI workflow is not a complete security audit and does not prove that an installed system is secure.
