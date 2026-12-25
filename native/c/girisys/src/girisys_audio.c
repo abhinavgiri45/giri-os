@@ -67,13 +67,6 @@ static void on_sink_info(pa_context *c, const pa_sink_info *i, int eol, void *us
         q->done = true;
         return;
     }
-    /* Never report an output loopback monitor source as an operational microphone. */
-    if (i->monitor_of_sink != PA_INVALID_INDEX ||
-        (i->name && strstr(i->name, ".monitor") != NULL)) {
-        q->result.available = false;
-        q->done = true;
-        return;
-    }
     {
         pa_volume_t avg = pa_cvolume_avg(&i->volume);
         double pct = ((double)avg / (double)PA_VOLUME_NORM) * 100.0;
