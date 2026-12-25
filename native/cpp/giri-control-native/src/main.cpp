@@ -56,6 +56,7 @@
 #include <QWidget>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -1619,7 +1620,13 @@ int main(int argc, char* argv[]) {
                 qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
             }
         } else if (arg == "--section" && i + 1 < argc) {
-            sectionIdx = std::clamp(std::atoi(argv[++i]), 0, kTotalSections - 1);
+            const char* rawSection = argv[++i];
+            errno = 0;
+            char* endp = nullptr;
+            const long v = std::strtol(rawSection, &endp, 10);
+            if (errno == 0 && endp != rawSection && *endp == '\0') {
+                sectionIdx = std::clamp(static_cast<int>(v), 0, kTotalSections - 1);
+            }
         } else if (arg == "--preview-frame" && i + 1 < argc) {
             previewOut = argv[++i];
         }

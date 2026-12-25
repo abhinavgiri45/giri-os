@@ -87,6 +87,9 @@ TEST(GiriAccountsTest, SwitchPlanEnforcesLockFirstAndRefusesLockedOrUnknown) {
     EXPECT_EQ(plan.action, GIRI_SWITCH_LOCK_CURRENT);
     EXPECT_TRUE(plan.lock_current_first);
 
+    // Invalid session buffer when count > 0 must fail closed
+    EXPECT_EQ(giri_accounts_build_switch_plan(&list, nullptr, 1U, "bob", &plan), GIRI_ACCOUNTS_ERR_INVALID_ARG);
+
     // Existing session -> lock first, then activate session c2
     ASSERT_EQ(giri_accounts_build_switch_plan(&list, sessions, 1U, "bob", &plan), GIRI_ACCOUNTS_OK);
     EXPECT_EQ(plan.action, GIRI_SWITCH_ACTIVATE_SESSION);

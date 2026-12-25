@@ -111,5 +111,14 @@ fi
 test -f /usr/share/xsessions/giri-space-classic.desktop || { echo "[-] ASSERTION FAILED: missing classic desktop"; exit 1; }
 test -x /usr/bin/giri-session || { echo "[-] ASSERTION FAILED: /usr/bin/giri-session not executable"; exit 1; }
 test -x /usr/bin/giri-lock || { echo "[-] ASSERTION FAILED: /usr/bin/giri-lock not executable"; exit 1; }
+test -f /etc/lightdm/lightdm-gtk-greeter.conf || { echo "[-] ASSERTION FAILED: /etc/lightdm/lightdm-gtk-greeter.conf missing"; exit 1; }
+test -f /etc/default/grub.d/90-giri-splash.cfg || { echo "[-] ASSERTION FAILED: /etc/default/grub.d/90-giri-splash.cfg missing"; exit 1; }
+grep -q 'splash' /etc/default/grub.d/90-giri-splash.cfg || { echo "[-] ASSERTION FAILED: splash missing from /etc/default/grub.d/90-giri-splash.cfg"; exit 1; }
+test -x /usr/bin/brave-browser || { echo "[-] ASSERTION FAILED: /usr/bin/brave-browser missing"; exit 1; }
+test -f /usr/share/keyrings/brave-browser-archive-keyring.gpg || { echo "[-] ASSERTION FAILED: Brave GPG keyring missing"; exit 1; }
+test -f /etc/apt/sources.list.d/brave-browser-release.sources || { echo "[-] ASSERTION FAILED: Brave APT .sources missing"; exit 1; }
+test -f /etc/apt/preferences.d/90-giri-brave-official || { echo "[-] ASSERTION FAILED: Brave APT pin missing"; exit 1; }
+test -f /usr/share/applications/brave-browser.desktop || { echo "[-] ASSERTION FAILED: brave-browser.desktop missing"; exit 1; }
+test -f /var/lib/giri/brave-provenance.txt || { echo "[-] ASSERTION FAILED: Brave provenance record missing"; exit 1; }
 
-echo ">>> [Giri OS Audit] Giri Space session verification PASSED."
+echo ">>> [Giri OS Audit] Giri Space session & official Brave Browser verification PASSED."

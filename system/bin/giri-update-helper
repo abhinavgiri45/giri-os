@@ -1,0 +1,100 @@
+#!/bin/sh
+set -eu
+umask 077
+
+# ====================================================================
+# Giri OS — Privileged APT Update Helper (giri-update-helper)
+# Invoked ONLY via pkexec / Polkit (com.girios.updater.*).
+# The graphical giri-update-native client NEVER runs as root.
+#
+# SECURITY CONTRACT:
+# - Strict fixed action allowlist: refresh | simulate | apply-safe
+# - Zero arbitrary package names, flags, or shell evaluation.
+# - Zero --allow-unauthenticated / --allow-downgrades / --force-yes.
+# - Exclusive flock + dpkg lock check + minimum 2048 MiB free space.
+# - Preserves /home, user accounts, and modified /etc conffiles.
+# ====================================================================
+
+if [ "$#" -ne 1 ]; then
+    echo "ERROR: Usage: giri-update-helper <refresh|simulate|apply-safe>" >&2
+    exit 64
+fi
+
+ACTION="$1"
+case "$ACTION" in
+    refresh|simulate|apply-safe) ;;
+    *)
+        echo "ERROR: Unsupported updater action: $ACTION" >&2
+        exit 64
+        ;;
+esac
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "ERROR: giri-update-helper must run as root via pkexec/Polkit." >&2
+    exit 77
+fi
+
+LOCK_PATH="/run/lock/giri-update.lock"
+LOG_DIR="/var/log/giri-update"
+LOG_FILE="${LOG_DIR}/helper.log"
+mkdir -p /run/lock "$LOG_DIR"
+chmod 0700 "$LOG_DIR"
+
+if [ -L "$LOCK_PATH" ]; then
+    echo "ERROR: Refusing to open symlink lock path: $LOCK_PATH" >&2
+    exit 73
+fi
+
+exec 9>"$LOCK_PATH"
+if ! command -v flock >/dev/null 2>&1; then
+    echo "ERROR: flock is required for safe update locking." >&2
+    exit 69
+fi
+if ! flock -n 9; then
+    echo "ERROR: Another Giri update operation is already running." >&2
+    exit 75
+fi
+
+# Respect active dpkg/apt transactions
+if command -v fuser >/dev/null 2>&1; then
+    if fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || fuser /var/lib/apt/lists/lock >/dev/null 2>&1; then
+        echo "ERROR: Package database is locked by another apt/dpkg process." >&2
+        exit 75
+    fi
+fi
+
+# Check free disk space (>= 2048 MiB) before applying updates
+FREE_MIB="$(df -Pm / | awk 'NR==2 {print $4}')"
+if [ -z "$FREE_MIB" ] || [ "$FREE_MIB" -lt 2048 ]; then
+    echo "ERROR: Insufficient free disk space on / (${FREE_MIB:-unknown} MiB; minimum 2048 MiB required)." >&2
+    exit 70
+fi
+
+export DEBIAN_FRONTEND=noninteractive
+export LC_ALL=C.UTF-8
+
+printf '[%s] start action=%s free_mib=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$ACTION" "$FREE_MIB" >> "$LOG_FILE"
+chmod 0600 "$LOG_FILE" 2>/dev/null || true
+
+set +e
+case "$ACTION" in
+    refresh)
+        apt-get update
+        RC=$?
+        ;;
+    simulate)
+        apt-get -s upgrade
+        RC=$?
+        ;;
+    apply-safe)
+        apt-get -y \
+            -o Dpkg::Options::="--force-confdef" \
+            -o Dpkg::Options::="--force-confold" \
+            upgrade
+        RC=$?
+        ;;
+esac
+set -e
+
+printf '[%s] finish action=%s rc=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$ACTION" "$RC" >> "$LOG_FILE"
+exit "$RC"

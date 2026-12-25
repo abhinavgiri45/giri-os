@@ -16,14 +16,29 @@
 namespace {
 
 std::vector<std::string> tailLines(const std::string& path, std::size_t maxLines) {
-    std::ifstream ifs(path);
+    constexpr std::streamoff kMaxTailBytes = 256 * 1024;
+    std::ifstream ifs(path, std::ios::binary | std::ios::ate);
     if (!ifs.is_open()) {
         return {"(No previous session log found at " + path + ")"};
     }
+    const std::streampos endPos = ifs.tellg();
+    bool truncated = false;
+    if (endPos > kMaxTailBytes) {
+        ifs.seekg(endPos - kMaxTailBytes);
+        truncated = true;
+    } else {
+        ifs.seekg(0);
+    }
     std::vector<std::string> all;
     std::string line;
+    if (truncated) {
+        std::getline(ifs, line); // discard partial leading line
+    }
     while (std::getline(ifs, line)) {
         all.push_back(line);
+        if (all.size() > maxLines * 4) {
+            all.erase(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(all.size() - maxLines));
+        }
     }
     if (all.size() <= maxLines) {
         return all;
@@ -117,6 +132,8 @@ int main(int argc, char** argv) {
             verify = true;
         } else if (arg == "--log" && i + 1 < argc) {
             logPath = argv[++i];
+        } else if (!arg.empty() && arg[0] != '-') {
+            logPath = arg;
         }
     }
 

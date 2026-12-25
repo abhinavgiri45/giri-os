@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+# Never remove user configuration or personal data under /home on package removal.
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    if command -v ldconfig >/dev/null 2>&1; then
+        ldconfig || true
+    fi
+fi
+#DEBHELPER#
+exit 0

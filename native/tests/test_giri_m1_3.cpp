@@ -143,6 +143,36 @@ TEST(UpdateClientTest, SourcesKeyringsSecurityAndLock) {
     EXPECT_FALSE(girishell::UpdateClient::areAptArgsSafe({"$(id)"}));
     EXPECT_EQ(girishell::UpdateClient::countUpgradableLines("Inst foo [1] (2 Debian)\nConf foo\nInst bar\n"), 2);
 
+    // Update categorization & channels
+    auto cats = girishell::UpdateClient::parseCategorizedSimulation(
+        "Inst openssl [3.0.11] (3.0.15 Debian-Security:12/stable-security [amd64])\n"
+        "Inst brave-browser [131.0] (132.0 Brave:stable [amd64])\n"
+        "Inst systemd [252.26] (252.30 Debian:12.8/stable [amd64])\n");
+    ASSERT_EQ(cats.size(), 3u);
+    EXPECT_EQ(cats[0].category, girishell::UpdateCategory::Security);
+    EXPECT_EQ(cats[1].category, girishell::UpdateCategory::Application);
+    EXPECT_EQ(cats[2].category, girishell::UpdateCategory::System);
+
+    girishell::UpdateChannel parsedCh = girishell::UpdateChannel::Stable;
+    EXPECT_TRUE(girishell::UpdateClient::parseChannel("beta", parsedCh));
+    EXPECT_EQ(parsedCh, girishell::UpdateChannel::Beta);
+    EXPECT_FALSE(girishell::UpdateClient::parseChannel("nightly;rm", parsedCh));
+    EXPECT_TRUE(client.saveChannelConfigAtomic(girishell::UpdateChannel::Beta, (dir / "channel.json").string()));
+    EXPECT_EQ(client.loadChannelConfig((dir / "channel.json").string()), girishell::UpdateChannel::Beta);
+
+    // Backend abstraction (no paid billing required)
+    auto backend = girishell::UpdateClient::createDefaultBackend();
+    ASSERT_NE(backend, nullptr);
+    EXPECT_FALSE(backend->isCloudBillingRequired());
+    EXPECT_FALSE(backend->supportsRemoteFetch());
+
+    // Major upgrade readiness checks
+    EXPECT_FALSE(girishell::UpdateClient::evaluateMajorUpgradeReadiness("bullseye", 20000, true, true).ready);
+    EXPECT_FALSE(girishell::UpdateClient::evaluateMajorUpgradeReadiness("trixie", 4096, true, true).ready);
+    EXPECT_FALSE(girishell::UpdateClient::evaluateMajorUpgradeReadiness("trixie", 20000, false, true).ready);
+    EXPECT_FALSE(girishell::UpdateClient::evaluateMajorUpgradeReadiness("trixie", 20000, true, false).ready);
+    EXPECT_TRUE(girishell::UpdateClient::evaluateMajorUpgradeReadiness("trixie", 20000, true, true).ready);
+
     std::string lockFile = (dir / "update.lock").string();
     girishell::UpdateOperationLock lock1(lockFile);
     girishell::UpdateOperationLock lock2(lockFile);

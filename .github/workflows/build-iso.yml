@@ -74,7 +74,7 @@ jobs:
           echo "======================================================================"
           echo "           GIRI OS 0.1 'GENESIS' CLOUD BUILD ENVIRONMENT              "
           echo "                Founder & Lead Architect: Abhinav Giri                "
-          echo "                 One System. Infinite Possibilities.                  "
+          echo "                 A new way to experience computing.                  "
           echo "======================================================================"
           uname -a
           lsb_release -a || true
@@ -278,7 +278,8 @@ jobs:
           echo "[+] Verifying live-build hooks executed and Plymouth/live user/canonical kernel are real..."
           for hook_marker in \
             "Configuring System Branding & Live User Environment" \
-            "Giri Space session verification PASSED" \
+            "Official Brave Browser" \
+            "Giri Space session & official Brave Browser verification PASSED" \
             "Ensuring Canonical Bootloader Kernel & Initrd"; do
             if ! grep -qF "${hook_marker}" releases/build.log; then
               echo "[-] CRITICAL AUDIT FAILURE: live-build hook did NOT execute (missing marker: ${hook_marker})"
@@ -287,6 +288,37 @@ jobs:
               exit 1
             fi
           done
+
+          echo "[+] Auditing official Brave Browser installation, keyring, pin & safety flags in SquashFS..."
+          for req_path in \
+            /mnt/giri_squashfs_audit/usr/bin/brave-browser \
+            /mnt/giri_squashfs_audit/usr/share/keyrings/brave-browser-archive-keyring.gpg \
+            /mnt/giri_squashfs_audit/etc/apt/sources.list.d/brave-browser-release.sources \
+            /mnt/giri_squashfs_audit/etc/apt/preferences.d/90-giri-brave-official \
+            /mnt/giri_squashfs_audit/usr/share/applications/brave-browser.desktop \
+            /mnt/giri_squashfs_audit/var/lib/giri/brave-provenance.txt \
+            /mnt/giri_squashfs_audit/usr/bin/giri-update-helper \
+            /mnt/giri_squashfs_audit/usr/share/polkit-1/actions/com.girios.updater.policy; do
+            if [ ! -e "${req_path}" ]; then
+              echo "[-] CRITICAL AUDIT FAILURE: missing ${req_path} in SquashFS!"
+              sudo umount /mnt/giri_squashfs_audit || true
+              sudo umount /mnt/giri_iso_audit || true
+              exit 1
+            fi
+          done
+          if ! grep -qF "required_primary_fpr=DBF1A116C220B8C7164F98230686B78420038257" /mnt/giri_squashfs_audit/var/lib/giri/brave-provenance.txt; then
+            echo "[-] CRITICAL AUDIT FAILURE: Brave provenance missing pinned primary fingerprint!"
+            sudo umount /mnt/giri_squashfs_audit || true
+            sudo umount /mnt/giri_iso_audit || true
+            exit 1
+          fi
+          if grep -qE -- '--no-sandbox|--ignore-certificate-errors|--disable-web-security' /mnt/giri_squashfs_audit/usr/share/applications/brave-browser.desktop; then
+            echo "[-] CRITICAL AUDIT FAILURE: unsafe Chromium flag in brave-browser.desktop!"
+            sudo umount /mnt/giri_squashfs_audit || true
+            sudo umount /mnt/giri_iso_audit || true
+            exit 1
+          fi
+          cat /mnt/giri_squashfs_audit/var/lib/giri/brave-provenance.txt
           if [ ! -f /mnt/giri_iso_audit/live/vmlinuz ] || [ ! -f /mnt/giri_iso_audit/live/initrd.img ]; then
             echo "[-] CRITICAL AUDIT FAILURE: canonical /live/vmlinuz or /live/initrd.img missing on ISO!"
             sudo umount /mnt/giri_squashfs_audit || true
@@ -335,7 +367,9 @@ jobs:
             /usr/share/giri-space/shell/icons/vol-high.png \
             /usr/share/giri-space/shell/icons/bell.png \
             /usr/share/giri-space/shell/icons/controls.png \
-            /usr/share/giri-space/shell/icons/power.png; do
+            /usr/share/giri-space/shell/icons/power.png \
+            /etc/lightdm/lightdm-gtk-greeter.conf \
+            /etc/default/grub.d/90-giri-splash.cfg; do
             if [ ! -f "/mnt/giri_squashfs_audit${req_cfg}" ]; then
               echo "[-] CRITICAL AUDIT FAILURE: ${req_cfg} is missing from SquashFS!"
               sudo umount /mnt/giri_squashfs_audit || true
@@ -343,6 +377,12 @@ jobs:
               exit 1
             fi
           done
+          if ! grep -q 'splash' /mnt/giri_squashfs_audit/etc/default/grub.d/90-giri-splash.cfg; then
+            echo "[-] CRITICAL AUDIT FAILURE: splash missing from /etc/default/grub.d/90-giri-splash.cfg!"
+            sudo umount /mnt/giri_squashfs_audit || true
+            sudo umount /mnt/giri_iso_audit || true
+            exit 1
+          fi
           echo "[+] PASSED: All 13 native binaries + desktop/compositor/theme configs + Calamares cleanup verified in final SquashFS!"
           sudo umount /mnt/giri_squashfs_audit || true
           sudo umount /mnt/giri_iso_audit || true
@@ -394,7 +434,7 @@ jobs:
           **Build Platform:** GitHub Actions (Ubuntu 24.04 LTS Runner)  
           **Operating System:** Giri OS  
           **Release:** 0.1 Genesis  
-          **Tagline:** ONE SYSTEM. INFINITE POSSIBILITIES.  
+          **Tagline:** A new way to experience computing.  
           **Founder & Lead Architect:** Abhinav Giri  
           **Base Distribution:** Debian 12 (Bookworm) amd64  
           **Kernel Flavour:** Linux amd64  

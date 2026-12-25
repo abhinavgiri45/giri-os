@@ -1,0 +1,8 @@
+giri-os-native (0.1.0-1) bookworm; urgency=medium
+
+  * Initial Debian 12 Bookworm native C17/C++20 package definition.
+  * Includes icon-first 3-zone Topbar, deterministic clock/date formatting,
+    EWMH Dock strut reservation, Hardware & Drivers advisor, updater
+    read-only/dry-run foundation, and Polkit updater action policy.
+
+ -- Abhinav Giri <abhinavgiri370@gmail.com>  Fri, 25 Dec 2026 23:04:00 +0530

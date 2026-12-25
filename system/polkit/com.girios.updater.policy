@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Giri OS</vendor>
+  <vendor_url>https://github.com/abhinavgiri45/giri-os</vendor_url>
+
+  <action id="com.girios.updater.refresh">
+    <description>Refresh authenticated APT package metadata</description>
+    <message>Authentication is required to refresh system package metadata.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/giri-update-helper</annotate>
+  </action>
+
+  <action id="com.girios.updater.apply">
+    <description>Apply verified system and application updates</description>
+    <message>Authentication is required to install verified updates on Giri OS.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/giri-update-helper</annotate>
+  </action>
+</policyconfig>

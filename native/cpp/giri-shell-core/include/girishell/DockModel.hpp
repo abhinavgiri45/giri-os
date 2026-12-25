@@ -1,6 +1,7 @@
 #ifndef GIRISHELL_DOCK_MODEL_HPP
 #define GIRISHELL_DOCK_MODEL_HPP
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -48,6 +49,14 @@ struct DockClickDecision {
     std::uint64_t targetWid{0};
 };
 
+// Pure EWMH _NET_WM_STRUT (4 cardinals) and _NET_WM_STRUT_PARTIAL (12 cardinals)
+// reservation descriptor so maximized windows never overlap Topbar or Dock.
+struct EwmhStrutSpec {
+    std::array<std::uint32_t, 4> strut{};
+    std::array<std::uint32_t, 12> partial{};
+    bool active{false};
+};
+
 class DockModel {
 public:
     DockModel();
@@ -69,6 +78,18 @@ public:
     static std::string normalizeAppId(const std::string& rawId);
     static std::vector<DockPinEntry> defaultEntries();
     static std::optional<DockPinEntry> defaultEntryForId(const std::string& appId);
+    static EwmhStrutSpec computeStrutPartial(
+        int rootW,
+        int rootH,
+        int monX,
+        int monY,
+        int monW,
+        int monH,
+        int panelHeight,
+        int edgeMargin,
+        bool topEdge,
+        bool autoHidden
+    ) noexcept;
 
 private:
     std::vector<DockPinEntry> m_pins;

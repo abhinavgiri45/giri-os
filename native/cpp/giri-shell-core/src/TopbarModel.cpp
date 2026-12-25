@@ -202,8 +202,150 @@ std::string TopbarModel::sanitizeDateFormat(const std::string& fmt) {
 
 bool TopbarModel::isForbiddenModeLabel(const std::string& label) {
     const std::string low = toLowerAscii(label);
-    return low == "core" || low == "dev" || low == "game" || low == "media" || low == "modern" ||
+    return low == "core" || low == "dev" || low == "game" || low == "media" ||
+           low == "modern" || low == "standard" ||
            low == "1 core" || low == "2 dev" || low == "3 game" || low == "4 media";
+}
+
+bool TopbarModel::isLeapYear(int year) noexcept {
+    return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+}
+
+int TopbarModel::daysInMonth(int year, int month) noexcept {
+    static constexpr int kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (month < 1 || month > 12) {
+        return 30;
+    }
+    if (month == 2 && isLeapYear(year)) {
+        return 29;
+    }
+    return kDays[month - 1];
+}
+
+int TopbarModel::dayOfWeek(int year, int month, int day) noexcept {
+    // Sakamoto's algorithm: returns 0=Sunday .. 6=Saturday.
+    static constexpr int kOffset[12] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+    int y = year;
+    if (month < 3) {
+        --y;
+    }
+    const int w = (y + y / 4 - y / 100 + y / 400 + kOffset[std::clamp(month, 1, 12) - 1] + day) % 7;
+    return w < 0 ? w + 7 : w;
+}
+
+ClockSnapshot TopbarModel::advanceClockSeconds(const ClockSnapshot& snap, std::int64_t deltaSeconds) noexcept {
+    ClockSnapshot out = snap;
+    out.month = std::clamp(out.month, 1, 12);
+    out.day = std::clamp(out.day, 1, daysInMonth(out.year, out.month));
+    out.hour = std::clamp(out.hour, 0, 23);
+    out.minute = std::clamp(out.minute, 0, 59);
+    out.second = std::clamp(out.second, 0, 59);
+
+    std::int64_t secOfDay = static_cast<std::int64_t>(out.hour) * 3600 +
+                            static_cast<std::int64_t>(out.minute) * 60 +
+                            static_cast<std::int64_t>(out.second) + deltaSeconds;
+    std::int64_t dayDelta = 0;
+    while (secOfDay >= 86400) {
+        secOfDay -= 86400;
+        ++dayDelta;
+    }
+    while (secOfDay < 0) {
+        secOfDay += 86400;
+        --dayDelta;
+    }
+    out.hour = static_cast<int>(secOfDay / 3600);
+    out.minute = static_cast<int>((secOfDay % 3600) / 60);
+    out.second = static_cast<int>(secOfDay % 60);
+
+    while (dayDelta > 0) {
+        ++out.day;
+        if (out.day > daysInMonth(out.year, out.month)) {
+            out.day = 1;
+            ++out.month;
+            if (out.month > 12) {
+                out.month = 1;
+                ++out.year;
+            }
+        }
+        --dayDelta;
+    }
+    while (dayDelta < 0) {
+        --out.day;
+        if (out.day < 1) {
+            --out.month;
+            if (out.month < 1) {
+                out.month = 12;
+                --out.year;
+            }
+            out.day = daysInMonth(out.year, out.month);
+        }
+        ++dayDelta;
+    }
+    return out;
+}
+
+std::string TopbarModel::formatDate(const ClockSnapshot& snap, const std::string& dateFormat) {
+    static constexpr const char* kShortDay[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    static constexpr const char* kShortMon[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                                  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    static constexpr const char* kLongMon[12] = {"January", "February", "March", "April", "May", "June",
+                                                 "July", "August", "September", "October", "November", "December"};
+    const int mon = std::clamp(snap.month, 1, 12);
+    const int day = std::clamp(snap.day, 1, daysInMonth(snap.year, mon));
+    const int dow = dayOfWeek(snap.year, mon, day);
+    const std::string fmt = sanitizeDateFormat(dateFormat);
+
+    auto pad2 = [](int v) -> std::string {
+        std::string s = std::to_string(v);
+        return v < 10 ? ("0" + s) : s;
+    };
+    auto pad4 = [](int v) -> std::string {
+        std::string s = std::to_string(std::max(0, v));
+        while (s.size() < 4U) {
+            s.insert(s.begin(), '0');
+        }
+        return s;
+    };
+
+    if (fmt == "ddd, d MMM") {
+        return std::string(kShortDay[dow]) + ", " + std::to_string(day) + " " + kShortMon[mon - 1];
+    }
+    if (fmt == "yyyy-MM-dd") {
+        return pad4(snap.year) + "-" + pad2(mon) + "-" + pad2(day);
+    }
+    if (fmt == "MM/dd/yyyy") {
+        return pad2(mon) + "/" + pad2(day) + "/" + pad4(snap.year);
+    }
+    if (fmt == "dd/MM/yyyy") {
+        return pad2(day) + "/" + pad2(mon) + "/" + pad4(snap.year);
+    }
+    if (fmt == "MMMM d") {
+        return std::string(kLongMon[mon - 1]) + " " + std::to_string(day);
+    }
+    // Default: "ddd MMM d"
+    return std::string(kShortDay[dow]) + " " + kShortMon[mon - 1] + " " + std::to_string(day);
+}
+
+std::string TopbarModel::formatTime(const ClockSnapshot& snap, bool clock24h, bool showSeconds) {
+    const int h = std::clamp(snap.hour, 0, 23);
+    const int m = std::clamp(snap.minute, 0, 59);
+    const int s = std::clamp(snap.second, 0, 59);
+    auto pad2 = [](int v) -> std::string {
+        return v < 10 ? ("0" + std::to_string(v)) : std::to_string(v);
+    };
+    if (clock24h) {
+        return showSeconds ? (pad2(h) + ":" + pad2(m) + ":" + pad2(s))
+                           : (pad2(h) + ":" + pad2(m));
+    }
+    const bool pm = (h >= 12);
+    const int h12 = (h % 12 == 0) ? 12 : (h % 12);
+    return (showSeconds ? (pad2(h12) + ":" + pad2(m) + ":" + pad2(s))
+                        : (pad2(h12) + ":" + pad2(m))) +
+           (pm ? " PM" : " AM");
+}
+
+std::string TopbarModel::formatClockDisplay(const ClockSnapshot& snap, const TopbarConfig& cfg) {
+    return formatDate(snap, cfg.dateFormat) + "  \xE2\x80\xA2  " + formatTime(snap, cfg.clock24h, cfg.showSeconds);
 }
 
 std::string TopbarModel::defaultConfigPath(const std::string& configDir) {

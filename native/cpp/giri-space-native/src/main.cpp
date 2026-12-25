@@ -63,6 +63,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -477,6 +478,12 @@ std::vector<LaunchSpec> launchCandidatesForPin(const std::string& appId) {
             {QStringLiteral("gnome-system-monitor"), {}},
         };
     }
+    if (appId == "brave-browser") {
+        return {
+            {QStringLiteral("brave-browser"), {}},
+            {QStringLiteral("brave-browser-stable"), {}},
+        };
+    }
     if (appId == "giri-control") {
         return {
             {QStringLiteral("giri-control-native"), {}},
@@ -562,8 +569,29 @@ void applyX11DesktopHints(QWidget& w) {
     xcb_disconnect(conn);
 }
 
-void applyX11StrutHints(QWidget& w, uint32_t top, uint32_t bottom, uint32_t screenW, uint32_t screenH) {
-    (void)screenH;
+void xcbDeleteProp(xcb_connection_t* conn, xcb_window_t win, const char* atomName) {
+    const xcb_intern_atom_cookie_t ck = xcb_intern_atom(conn, 1, static_cast<uint16_t>(std::strlen(atomName)), atomName);
+    xcb_intern_atom_reply_t* rep = xcb_intern_atom_reply(conn, ck, nullptr);
+    if (!rep) {
+        return;
+    }
+    xcb_delete_property(conn, win, rep->atom);
+    std::free(rep);
+}
+
+QSize queryX11RootSize() {
+    xcb_connection_t* conn = xcb_connect(nullptr, nullptr);
+    if (!conn || xcb_connection_has_error(conn)) {
+        if (conn) xcb_disconnect(conn);
+        return {};
+    }
+    const xcb_screen_t* scr = xcb_setup_roots_iterator(xcb_get_setup(conn)).data;
+    const QSize sz = scr ? QSize(scr->width_in_pixels, scr->height_in_pixels) : QSize();
+    xcb_disconnect(conn);
+    return sz;
+}
+
+void applyX11StrutHints(QWidget& w, const giri::shell::EwmhStrutSpec& spec) {
     if (!QGuiApplication::platformName().contains(QStringLiteral("xcb"), Qt::CaseInsensitive)) {
         return;
     }
@@ -585,17 +613,13 @@ void applyX11StrutHints(QWidget& w, uint32_t top, uint32_t bottom, uint32_t scre
     };
     xcbSetAtomListProp(conn, win, "_NET_WM_STATE", states, 4U);
 
-    const uint32_t strut[4] = {0U, 0U, top, bottom};
-    xcbSetCardinalProp(conn, win, "_NET_WM_STRUT", strut, 4U);
-
-    const uint32_t endX = screenW > 0U ? (screenW - 1U) : 0U;
-    const uint32_t partial[12] = {
-        0U, 0U, top, bottom,
-        0U, 0U, 0U, 0U,
-        0U, top > 0U ? endX : 0U,
-        0U, bottom > 0U ? endX : 0U
-    };
-    xcbSetCardinalProp(conn, win, "_NET_WM_STRUT_PARTIAL", partial, 12U);
+    if (spec.active) {
+        xcbSetCardinalProp(conn, win, "_NET_WM_STRUT", spec.strut.data(), 4U);
+        xcbSetCardinalProp(conn, win, "_NET_WM_STRUT_PARTIAL", spec.partial.data(), 12U);
+    } else {
+        xcbDeleteProp(conn, win, "_NET_WM_STRUT");
+        xcbDeleteProp(conn, win, "_NET_WM_STRUT_PARTIAL");
+    }
     xcb_flush(conn);
     xcb_disconnect(conn);
 }
@@ -623,7 +647,8 @@ void applyX11OverlayHints(QWidget& w) {
 }
 #else
 inline void applyX11DesktopHints(QWidget&) {}
-inline void applyX11StrutHints(QWidget&, uint32_t, uint32_t, uint32_t, uint32_t) {}
+inline QSize queryX11RootSize() { return {}; }
+inline void applyX11StrutHints(QWidget&, const giri::shell::EwmhStrutSpec&) {}
 inline void applyX11OverlayHints(QWidget&) {}
 #endif
 
@@ -1010,7 +1035,8 @@ public:
             m_desktop.show();
             m_desktop.lower();
             m_topbar.show();
-            m_dock.show();
+            m_dock.setVisible(!m_cfg.desktop().dockAutoHide);
+            applyPanelStruts();
             m_shellReady = true;
             appendShellLog(QStringLiteral("giri-space-native mapped desktop/topbar/dock"));
             QTimer::singleShot(50, this, [this]() { refreshTelemetry(); });
@@ -1020,7 +1046,9 @@ public:
                 applyPanelStruts();
                 m_desktop.lower();
                 m_topbar.raise();
-                m_dock.raise();
+                if (!m_cfg.desktop().dockAutoHide) {
+                    m_dock.raise();
+                }
                 // Trigger GLX damage/pixmap rebind under Picom 9.1 (mirrors GiriGlassKit Fix C)
                 m_desktop.resize(std::max(1, g.width() - 1), g.height());
                 m_desktop.resize(g.width(), g.height());
@@ -1029,7 +1057,7 @@ public:
                 layoutTopbarZones();
                 const int origDockW = m_dock.width();
                 const int origDockH = m_dock.height();
-                if (origDockW > 2) {
+                if (!m_cfg.desktop().dockAutoHide && origDockW > 2) {
                     m_dock.resize(origDockW - 1, origDockH);
                     m_dock.repaint();
                     QTimer::singleShot(30, this, [this, origDockW, origDockH]() {
@@ -1037,6 +1065,7 @@ public:
                         m_dock.resize(origDockW, origDockH);
                         m_dock.update();
                         m_dock.repaint();
+                        applyPanelStruts();
                     });
                 }
                 m_desktop.update();
@@ -1446,8 +1475,11 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         const QString topbarCss = QStringLiteral(
             "QWidget#TopBarRoot { background-color: %1; color: %3; border-bottom: 1px solid %2; }"
             "QLabel { background-color: transparent; border: none; color: %3; }"
-            "QPushButton { background-color: %4; color: %3; border: 1px solid %5; border-radius: 8px; padding: 4px 7px; font-weight: 600; font-size: 11px; }"
+            "QPushButton { background-color: %4; color: %3; border: 1px solid %5; border-radius: 8px; padding: 4px 7px; font-weight: 600; font-size: 11px; min-width: 28px; min-height: 22px; }"
             "QPushButton:hover { background-color: %6; border-color: %7; }"
+            "QPushButton:pressed { background-color: rgba(37, 99, 235, 195); color: #ffffff; border-color: %7; }"
+            "QPushButton:focus { border: 1px solid %7; outline: none; }"
+            "QPushButton:disabled { opacity: 0.45; }"
         ).arg(barBg, barBorder, fg, btnBg, btnBd, btnHover, acc);
         m_topbar.setStyleSheet(QString());
         m_topbar.setStyleSheet(topbarCss);
@@ -1457,8 +1489,11 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         }
         for (QPushButton* tbBtn : m_topbar.findChildren<QPushButton*>()) {
             tbBtn->setStyleSheet(QStringLiteral(
-                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 7px; font-weight: 600; font-size: 11px; }"
+                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 7px; font-weight: 600; font-size: 11px; min-width: 28px; min-height: 22px; }"
                 "QPushButton:hover { background-color: %4; border-color: %5; }"
+                "QPushButton:pressed { background-color: rgba(37, 99, 235, 195); color: #ffffff; border-color: %5; }"
+                "QPushButton:focus { border: 1px solid %5; outline: none; }"
+                "QPushButton:disabled { opacity: 0.45; }"
             ).arg(btnBg, fg, btnBd, btnHover, acc));
             tbBtn->update();
         }
@@ -1470,34 +1505,32 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         if (m_activeAppLabel) {
             m_activeAppLabel->setStyleSheet(QStringLiteral("font-size: 12px; font-weight: 600; color: %1; padding: 0 6px;").arg(muted));
         }
-        if (m_telemetryLabel) {
-            m_telemetryLabel->setStyleSheet(QStringLiteral("background: %1; border: 1px solid %2; border-radius: 8px; padding: 3px 9px; color: %3; font-size: 11px;").arg(fieldBg, btnBd, muted));
-        }
-        if (m_netLabel) {
-            m_netLabel->setStyleSheet(QStringLiteral("color: %1; padding: 0 6px 0 0; font-size: 11px;").arg(muted));
-        }
         if (m_batteryLabel) {
             m_batteryLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 11px; padding: 0 4px;").arg(muted));
         }
         if (m_qsBtn) {
             m_qsBtn->setIcon(themedTopbarIcon(QStringLiteral("controls.png"), QStringLiteral("controls"), light));
             m_qsBtn->setStyleSheet(QStringLiteral(
-                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 7px; font-weight: 600; font-size: 11px; }"
-                "QPushButton:hover { background-color: %4; border-color: %5; }")
+                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 7px; font-weight: 600; font-size: 11px; min-width: 28px; min-height: 22px; }"
+                "QPushButton:hover { background-color: %4; border-color: %5; }"
+                "QPushButton:pressed { background-color: rgba(37, 99, 235, 195); color: #ffffff; border-color: %5; }"
+                "QPushButton:focus { border: 1px solid %5; outline: none; }")
                 .arg(btnBg, light ? QStringLiteral("#0369a1") : acc, btnBd, btnHover, acc));
         }
         if (m_pwrBtn) {
             m_pwrBtn->setIcon(themedTopbarIcon(QStringLiteral("power.png"), QStringLiteral("power"), light));
             m_pwrBtn->setStyleSheet(QStringLiteral(
-                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 7px; font-weight: 600; font-size: 11px; }"
-                "QPushButton:hover { background-color: %1; border-color: %2; }")
+                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 7px; font-weight: 600; font-size: 11px; min-width: 28px; min-height: 22px; }"
+                "QPushButton:hover { background-color: %1; border-color: %2; }"
+                "QPushButton:focus { border: 1px solid %2; outline: none; }")
                 .arg(pwrBg, pwrFg, pwrBd));
         }
         if (m_recBtn) {
             m_recBtn->setIcon(renderTopbarFallbackIcon(QStringLiteral("rec-active")));
             m_recBtn->setStyleSheet(QStringLiteral(
-                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 3px 8px; font-weight: 700; font-size: 11px; }"
-                "QPushButton:hover { background-color: %1; border-color: %2; }")
+                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 3px 7px; font-weight: 700; font-size: 11px; }"
+                "QPushButton:hover { background-color: %1; border-color: %2; }"
+                "QPushButton:focus { border: 1px solid %2; outline: none; }")
                 .arg(pwrBg, pwrFg, pwrBd));
         }
         if (m_tbSearchBtn) {
@@ -1509,7 +1542,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         if (m_brightBtn) {
             m_brightBtn->setIcon(themedTopbarIcon(QStringLiteral("brightness.png"), QStringLiteral("brightness"), light));
         }
-        if (m_shellReady && m_netIconLabel && m_netLabel && m_audioBtn) {
+        if (m_shellReady && m_netBtn && m_audioBtn) {
             refreshTelemetry();
         }
         layoutTopbarZones();
@@ -1636,6 +1669,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         }
         const std::vector<giri::shell::TopbarPinEntry> catalog = {
             {"giri-files", "Files", "app", false, true},
+            {"brave-browser", "Brave Browser", "app", false, true},
             {"giri-terminal", "Terminal", "app", false, true},
             {"giri-editor", "Editor", "app", false, true},
             {"giri-control", "Settings", "system", true, true},
@@ -1676,13 +1710,23 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         const auto& pins = m_topbarModel.pins();
         for (std::size_t i = 0; i < pins.size(); ++i) {
             const auto& entry = pins[i];
-            auto* b = new QPushButton(QString::fromStdString(entry.label), m_tbPinsWrap);
+            // Icon-first Topbar pin button: icon + tooltip + accessible name + keyboard focus
+            auto* b = new QPushButton(m_tbPinsWrap);
             const QString iconFile = iconFileForPinId(entry.id);
             const QString iconPath = iconFile.isEmpty() ? QString() : resolveShellIconPath(iconFile);
+            QIcon ic;
             if (!iconPath.isEmpty()) {
-                b->setIcon(QIcon(iconPath));
-                b->setIconSize(QSize(14, 14));
+                ic = QIcon(iconPath);
+            } else {
+                ic = QIcon::fromTheme(QString::fromStdString(entry.id));
             }
+            if (ic.isNull()) {
+                ic = QIcon(renderMonogramIcon(QString::fromStdString(entry.label), 16, accentColor()));
+            }
+            b->setIcon(ic);
+            b->setIconSize(QSize(15, 15));
+            b->setFocusPolicy(Qt::TabFocus);
+            b->setAccessibleName(QString::fromStdString(entry.label));
             b->setContextMenuPolicy(Qt::CustomContextMenu);
             b->setToolTip(entry.available
                 ? QString::fromStdString(entry.label)
@@ -1716,29 +1760,24 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         }
         const int barW = m_topbar.width();
         const int barH = kTopbarHeight;
-        if (m_telemetryLabel) {
-            m_telemetryLabel->setVisible(barW >= 1440);
-        }
-        if (m_netLabel) {
-            m_netLabel->setVisible(barW >= 1152);
-        }
+        // Icon-first layout keeps all useful controls visible with zero clipping across 800..1920px.
         if (m_audioBtn) {
-            m_audioBtn->setText(barW >= 1024 ? m_lastAudioText : QString());
+            m_audioBtn->setText(QString());
         }
         if (m_bellBtn) {
-            m_bellBtn->setText(barW >= 1600 ? QStringLiteral("Alerts") : QString());
+            m_bellBtn->setText(QString());
         }
         if (m_qsBtn) {
-            m_qsBtn->setText(barW >= 1600 ? QStringLiteral("Controls") : QString());
+            m_qsBtn->setText(QString());
         }
         if (m_pwrBtn) {
-            m_pwrBtn->setText(barW >= 1600 ? QStringLiteral("Power") : QString());
+            m_pwrBtn->setText(QString());
         }
         if (m_tbPinsWrap) {
-            m_tbPinsWrap->setVisible(barW >= 960);
+            m_tbPinsWrap->setVisible(barW >= 720);
         }
         if (m_tbRightLayout) {
-            m_tbRightLayout->setSpacing(barW < 960 ? 2 : 5);
+            m_tbRightLayout->setSpacing(barW < 960 ? 3 : 5);
         }
 
         if (m_tbLeftLayout) { m_tbLeftLayout->invalidate(); m_tbLeftLayout->activate(); }
@@ -1773,7 +1812,13 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         m_overlays.closeAll();
         const QString lockBin = QStandardPaths::findExecutable(QStringLiteral("giri-lock"));
         if (!lockBin.isEmpty()) {
-            (void)QProcess::startDetached(lockBin, {});
+            if (QProcess::startDetached(lockBin, {})) {
+                return;
+            }
+            if (!m_verifyMode) {
+                QMessageBox::critical(nullptr, QStringLiteral("Session Lock Failed"),
+                                      QStringLiteral("Failed to launch giri-lock. The session was NOT locked."));
+            }
             return;
         }
         if (!m_verifyMode) {
@@ -1787,6 +1832,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
             QMenu menu;
             menu.setStyleSheet(contextMenuStyleSheet(m_cfg.appearance().themeMode == giri::shell::ThemeMode::Light));
             menu.addAction(QStringLiteral("Open Files"), [this]() { launchSpecList(launchCandidatesForPin("giri-files"), QStringLiteral("Giri Files")); });
+            menu.addAction(QStringLiteral("Open Brave Browser"), [this]() { launchSpecList(launchCandidatesForPin("brave-browser"), QStringLiteral("Brave Browser")); });
             menu.addAction(QStringLiteral("Open Terminal"), [this]() { launchSpecList(launchCandidatesForPin("giri-terminal"), QStringLiteral("Terminal")); });
             menu.addAction(QStringLiteral("Open Settings"), [this]() { launchSpecList(launchCandidatesForPin("giri-control"), QStringLiteral("Giri Control")); });
             menu.addSeparator();
@@ -1825,12 +1871,17 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         m_tbLeftLayout->setContentsMargins(0, 4, 0, 4);
         m_tbLeftLayout->setSpacing(6);
 
-        auto* btnGiri = new QPushButton(QStringLiteral("Giri"), m_tbLeft);
+        auto* btnGiri = new QPushButton(m_tbLeft);
         const QString markPath = resolveShellIconPath(QStringLiteral("giri-mark.png"));
         if (!markPath.isEmpty()) {
             btnGiri->setIcon(QIcon(markPath));
             btnGiri->setIconSize(QSize(16, 16));
+        } else {
+            btnGiri->setIcon(QIcon(renderMonogramIcon(QStringLiteral("G"), 16, accentColor())));
+            btnGiri->setIconSize(QSize(16, 16));
         }
+        btnGiri->setFocusPolicy(Qt::TabFocus);
+        btnGiri->setAccessibleName(QStringLiteral("Giri Menu"));
         btnGiri->setToolTip(QStringLiteral("Giri Menu & Applications"));
         connect(btnGiri, &QPushButton::clicked, this, [this]() { toggleOverlay(giri::shell::OverlayState::Launcher); });
         m_tbLeftLayout->addWidget(btnGiri);
@@ -1844,6 +1895,8 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         m_tbSearchBtn = new QPushButton(m_tbLeft);
         m_tbSearchBtn->setIcon(loadTopbarIcon(QStringLiteral("search.png"), QStringLiteral("search")));
         m_tbSearchBtn->setIconSize(QSize(14, 14));
+        m_tbSearchBtn->setFocusPolicy(Qt::TabFocus);
+        m_tbSearchBtn->setAccessibleName(QStringLiteral("Search and Launcher"));
         m_tbSearchBtn->setToolTip(QStringLiteral("Search & Launcher"));
         connect(m_tbSearchBtn, &QPushButton::clicked, this, [this]() { toggleOverlay(giri::shell::OverlayState::Launcher); });
         m_tbLeftLayout->addWidget(m_tbSearchBtn);
@@ -1851,20 +1904,23 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         m_tbNotifLeftBtn = new QPushButton(m_tbLeft);
         m_tbNotifLeftBtn->setIcon(loadTopbarIcon(QStringLiteral("bell.png"), QStringLiteral("bell")));
         m_tbNotifLeftBtn->setIconSize(QSize(14, 14));
+        m_tbNotifLeftBtn->setFocusPolicy(Qt::TabFocus);
+        m_tbNotifLeftBtn->setAccessibleName(QStringLiteral("Notifications Shortcut"));
         m_tbNotifLeftBtn->setToolTip(QStringLiteral("Notifications Shortcut"));
         connect(m_tbNotifLeftBtn, &QPushButton::clicked, this, [this]() { toggleOverlay(giri::shell::OverlayState::Notifications); });
         m_tbLeftLayout->addWidget(m_tbNotifLeftBtn);
 
-        // CENTER ZONE (mathematically centered live clock/date)
+        // CENTER ZONE (mathematically centered live clock/date — interface preserved)
         m_tbCenter = new QWidget(&m_topbar);
         m_tbCenterLayout = new QHBoxLayout(m_tbCenter);
         m_tbCenterLayout->setContentsMargins(0, 4, 0, 4);
         m_tbCenterLayout->setSpacing(6);
         m_clockLabel = new QLabel(m_tbCenter);
         m_clockLabel->setAlignment(Qt::AlignCenter);
+        m_clockLabel->setAccessibleName(QStringLiteral("System Clock and Date"));
         m_tbCenterLayout->addWidget(m_clockLabel);
 
-        // RIGHT ZONE (real system indicators + controls)
+        // RIGHT ZONE (icon-first live system indicators + accessible controls)
         m_tbRight = new QWidget(&m_topbar);
         m_tbRightLayout = new QHBoxLayout(m_tbRight);
         m_tbRightLayout->setContentsMargins(0, 4, 0, 4);
@@ -1873,25 +1929,27 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         m_recBtn = new QPushButton(QStringLiteral("REC"), m_tbRight);
         m_recBtn->setIcon(renderTopbarFallbackIcon(QStringLiteral("rec-active")));
         m_recBtn->setIconSize(QSize(13, 13));
+        m_recBtn->setFocusPolicy(Qt::TabFocus);
+        m_recBtn->setAccessibleName(QStringLiteral("Stop Screen Recording"));
         m_recBtn->setToolTip(QStringLiteral("Screen recording active — click to stop"));
         m_recBtn->hide();
         connect(m_recBtn, &QPushButton::clicked, this, [this]() { stopActiveRecording(); });
         m_tbRightLayout->addWidget(m_recBtn);
 
-        m_telemetryLabel = new QLabel(QStringLiteral("CPU N/A | RAM N/A"), m_tbRight);
-        m_tbRightLayout->addWidget(m_telemetryLabel);
-
-        m_netIconLabel = new QLabel(m_tbRight);
-        m_netIconLabel->setFixedSize(16, 16);
-        m_netIconLabel->setPixmap(loadTopbarIcon(QStringLiteral("net-na.png"), QStringLiteral("net-na")).pixmap(15, 15));
-        m_tbRightLayout->addWidget(m_netIconLabel);
-
-        m_netLabel = new QLabel(QStringLiteral("Net N/A"), m_tbRight);
-        m_tbRightLayout->addWidget(m_netLabel);
+        m_netBtn = new QPushButton(m_tbRight);
+        m_netBtn->setIcon(loadTopbarIcon(QStringLiteral("net-na.png"), QStringLiteral("net-na")));
+        m_netBtn->setIconSize(QSize(15, 15));
+        m_netBtn->setFocusPolicy(Qt::TabFocus);
+        m_netBtn->setAccessibleName(QStringLiteral("Network Status"));
+        m_netBtn->setToolTip(QStringLiteral("Network: Unavailable"));
+        connect(m_netBtn, &QPushButton::clicked, this, [this]() { toggleOverlay(giri::shell::OverlayState::QuickSettings); });
+        m_tbRightLayout->addWidget(m_netBtn);
 
         m_btBtn = new QPushButton(m_tbRight);
         m_btBtn->setIcon(renderTopbarFallbackIcon(QStringLiteral("bt-na")));
         m_btBtn->setIconSize(QSize(14, 14));
+        m_btBtn->setFocusPolicy(Qt::TabFocus);
+        m_btBtn->setAccessibleName(QStringLiteral("Bluetooth Status"));
         m_btBtn->setToolTip(QStringLiteral("Bluetooth: Unavailable"));
         connect(m_btBtn, &QPushButton::clicked, this, [this]() { toggleOverlay(giri::shell::OverlayState::QuickSettings); });
         m_tbRightLayout->addWidget(m_btBtn);
@@ -1899,6 +1957,8 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         m_brightBtn = new QPushButton(m_tbRight);
         m_brightBtn->setIcon(renderTopbarFallbackIcon(QStringLiteral("brightness")));
         m_brightBtn->setIconSize(QSize(14, 14));
+        m_brightBtn->setFocusPolicy(Qt::TabFocus);
+        m_brightBtn->setAccessibleName(QStringLiteral("Display and Brightness"));
         m_brightBtn->setToolTip(QStringLiteral("Display & Brightness"));
         connect(m_brightBtn, &QPushButton::clicked, this, [this]() { toggleOverlay(giri::shell::OverlayState::QuickSettings); });
         m_tbRightLayout->addWidget(m_brightBtn);
@@ -1906,6 +1966,8 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         m_micBtn = new QPushButton(m_tbRight);
         m_micBtn->setIcon(renderTopbarFallbackIcon(QStringLiteral("mic-na")));
         m_micBtn->setIconSize(QSize(14, 14));
+        m_micBtn->setFocusPolicy(Qt::TabFocus);
+        m_micBtn->setAccessibleName(QStringLiteral("Microphone"));
         m_micBtn->setToolTip(QStringLiteral("Microphone: Unavailable"));
         connect(m_micBtn, &QPushButton::clicked, this, [this]() {
             giri_sys_mic_t mic{};
@@ -1918,9 +1980,12 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         });
         m_tbRightLayout->addWidget(m_micBtn);
 
-        m_audioBtn = new QPushButton(QStringLiteral("Vol N/A"), m_tbRight);
+        m_audioBtn = new QPushButton(m_tbRight);
         m_audioBtn->setIcon(loadTopbarIcon(QStringLiteral("vol-na.png"), QStringLiteral("vol-na")));
         m_audioBtn->setIconSize(QSize(15, 15));
+        m_audioBtn->setFocusPolicy(Qt::TabFocus);
+        m_audioBtn->setAccessibleName(QStringLiteral("Audio Volume"));
+        m_audioBtn->setToolTip(QStringLiteral("Audio: Unavailable"));
         connect(m_audioBtn, &QPushButton::clicked, this, [this]() {
             giri_sys_audio_t aud{};
             if (giri_sys_query_audio(&aud) == GIRI_SYS_OK && aud.available) {
@@ -1933,12 +1998,15 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         m_tbRightLayout->addWidget(m_audioBtn);
 
         m_batteryLabel = new QLabel(m_tbRight);
+        m_batteryLabel->setAccessibleName(QStringLiteral("Battery Level"));
         m_batteryLabel->hide();
         m_tbRightLayout->addWidget(m_batteryLabel);
 
         m_bellBtn = new QPushButton(m_tbRight);
         m_bellBtn->setIcon(loadTopbarIcon(QStringLiteral("bell.png"), QStringLiteral("bell")));
         m_bellBtn->setIconSize(QSize(15, 15));
+        m_bellBtn->setFocusPolicy(Qt::TabFocus);
+        m_bellBtn->setAccessibleName(QStringLiteral("Notifications"));
         m_bellBtn->setToolTip(QStringLiteral("Notifications (Dunst)"));
         connect(m_bellBtn, &QPushButton::clicked, this, [this]() {
             toggleOverlay(giri::shell::OverlayState::Notifications);
@@ -1948,6 +2016,8 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         m_qsBtn = new QPushButton(m_tbRight);
         m_qsBtn->setIcon(loadTopbarIcon(QStringLiteral("controls.png"), QStringLiteral("controls")));
         m_qsBtn->setIconSize(QSize(15, 15));
+        m_qsBtn->setFocusPolicy(Qt::TabFocus);
+        m_qsBtn->setAccessibleName(QStringLiteral("Quick Settings and Controls"));
         m_qsBtn->setToolTip(QStringLiteral("Quick Settings & Controls"));
         connect(m_qsBtn, &QPushButton::clicked, this, [this]() { toggleOverlay(giri::shell::OverlayState::QuickSettings); });
         m_tbRightLayout->addWidget(m_qsBtn);
@@ -1955,6 +2025,8 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         m_pwrBtn = new QPushButton(m_tbRight);
         m_pwrBtn->setIcon(loadTopbarIcon(QStringLiteral("power.png"), QStringLiteral("power")));
         m_pwrBtn->setIconSize(QSize(15, 15));
+        m_pwrBtn->setFocusPolicy(Qt::TabFocus);
+        m_pwrBtn->setAccessibleName(QStringLiteral("Session and Power"));
         m_pwrBtn->setToolTip(QStringLiteral("Session & Power"));
         connect(m_pwrBtn, &QPushButton::clicked, this, [this]() { toggleOverlay(giri::shell::OverlayState::Session); });
         m_tbRightLayout->addWidget(m_pwrBtn);
@@ -2779,10 +2851,19 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
             return;
         }
         const QRect g = primaryGeom();
-        const uint32_t sw = static_cast<uint32_t>(std::max(0, g.width()));
-        const uint32_t sh = static_cast<uint32_t>(std::max(0, g.height()));
-        applyX11StrutHints(m_topbar, static_cast<uint32_t>(kTopbarHeight), 0U, sw, sh);
-        applyX11StrutHints(m_dock, 0U, static_cast<uint32_t>(m_dock.height() + 14), sw, sh);
+        const QSize rootSz = queryX11RootSize();
+        const int rootW = rootSz.width() > 0 ? rootSz.width() : g.right() + 1;
+        const int rootH = rootSz.height() > 0 ? rootSz.height() : g.bottom() + 1;
+        const auto topSpec = giri::shell::DockModel::computeStrutPartial(
+            rootW, rootH, g.x(), g.y(), g.width(), g.height(),
+            kTopbarHeight, 0, true, false);
+        const bool dockHidden = m_cfg.desktop().dockAutoHide;
+        m_dock.setVisible(!dockHidden);
+        const auto dockSpec = giri::shell::DockModel::computeStrutPartial(
+            rootW, rootH, g.x(), g.y(), g.width(), g.height(),
+            m_dock.height(), 14, false, dockHidden);
+        applyX11StrutHints(m_topbar, topSpec);
+        applyX11StrutHints(m_dock, dockSpec);
     }
 
     void syncLayoutToScreen() {
@@ -2805,12 +2886,11 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
 
     void refreshClock() {
         const auto& tb = m_topbarModel.config();
-        const bool use24 = m_cfg.desktop().clock24h && tb.clock24h;
-        const bool showSec = m_cfg.desktop().showSeconds || tb.showSeconds;
-        const QString dateFmt = QString::fromStdString(giri::shell::TopbarModel::sanitizeDateFormat(tb.dateFormat));
-        const QString timeFmt = use24
-            ? (showSec ? QStringLiteral("HH:mm:ss") : QStringLiteral("HH:mm"))
-            : (showSec ? QStringLiteral("hh:mm:ss AP") : QStringLiteral("hh:mm AP"));
+        giri::shell::TopbarConfig eff = tb;
+        eff.clock24h = m_cfg.desktop().clock24h && tb.clock24h;
+        eff.showSeconds = m_cfg.desktop().showSeconds || tb.showSeconds;
+        eff.dateFormat = giri::shell::TopbarModel::sanitizeDateFormat(tb.dateFormat);
+
         QDateTime now = QDateTime::currentDateTime();
         if (!tb.timezone.empty()) {
             const QTimeZone tz(QByteArray::fromStdString(tb.timezone));
@@ -2818,8 +2898,14 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
                 now = now.toTimeZone(tz);
             }
         }
+        const QDate d = now.date();
+        const QTime t = now.time();
+        const giri::shell::ClockSnapshot snap{
+            d.year(), d.month(), d.day(),
+            t.hour(), t.minute(), t.second()
+        };
         if (m_clockLabel) {
-            const QString txt = now.toString(dateFmt + QStringLiteral("  •  ") + timeFmt);
+            const QString txt = QString::fromStdString(giri::shell::TopbarModel::formatClockDisplay(snap, eff));
             if (m_clockLabel->text() != txt) {
                 m_clockLabel->setText(txt);
                 layoutTopbarZones();
@@ -2850,50 +2936,57 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
     };
 
     void applyTelemetrySnapshot(const TelemetrySnapshot& s) {
-        if (s.resOk && m_telemetryLabel) {
-            const QString cpuTxt = s.res.cpu_available ? QStringLiteral("CPU %1%").arg(qRound(s.res.cpu_pct)) : QStringLiteral("CPU N/A");
-            const QString ramTxt = s.res.ram_available ? QStringLiteral("RAM %1/%2M").arg(s.res.ram_used_mib).arg(s.res.ram_total_mib) : QStringLiteral("RAM N/A");
-            m_telemetryLabel->setText(cpuTxt + QStringLiteral(" | ") + ramTxt);
-        }
         const bool light = isLightMode();
-        if (s.netOk && s.net.available) {
-            const bool online = s.net.connected;
-            const bool connecting = (!online && s.net.connecting);
-            m_netLabel->setText(online ? QStringLiteral("Online") : (connecting ? QStringLiteral("Connecting...") : QStringLiteral("Offline")));
-            if (m_netIconLabel) {
+        if (m_netBtn) {
+            if (s.netOk && s.net.available) {
+                const bool online = s.net.connected;
+                const bool connecting = (!online && s.net.connecting);
                 const QString icName = online ? QStringLiteral("net-online.png") : QStringLiteral("net-offline.png");
                 const QString kind = online ? QStringLiteral("net-online") : QStringLiteral("net-offline");
-                m_netIconLabel->setPixmap(themedTopbarIcon(icName, kind, light).pixmap(15, 15));
-                m_netIconLabel->setToolTip(online ? QStringLiteral("Network: Connected") : (connecting ? QStringLiteral("Network: Connecting / acquiring DHCP lease") : QStringLiteral("Network: Disconnected")));
-            }
-        } else {
-            m_netLabel->setText(QStringLiteral("Net N/A"));
-            if (m_netIconLabel) {
-                m_netIconLabel->setPixmap(themedTopbarIcon(QStringLiteral("net-na.png"), QStringLiteral("net-na"), light).pixmap(15, 15));
-                m_netIconLabel->setToolTip(QStringLiteral("Network: Unavailable"));
+                const QString desc = online
+                    ? QStringLiteral("Network: Connected")
+                    : (connecting ? QStringLiteral("Network: Connecting... (acquiring DHCP lease)") : QStringLiteral("Network: Disconnected"));
+                m_netBtn->setIcon(themedTopbarIcon(icName, kind, light));
+                m_netBtn->setToolTip(desc);
+                m_netBtn->setAccessibleName(desc);
+            } else {
+                m_netBtn->setIcon(themedTopbarIcon(QStringLiteral("net-na.png"), QStringLiteral("net-na"), light));
+                m_netBtn->setToolTip(QStringLiteral("Network: Unavailable"));
+                m_netBtn->setAccessibleName(QStringLiteral("Network: Unavailable"));
             }
         }
-        if (s.audOk && s.aud.available) {
-            m_lastAudioText = s.aud.muted ? QStringLiteral("Muted") : QStringLiteral("%1%").arg(s.aud.volume_pct);
-            m_audioBtn->setText(m_topbar.width() >= 1024 ? m_lastAudioText : QString());
-            const QString icName = s.aud.muted ? QStringLiteral("vol-muted.png") :
-                                   (s.aud.volume_pct <= 40U ? QStringLiteral("vol-low.png") : QStringLiteral("vol-high.png"));
-            const QString kind = s.aud.muted ? QStringLiteral("vol-muted") :
-                                 (s.aud.volume_pct <= 40U ? QStringLiteral("vol-low") : QStringLiteral("vol-high"));
-            m_audioBtn->setIcon(themedTopbarIcon(icName, kind, light));
-            m_audioBtn->setToolTip(s.aud.muted ? QStringLiteral("Audio: Muted (Click to unmute)") : QStringLiteral("Audio: %1% (Click to mute)").arg(s.aud.volume_pct));
-        } else {
-            m_lastAudioText = QStringLiteral("Vol N/A");
-            m_audioBtn->setText(m_topbar.width() >= 1024 ? m_lastAudioText : QString());
-            m_audioBtn->setIcon(themedTopbarIcon(QStringLiteral("vol-na.png"), QStringLiteral("vol-na"), light));
-            m_audioBtn->setToolTip(QStringLiteral("Audio: Unavailable"));
+        if (m_audioBtn) {
+            if (s.audOk && s.aud.available) {
+                const QString icName = s.aud.muted ? QStringLiteral("vol-muted.png") :
+                                       (s.aud.volume_pct <= 40U ? QStringLiteral("vol-low.png") : QStringLiteral("vol-high.png"));
+                const QString kind = s.aud.muted ? QStringLiteral("vol-muted") :
+                                     (s.aud.volume_pct <= 40U ? QStringLiteral("vol-low") : QStringLiteral("vol-high"));
+                const QString desc = s.aud.muted
+                    ? QStringLiteral("Audio: Muted (Click to unmute)")
+                    : QStringLiteral("Audio: %1% (Click to mute)").arg(s.aud.volume_pct);
+                m_audioBtn->setText(QString());
+                m_audioBtn->setIcon(themedTopbarIcon(icName, kind, light));
+                m_audioBtn->setToolTip(desc);
+                m_audioBtn->setAccessibleName(desc);
+            } else {
+                m_audioBtn->setText(QString());
+                m_audioBtn->setIcon(themedTopbarIcon(QStringLiteral("vol-na.png"), QStringLiteral("vol-na"), light));
+                m_audioBtn->setToolTip(QStringLiteral("Audio: Unavailable"));
+                m_audioBtn->setAccessibleName(QStringLiteral("Audio: Unavailable"));
+            }
         }
         if (m_bellBtn) {
             m_bellBtn->setIcon(themedTopbarIcon(s.unread > 0 ? QStringLiteral("bell-unread.png") : QStringLiteral("bell.png"),
                                                 s.unread > 0 ? QStringLiteral("bell-unread") : QStringLiteral("bell"), light));
-            m_bellBtn->setToolTip(s.unread > 0
+            const QString desc = s.unread > 0
                 ? QStringLiteral("Notifications: %1 waiting (Dunst)").arg(s.unread)
-                : QStringLiteral("Notifications (Dunst)"));
+                : QStringLiteral("Notifications (Dunst)");
+            m_bellBtn->setToolTip(desc);
+            m_bellBtn->setAccessibleName(desc);
+        }
+        if (m_tbNotifLeftBtn) {
+            m_tbNotifLeftBtn->setIcon(themedTopbarIcon(s.unread > 0 ? QStringLiteral("bell-unread.png") : QStringLiteral("bell.png"),
+                                                       s.unread > 0 ? QStringLiteral("bell-unread") : QStringLiteral("bell"), light, 14));
         }
         if (s.batOk && s.bat.available && s.bat.present) {
             m_batteryLabel->setText(QStringLiteral("%1%").arg(s.bat.percent));
@@ -3092,11 +3185,8 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
     QPushButton* m_brightBtn{nullptr};
     QPushButton* m_micBtn{nullptr};
     QLabel* m_clockLabel{nullptr};
-    QLabel* m_telemetryLabel{nullptr};
-    QLabel* m_netIconLabel{nullptr};
-    QLabel* m_netLabel{nullptr};
+    QPushButton* m_netBtn{nullptr};
     QPushButton* m_audioBtn{nullptr};
-    QString m_lastAudioText{QStringLiteral("Vol N/A")};
     QPushButton* m_bellBtn{nullptr};
     QPushButton* m_qsBtn{nullptr};
     QPushButton* m_pwrBtn{nullptr};
@@ -3127,7 +3217,13 @@ int main(int argc, char* argv[]) {
             }
         } else if (arg == "--preview-topbar" && i + 2 < argc) {
             verify = true;
-            previewTopbarW = std::atoi(argv[++i]);
+            const char* rawW = argv[++i];
+            errno = 0;
+            char* endp = nullptr;
+            const long v = std::strtol(rawW, &endp, 10);
+            if (errno == 0 && endp != rawW && *endp == '\0' && v >= 320 && v <= 7680) {
+                previewTopbarW = static_cast<int>(v);
+            }
             previewTopbarOut = QString::fromLocal8Bit(argv[++i]);
             if (std::getenv("QT_QPA_PLATFORM") == nullptr) {
                 qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));

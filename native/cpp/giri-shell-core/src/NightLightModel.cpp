@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -81,7 +82,7 @@ bool NightLightModel::isValidGamma(const std::string& gamma) {
         if (part.empty()) return false;
         char* endPtr = nullptr;
         double v = std::strtod(part.c_str(), &endPtr);
-        if (!endPtr || *endPtr != '\0' || v < 0.1 || v > 1.5) {
+        if (!endPtr || *endPtr != '\0' || !std::isfinite(v) || v < 0.1 || v > 1.5) {
             return false;
         }
     }
@@ -126,13 +127,25 @@ bool NightLightModel::saveConfigAtomic(const std::string& path, const NightLight
     if (p.has_parent_path()) {
         fs::create_directories(p.parent_path(), ec);
     }
+    auto jsonEsc = [](const std::string& in) -> std::string {
+        std::string out;
+        out.reserve(in.size() + 4);
+        for (char c : in) {
+            if (c == '\\') out += "\\\\";
+            else if (c == '"') out += "\\\"";
+            else if (c == '\n') out += "\\n";
+            else if (c == '\r') out += "\\r";
+            else if (static_cast<unsigned char>(c) >= 0x20U) out.push_back(c);
+        }
+        return out;
+    };
     std::ostringstream oss;
     oss << "{\n"
         << "  \"enabled\": " << (cfg.enabled ? "true" : "false") << ",\n"
-        << "  \"mode\": \"" << cfg.mode << "\",\n"
-        << "  \"current_preset\": \"" << cfg.currentPreset << "\",\n"
-        << "  \"schedule_start\": \"" << cfg.scheduleStart << "\",\n"
-        << "  \"schedule_end\": \"" << cfg.scheduleEnd << "\"\n"
+        << "  \"mode\": \"" << jsonEsc(cfg.mode) << "\",\n"
+        << "  \"current_preset\": \"" << jsonEsc(cfg.currentPreset) << "\",\n"
+        << "  \"schedule_start\": \"" << jsonEsc(cfg.scheduleStart) << "\",\n"
+        << "  \"schedule_end\": \"" << jsonEsc(cfg.scheduleEnd) << "\"\n"
         << "}\n";
     std::string content = oss.str();
     std::string tmpl = path + ".tmp.XXXXXX";

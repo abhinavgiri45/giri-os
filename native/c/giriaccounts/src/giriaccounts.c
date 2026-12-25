@@ -322,7 +322,7 @@ giri_accounts_status_t giri_accounts_build_switch_plan(
     size_t i;
     const giri_account_entry_t *target = NULL;
 
-    if (!list || !out_plan || !target_username) {
+    if (!list || !out_plan || !target_username || (session_count > 0U && !sessions)) {
         return GIRI_ACCOUNTS_ERR_INVALID_ARG;
     }
     memset(out_plan, 0, sizeof(*out_plan));

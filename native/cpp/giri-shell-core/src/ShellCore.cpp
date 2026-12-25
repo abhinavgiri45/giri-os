@@ -83,12 +83,62 @@ DockModel::DockModel() {
 std::vector<DockPinEntry> DockModel::defaultEntries() {
     return {
         {"giri-files", "Giri Files", "files.png", {"thunar", "pcmanfm", "nautilus", "files", "giri-files-native"}, true, true},
+        {"brave-browser", "Brave Browser", "brave-browser", {"brave-browser", "brave"}, true, true},
         {"giri-terminal", "Terminal", "terminal.png", {"kitty", "xterm", "xfce4-terminal", "gnome-terminal", "terminal"}, true, true},
         {"giri-editor", "Text Editor", "editor.png", {"mousepad", "gedit", "featherpad"}, true, true},
         {"giri-images", "Images", "images.png", {"viewnior", "eog"}, true, true},
         {"giri-monitor", "Monitor", "monitor.png", {"htop", "xfce4-taskmanager", "gnome-system-monitor"}, true, true},
         {"giri-control", "Giri Control", "settings.png", {"giri control", "control center", "giri-control-native"}, true, true},
     };
+}
+
+EwmhStrutSpec DockModel::computeStrutPartial(
+    int rootW,
+    int rootH,
+    int monX,
+    int monY,
+    int monW,
+    int monH,
+    int panelHeight,
+    int edgeMargin,
+    bool topEdge,
+    bool autoHidden
+) noexcept {
+    EwmhStrutSpec out{};
+    if (autoHidden || rootW <= 0 || rootH <= 0 || monW <= 0 || monH <= 0 || panelHeight <= 0) {
+        return out;
+    }
+    const int safeMonX = std::clamp(monX, 0, rootW - 1);
+    const int safeMonY = std::clamp(monY, 0, rootH - 1);
+    const int safeEndX = std::clamp(monX + monW - 1, safeMonX, rootW - 1);
+    const int safeMargin = std::max(0, edgeMargin);
+    const int maxReserve = std::max(1, monH / 3);
+    const int panelReserve = std::min(panelHeight + safeMargin, maxReserve);
+
+    out.active = true;
+    if (topEdge) {
+        // Reserve from root top (y=0) through the bottom edge of the Topbar on this monitor.
+        const auto topVal = static_cast<std::uint32_t>(std::clamp(safeMonY + panelReserve, 0, rootH - 1));
+        out.strut = {0U, 0U, topVal, 0U};
+        out.partial = {
+            0U, 0U, topVal, 0U,
+            0U, 0U, 0U, 0U,
+            static_cast<std::uint32_t>(safeMonX), static_cast<std::uint32_t>(safeEndX),
+            0U, 0U
+        };
+    } else {
+        // Reserve from root bottom (y=rootH) upward through the top edge of the Dock on this monitor.
+        const int monBottomOffset = std::max(0, rootH - (safeMonY + monH));
+        const auto bottomVal = static_cast<std::uint32_t>(std::clamp(monBottomOffset + panelReserve, 0, rootH - 1));
+        out.strut = {0U, 0U, 0U, bottomVal};
+        out.partial = {
+            0U, 0U, 0U, bottomVal,
+            0U, 0U, 0U, 0U,
+            0U, 0U,
+            static_cast<std::uint32_t>(safeMonX), static_cast<std::uint32_t>(safeEndX)
+        };
+    }
+    return out;
 }
 
 std::optional<DockPinEntry> DockModel::defaultEntryForId(const std::string& appId) {

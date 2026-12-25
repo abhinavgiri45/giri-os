@@ -30,9 +30,24 @@ mkdir -p "$LOG_DIR" 2>/dev/null || true
 chmod 0700 "$LOG_DIR" 2>/dev/null || true
 LOCK_LOG="$LOG_DIR/lock.log"
 
-RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
 UID_NUM="$(id -u 2>/dev/null || printf '0')"
-LOCK_FILE="$RUNTIME_DIR/giri-lock-${UID_NUM}.lock"
+RUNTIME_DIR=""
+TMP_RT_DIR=""
+is_owned_safe_dir() {
+    _d="$1"
+    [ -n "$_d" ] && [ -d "$_d" ] && [ ! -L "$_d" ] || return 1
+    _owner="$(stat -c %u "$_d" 2>/dev/null || printf '')"
+    [ "$_owner" = "$UID_NUM" ]
+}
+if is_owned_safe_dir "${XDG_RUNTIME_DIR:-}"; then
+    RUNTIME_DIR="$XDG_RUNTIME_DIR"
+elif is_owned_safe_dir "/run/user/$UID_NUM"; then
+    RUNTIME_DIR="/run/user/$UID_NUM"
+fi
+LOCK_FILE=""
+if [ -n "$RUNTIME_DIR" ]; then
+    LOCK_FILE="$RUNTIME_DIR/giri-lock-${UID_NUM}.lock"
+fi
 
 log_lock() {
     printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1" >> "$LOCK_LOG" 2>/dev/null || true
@@ -95,8 +110,9 @@ if [ -z "$LOCKER_BIN" ] || [ ! -x "$LOCKER_BIN" ]; then
     exit 127
 fi
 
-# Prevent duplicate concurrent locker instances using flock if available.
-if command -v flock >/dev/null 2>&1; then
+# Prevent duplicate concurrent locker instances using flock on a trusted
+# per-UID runtime directory; never open predictable paths directly in /tmp.
+if [ -n "$LOCK_FILE" ] && command -v flock >/dev/null 2>&1; then
     if [ -L "$LOCK_FILE" ]; then
         log_lock "ERROR: Lock file path is a symlink; refusing to open."
         printf 'ERROR: Unsafe lock file symlink detected.\n' >&2
@@ -108,8 +124,8 @@ if command -v flock >/dev/null 2>&1; then
         exit 0
     fi
 else
-    if pgrep -x i3lock >/dev/null 2>&1; then
-        log_lock "INFO: i3lock already running; ignoring duplicate lock request."
+    if pgrep -u "$UID_NUM" -x i3lock >/dev/null 2>&1; then
+        log_lock "INFO: i3lock already running for uid=$UID_NUM; ignoring duplicate lock request."
         exit 0
     fi
 fi
@@ -121,6 +137,9 @@ LOCK_BG_FILE=""
 cleanup_lock() {
     if [ -n "$LOCK_BG_FILE" ] && [ -f "$LOCK_BG_FILE" ]; then
         rm -f "$LOCK_BG_FILE" 2>/dev/null || true
+    fi
+    if [ -n "$TMP_RT_DIR" ] && [ -d "$TMP_RT_DIR" ]; then
+        rm -rf "$TMP_RT_DIR" 2>/dev/null || true
     fi
     if [ "$DUNST_WAS_PAUSED" = "false" ] && command -v dunstctl >/dev/null 2>&1; then
         dunstctl set-paused false >/dev/null 2>&1 || true
@@ -136,10 +155,18 @@ if command -v dunstctl >/dev/null 2>&1; then
 fi
 
 # Render visual-only circle-free frosted-glass backdrop (native C++/Qt6 preferred, Python fallback).
-if [ "${GIRI_LOCK_SOLID:-0}" != "1" ] && [ -d "$RUNTIME_DIR" ] && [ ! -L "$RUNTIME_DIR" ]; then
+BG_DIR="$RUNTIME_DIR"
+if [ -z "$BG_DIR" ] && [ "${GIRI_LOCK_SOLID:-0}" != "1" ]; then
+    TMP_RT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/giri-lock-rt.XXXXXX" 2>/dev/null || printf '')"
+    if [ -n "$TMP_RT_DIR" ]; then
+        chmod 0700 "$TMP_RT_DIR" 2>/dev/null || true
+        BG_DIR="$TMP_RT_DIR"
+    fi
+fi
+if [ "${GIRI_LOCK_SOLID:-0}" != "1" ] && [ -n "$BG_DIR" ] && [ -d "$BG_DIR" ] && [ ! -L "$BG_DIR" ]; then
     BG_CAND=""
     if [ -n "$LOCK_UI_NATIVE" ] && [ -x "$LOCK_UI_NATIVE" ]; then
-        TMP_BG="$(mktemp "$RUNTIME_DIR/giri-lock-bg-XXXXXX.png" 2>/dev/null || printf '')"
+        TMP_BG="$(mktemp "$BG_DIR/giri-lock-bg-XXXXXX.png" 2>/dev/null || printf '')"
         if [ -n "$TMP_BG" ]; then
             if "$LOCK_UI_NATIVE" --render "$TMP_BG" >/dev/null 2>&1 && [ -s "$TMP_BG" ] && [ ! -L "$TMP_BG" ]; then
                 BG_CAND="$TMP_BG"
@@ -149,7 +176,7 @@ if [ "${GIRI_LOCK_SOLID:-0}" != "1" ] && [ -d "$RUNTIME_DIR" ] && [ ! -L "$RUNTI
         fi
     fi
     if [ -z "$BG_CAND" ] && [ -n "$LOCK_UI" ] && command -v python3 >/dev/null 2>&1; then
-        BG_CAND="$(python3 "$LOCK_UI" 2>/dev/null || true)"
+        BG_CAND="$(XDG_RUNTIME_DIR="$BG_DIR" python3 "$LOCK_UI" 2>/dev/null || true)"
     fi
     if [ -n "$BG_CAND" ] && [ -f "$BG_CAND" ] && [ ! -L "$BG_CAND" ]; then
         LOCK_BG_FILE="$BG_CAND"

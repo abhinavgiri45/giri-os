@@ -41,7 +41,7 @@ jobs:
             ca-certificates git build-essential gcc g++ cmake ninja-build pkg-config file \
             libfmt-dev qt6-base-dev qt6-svg-dev libgtest-dev \
             libsystemd-dev libpulse-dev libx11-dev libxrandr-dev libxcb1-dev \
-            libvulkan-dev libgl1-mesa-dri jq
+            libvulkan-dev libgl1-mesa-dri jq debhelper dpkg-dev fakeroot shellcheck cppcheck
 
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -106,7 +106,9 @@ jobs:
             build-san/native/tests/giri_test_girisys \
             build-san/native/tests/giri_test_giriaccounts \
             build-san/native/tests/giri_test_girishell_core \
-            build-san/native/tests/giri_test_giri_m1_3; do
+            build-san/native/tests/giri_test_giri_m1_3 \
+            build-san/native/tests/giri_test_giri_topbar_drivers \
+            build-san/native/tests/giri_test_giri_clock_dock; do
             readelf -h "$tbin" | grep -q 'Type:[[:space:]]*EXEC'
             echo "Verified non-PIE ELF EXEC: $tbin"
           done
@@ -137,6 +139,22 @@ jobs:
             (.glass | type == "object" and ((.tier == "full") or (.tier == "restrained") or (.tier == "solid_fallback")) and (.prefers_classic | type == "boolean") and (.reason | type == "string" and length > 0))
           ' build-native/hw-profile.json
           cat build-native/hw-profile.json
+
+      - name: Verify Debian 12 .deb Lifecycle (Build / Install / Reinstall / Remove / Reinstall)
+        run: |
+          bash scripts/verify-deb-lifecycle.sh
+
+      - name: Static Analysis (shellcheck + advisory cppcheck)
+        run: |
+          shellcheck -S warning \
+            desktop/giri-space/session/giri-lock \
+            desktop/giri-space/session/giri-session \
+            system/bin/giri-update-helper \
+            build/live-build/config/hooks/live/05-install-brave-browser.hook.chroot \
+            build/live-build/config/hooks/live/98-verify-giri-session.hook.chroot \
+            scripts/verify-deb-lifecycle.sh
+          cppcheck --enable=warning,performance,portability --std=c++20 --inline-suppr \
+            --error-exitcode=0 native/cpp/giri-shell-core/src native/c/girisys/src 2>&1 | tee build-native/cppcheck-report.txt
 
   x11-compositor-visual-verification:
     name: Debian 12 Xvfb + Openbox + Picom Verification
@@ -1554,6 +1572,50 @@ jobs:
           kill "$NSPACE_PID" || true
           wait "$NSPACE_PID" || true
 
+          # Verify EWMH Dock _NET_WORKAREA reservation: maximized apps must NOT overlap Dock,
+          # while true fullscreen windows must still fill the full 1920x1080 display.
+          QT_QPA_PLATFORM=xcb ./build-ci/native/cpp/giri-space-native/giri-space-native > artifacts/ci-screenshots/giri-space-native-max.log 2>&1 &
+          NSPACE_PID=$!
+          sleep 1.4
+          kill -0 "$NSPACE_PID" || NATIVE_STEP8B_OK=0
+          xprop -root _NET_WORKAREA > artifacts/ci-screenshots/workarea-native.txt || true
+          cat artifacts/ci-screenshots/workarea-native.txt
+          QT_QPA_PLATFORM=xcb ./build-ci/native/cpp/giri-glass/giri-glass-demo --window-mode decorated > artifacts/ci-screenshots/max-app.log 2>&1 &
+          MAXAPP_PID=$!
+          sleep 1.0
+          APP_WID="$(xdotool search --onlyvisible --name "GiriGlassKit" | tail -n 1 || true)"
+          if [ -z "$APP_WID" ]; then
+            echo "ERROR: could not find decorated test window for Dock/maximize test" >&2
+            NATIVE_STEP8B_OK=0
+          else
+            wmctrl -i -r "$APP_WID" -b add,maximized_vert,maximized_horz
+            sleep 0.8
+            MAX_GEOM="$(xwininfo -id "$APP_WID" | tee artifacts/ci-screenshots/maximized-window-geom.txt)"
+            MAX_Y="$(printf '%s\n' "$MAX_GEOM" | awk '/Absolute upper-left Y:/ {print $4}')"
+            MAX_H="$(printf '%s\n' "$MAX_GEOM" | awk '/Height:/ {print $2}')"
+            MAX_BOTTOM=$((MAX_Y + MAX_H))
+            echo "MAXIMIZED_GEOM y=${MAX_Y} h=${MAX_H} bottom=${MAX_BOTTOM} (limit<=1004)"
+            if [ "${MAX_Y:-0}" -lt 40 ] || [ "${MAX_BOTTOM:-9999}" -gt 1004 ]; then
+              echo "ERROR: Maximized window overlapped Topbar or Dock (y=${MAX_Y}, bottom=${MAX_BOTTOM})" >&2
+              NATIVE_STEP8B_OK=0
+            fi
+            scrot -z artifacts/ci-screenshots/28-native-space-maximized-respects-dock.png
+            test -s artifacts/ci-screenshots/28-native-space-maximized-respects-dock.png
+            wmctrl -i -r "$APP_WID" -b add,fullscreen
+            sleep 0.6
+            FS_H="$(xwininfo -id "$APP_WID" | awk '/Height:/ {print $2}')"
+            echo "FULLSCREEN_HEIGHT=${FS_H} (expect=1080)"
+            if [ "${FS_H:-0}" -ne 1080 ]; then
+              echo "ERROR: Fullscreen window did not span full 1080px height (got ${FS_H})" >&2
+              NATIVE_STEP8B_OK=0
+            fi
+            wmctrl -i -r "$APP_WID" -b remove,fullscreen,maximized_vert,maximized_horz
+          fi
+          kill "$MAXAPP_PID" || true
+          wait "$MAXAPP_PID" || true
+          kill "$NSPACE_PID" || true
+          wait "$NSPACE_PID" || true
+
           kill "$PICOM_PID"
           wait "$PICOM_PID" || true
           PICOM_PID=""
@@ -1572,7 +1634,7 @@ jobs:
           scrot -z artifacts/ci-screenshots/21-native-space-desktop-xrender.png
           test -s artifacts/ci-screenshots/21-native-space-desktop-xrender.png
           "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/21-native-space-desktop-xrender.png 0 0 1920 1080 12 40.0 || NATIVE_STEP8B_OK=0
-          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/21-native-space-desktop-xrender.png 738 1004 444 62 6 20.0 || NATIVE_STEP8B_OK=0
+          "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/21-native-space-desktop-xrender.png 710 1004 500 62 6 20.0 || NATIVE_STEP8B_OK=0
           kill "$NSPACE_PID" || true
           wait "$NSPACE_PID" || true
           kill "$PICOM_PID"

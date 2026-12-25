@@ -1,0 +1,25 @@
+#!/usr/bin/make -f
+export DH_VERBOSE = 1
+include /usr/share/dpkg/architecture.mk
+
+%:
+	dh $@ --buildsystem=cmake+ninja
+
+override_dh_auto_configure:
+	dh_auto_configure -- \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-DGIRI_BUILD_TESTS=OFF \
+		-DGIRI_REQUIRE_GLASS=ON \
+		-DGIRI_WARNINGS_AS_ERRORS=ON
+
+override_dh_auto_install:
+	DESTDIR=$(CURDIR)/debian/giri-os-native cmake --install obj-$(DEB_HOST_GNU_TYPE)
+	if [ -f $(CURDIR)/system/polkit/com.girios.updater.policy ]; then \
+		install -D -m 0644 $(CURDIR)/system/polkit/com.girios.updater.policy \
+			$(CURDIR)/debian/giri-os-native/usr/share/polkit-1/actions/com.girios.updater.policy; \
+	fi
+	if [ -f $(CURDIR)/system/bin/giri-update-helper ]; then \
+		install -D -m 0755 $(CURDIR)/system/bin/giri-update-helper \
+			$(CURDIR)/debian/giri-os-native/usr/bin/giri-update-helper; \
+	fi

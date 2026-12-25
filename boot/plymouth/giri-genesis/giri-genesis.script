@@ -3,9 +3,9 @@
 # Clean logo-only startup splash with smooth loading progress bar
 # ====================================================================
 
-# Set Clean Background Color (Deep Space Navy #080C1A)
-Window.SetBackgroundTopColor(0.031, 0.047, 0.102);
-Window.SetBackgroundBottomColor(0.016, 0.024, 0.055);
+# Set Pure Black Background (#000000) with official transparent Giri OS logo
+Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
+Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
 
 screen_width = Window.GetWidth();
 screen_height = Window.GetHeight();
@@ -30,11 +30,29 @@ bar_fg_image = Image("progress_fg.png");
 bar_fg_sprite = Sprite();
 bar_fg_sprite.SetPosition(bar_bg_x + 2, bar_bg_y + 2, 12);
 
+# Diagnostic / Status / Failure Message Sprite (never conceals boot errors or fsck messages)
+message_sprite = Sprite();
+message_sprite.SetOpacity(0.0);
+
+prompt_sprite = Sprite();
+prompt_sprite.SetOpacity(0.0);
+
 current_progress = 0.0;
 fade_in = 0.0;
 tick = 0;
 
-# Animation Loop Callback (Smooth fade-in + subtle breathing loading bar)
+fun set_centered_message (text, r, g, b, target_sprite, y_offset) {
+    if (text == "" || !text) {
+        target_sprite.SetOpacity(0.0);
+        return;
+    }
+    msg_img = Image.Text(text, r, g, b, 1.0, "DejaVu Sans 11");
+    target_sprite.SetImage(msg_img);
+    target_sprite.SetPosition((screen_width - msg_img.GetWidth()) / 2, bar_bg_y + y_offset, 20);
+    target_sprite.SetOpacity(1.0);
+}
+
+# Animation Loop Callback (Smooth fade-in + subtle breathing logo)
 fun refresh_callback () {
     tick += 1;
     if (fade_in < 1.0) {
@@ -66,11 +84,46 @@ fun progress_callback (duration, progress) {
 
 Plymouth.SetBootProgressFunction(progress_callback);
 
-# Quit Callback
+# Expose systemd/fsck/failure diagnostic messages visibly on the black boot screen
+fun message_callback (text) {
+    set_centered_message(text, 0.88, 0.92, 0.98, message_sprite, 28);
+}
+
+Plymouth.SetMessageFunction(message_callback);
+
+fun display_normal_callback () {
+    prompt_sprite.SetOpacity(0.0);
+    bar_bg_sprite.SetOpacity(0.88);
+    bar_fg_sprite.SetOpacity(1.0);
+}
+
+Plymouth.SetDisplayNormalFunction(display_normal_callback);
+
+fun display_question_callback (prompt, entry) {
+    set_centered_message(prompt + " " + entry, 0.56, 0.82, 1.0, prompt_sprite, 54);
+}
+
+Plymouth.SetDisplayQuestionFunction(display_question_callback);
+
+fun display_password_callback (prompt, bullets) {
+    bullet_text = "";
+    i = 0;
+    while (i < bullets) {
+        bullet_text += "*";
+        i += 1;
+    }
+    set_centered_message(prompt + " " + bullet_text, 0.56, 0.82, 1.0, prompt_sprite, 54);
+}
+
+Plymouth.SetDisplayPasswordFunction(display_password_callback);
+
+# Quit Callback: leave solid pure black backdrop during handoff to LightDM
 fun quit_callback () {
     logo_sprite.SetOpacity(0);
     bar_bg_sprite.SetOpacity(0);
     bar_fg_sprite.SetOpacity(0);
+    message_sprite.SetOpacity(0);
+    prompt_sprite.SetOpacity(0);
 }
 
 Plymouth.SetQuitFunction(quit_callback);

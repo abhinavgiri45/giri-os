@@ -1,5 +1,6 @@
 #include "girisys/girisys.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -245,7 +246,7 @@ giri_sys_status_t giri_sys_set_xrandr_brightness(double factor_0_to_1) {
     int i;
     bool applied = false;
 
-    if (factor_0_to_1 < 0.1 || factor_0_to_1 > 1.0) {
+    if (!isfinite(factor_0_to_1) || factor_0_to_1 < 0.1 || factor_0_to_1 > 1.0) {
         return GIRI_SYS_ERR_INVALID_ARG;
     }
     dpy = XOpenDisplay(NULL);

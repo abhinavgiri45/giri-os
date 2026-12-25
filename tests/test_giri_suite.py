@@ -990,6 +990,98 @@ class TestGiriOSCore(unittest.TestCase):
             issue_txt = f.read()
         self.assertNotIn("infinite possibilities", issue_txt.lower())
 
+    def test_41_m1_6_closure_brave_packaging_dock_and_clock(self):
+        # 1. Official Brave Browser authenticated hook & fail-closed guarantees
+        brave_hook = os.path.join(
+            ROOT_DIR, "build", "live-build", "config", "hooks", "live", "05-install-brave-browser.hook.chroot"
+        )
+        self.assertTrue(os.path.isfile(brave_hook))
+        with open(brave_hook, "r", encoding="utf-8") as f:
+            bh = f.read()
+        self.assertIn("https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg", bh)
+        self.assertIn("https://brave-browser-apt-release.s3.brave.com/brave-browser.sources", bh)
+        self.assertIn("DBF1A116C220B8C7164F98230686B78420038257", bh)
+        self.assertIn("47D32A74E9A9E013A4B4926C68D513D36A73CD96", bh)
+        self.assertIn("B2A3DCA350E67256740DF904DE4EC67BE4B0DCA0", bh)
+        self.assertIn("/etc/apt/preferences.d/90-giri-brave-official", bh)
+        self.assertIn("gpg --batch --show-keys --with-colons", bh)
+        self.assertIn("trusted=yes", bh)  # explicitly rejected in grep validation
+        self.assertIn("--no-sandbox", bh)  # explicitly rejected in desktop entry check
+        self.assertIn("set -eu", bh)
+
+        # 2. Debian 12 .deb packaging definition & dependency-checked lifecycle script
+        for rel in (
+            "debian/source/format",
+            "debian/control",
+            "debian/rules",
+            "debian/changelog",
+            "debian/copyright",
+            "debian/giri-os-native.postinst",
+            "debian/giri-os-native.postrm",
+            "scripts/verify-deb-lifecycle.sh",
+            "system/polkit/com.girios.updater.policy",
+            "system/bin/giri-update-helper",
+        ):
+            self.assertTrue(os.path.isfile(os.path.join(ROOT_DIR, rel)), f"Missing {rel}")
+        with open(os.path.join(ROOT_DIR, "scripts", "verify-deb-lifecycle.sh"), "r", encoding="utf-8") as f:
+            deb_sh = f.read()
+        self.assertNotIn("dpkg-buildpackage -us -uc -b -d", deb_sh)
+        self.assertIn("dpkg --purge giri-os-native", deb_sh)
+        self.assertIn("0.0.9-1", deb_sh)
+
+        with open(os.path.join(ROOT_DIR, "system", "bin", "giri-update-helper"), "r", encoding="utf-8") as f:
+            hlp_lines = [ln for ln in f.read().splitlines() if not ln.lstrip().startswith("#")]
+            hlp_code = "\n".join(hlp_lines)
+        self.assertIn("refresh|simulate|apply-safe", hlp_code)
+        self.assertIn("flock -n 9", hlp_code)
+        self.assertNotIn("--allow-unauthenticated", hlp_code)
+        self.assertNotIn("--allow-downgrades", hlp_code)
+        self.assertNotIn("--force-yes", hlp_code)
+        self.assertNotIn("eval ", hlp_code)
+
+        # 3. Dock EWMH strut reservation present in both native C++20 and transitional Python shell
+        with open(os.path.join(ROOT_DIR, "native", "cpp", "giri-space-native", "src", "main.cpp"), "r", encoding="utf-8") as f:
+            sp = f.read()
+        self.assertIn("computeStrutPartial", sp)
+        self.assertIn("queryX11RootSize", sp)
+        self.assertIn("formatClockDisplay", sp)
+        self.assertIn("brave-browser", sp)
+        self.assertIn("setAccessibleName", sp)
+
+        with open(os.path.join(ROOT_DIR, "desktop", "giri-space", "shell", "giri_space.py"), "r", encoding="utf-8") as f:
+            py_shell = f.read()
+        self.assertIn("bottom_reserve", py_shell)
+        self.assertNotIn("without reserving bottom taskbar space", py_shell)
+
+        # 4. Forbidden Topbar labels include "standard"
+        with open(os.path.join(ROOT_DIR, "native", "cpp", "giri-shell-core", "src", "TopbarModel.cpp"), "r", encoding="utf-8") as f:
+            tb_cpp = f.read()
+        self.assertIn('"standard"', tb_cpp)
+        self.assertIn("formatClockDisplay", tb_cpp)
+
+        # 5. Deterministic clock & Dock strut test target wired into CTest
+        with open(os.path.join(ROOT_DIR, "native", "tests", "CMakeLists.txt"), "r", encoding="utf-8") as f:
+            tcmake = f.read()
+        self.assertIn("giri_test_giri_clock_dock", tcmake)
+        self.assertTrue(os.path.isfile(os.path.join(ROOT_DIR, "native", "tests", "test_giri_clock_dock.cpp")))
+
+        # 6. Brave Browser added to default Dock pins & Openbox root menu
+        with open(os.path.join(ROOT_DIR, "native", "cpp", "giri-shell-core", "src", "ShellCore.cpp"), "r", encoding="utf-8") as f:
+            sc = f.read()
+        self.assertIn('"brave-browser"', sc)
+        with open(os.path.join(ROOT_DIR, "system", "skel", ".config", "openbox", "menu.xml"), "r", encoding="utf-8") as f:
+            menu = f.read()
+        self.assertIn("Web Browser (Brave)", menu)
+
+        # 7. Polkit updater policy enforces auth_admin_keep (never passwordless)
+        with open(os.path.join(ROOT_DIR, "system", "polkit", "com.girios.updater.policy"), "r", encoding="utf-8") as f:
+            pol = f.read()
+        self.assertIn("com.girios.updater.apply", pol)
+        self.assertIn("auth_admin_keep", pol)
+        self.assertIn("org.freedesktop.policykit.exec.path", pol)
+        self.assertIn("/usr/bin/giri-update-helper", pol)
+        self.assertNotIn("<allow_active>yes</allow_active>", pol)
+
 
 if __name__ == "__main__":
     unittest.main()

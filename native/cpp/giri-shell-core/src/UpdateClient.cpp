@@ -363,6 +363,162 @@ bool UpdateClient::isRebootRequired() const {
     return fs::exists(prefixedPath("/var/run/reboot-required"), ec);
 }
 
+bool UpdateClient::isPolkitPolicyInstalled() const {
+    std::error_code ec;
+    return fs::is_regular_file(prefixedPath("/usr/share/polkit-1/actions/com.girios.updater.policy"), ec);
+}
+
+const char* UpdateClient::channelName(UpdateChannel ch) noexcept {
+    switch (ch) {
+        case UpdateChannel::Beta: return "beta";
+        case UpdateChannel::Nightly: return "nightly";
+        case UpdateChannel::Stable:
+        default: return "stable";
+    }
+}
+
+bool UpdateClient::parseChannel(const std::string& name, UpdateChannel& out) noexcept {
+    std::string low = trimCopy(name);
+    std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (low == "stable") {
+        out = UpdateChannel::Stable;
+        return true;
+    }
+    if (low == "beta") {
+        out = UpdateChannel::Beta;
+        return true;
+    }
+    if (low == "nightly") {
+        out = UpdateChannel::Nightly;
+        return true;
+    }
+    return false;
+}
+
+const char* UpdateClient::categoryName(UpdateCategory cat) noexcept {
+    switch (cat) {
+        case UpdateCategory::Security: return "Security";
+        case UpdateCategory::Application: return "Application";
+        case UpdateCategory::System:
+        default: return "System";
+    }
+}
+
+UpdateCategory UpdateClient::categorizePackageUpdate(const std::string& pkgName, const std::string& originInfo) {
+    if (toLowerContains(originInfo, "debian-security") ||
+        toLowerContains(originInfo, "bookworm-security") ||
+        toLowerContains(pkgName, "openssl") ||
+        toLowerContains(pkgName, "libssl") ||
+        toLowerContains(pkgName, "ca-certificates") ||
+        toLowerContains(pkgName, "gnupg")) {
+        return UpdateCategory::Security;
+    }
+    if (toLowerContains(pkgName, "brave") ||
+        toLowerContains(pkgName, "firefox") ||
+        toLowerContains(pkgName, "chromium") ||
+        toLowerContains(pkgName, "mousepad") ||
+        toLowerContains(pkgName, "viewnior") ||
+        toLowerContains(pkgName, "thunar") ||
+        toLowerContains(pkgName, "kitty")) {
+        return UpdateCategory::Application;
+    }
+    return UpdateCategory::System;
+}
+
+std::vector<CategorizedUpdateItem> UpdateClient::parseCategorizedSimulation(const std::string& aptSimulateStdout) {
+    std::vector<CategorizedUpdateItem> items;
+    std::istringstream iss(aptSimulateStdout);
+    std::string line;
+    while (std::getline(iss, line)) {
+        if (line.rfind("Inst ", 0) != 0) {
+            continue;
+        }
+        std::size_t nameEnd = line.find(' ', 5);
+        std::string pkg = (nameEnd == std::string::npos) ? line.substr(5) : line.substr(5, nameEnd - 5);
+        std::string origin = (nameEnd == std::string::npos) ? std::string{} : line.substr(nameEnd + 1);
+        items.push_back({pkg, line, categorizePackageUpdate(pkg, origin)});
+    }
+    return items;
+}
+
+MajorUpgradeReadiness UpdateClient::evaluateMajorUpgradeReadiness(
+    const std::string& targetCodename,
+    std::uint64_t freeMiB,
+    bool lockHeld,
+    bool homeBackupConfirmed
+) {
+    MajorUpgradeReadiness r;
+    r.targetCodename = trimCopy(targetCodename);
+    r.requiredFreeMiB = kMinMajorUpgradeFreeSpaceMiB;
+    r.actualFreeMiB = freeMiB;
+
+    if (r.targetCodename.empty() || !std::all_of(r.targetCodename.begin(), r.targetCodename.end(), [](unsigned char c) {
+            return std::islower(c) || std::isdigit(c) || c == '-';
+        })) {
+        r.summary = "Blocked: invalid target Debian codename.";
+        return r;
+    }
+    if (r.targetCodename == "bullseye" || r.targetCodename == "buster" || r.targetCodename == "stretch") {
+        r.summary = "Blocked: downgrades to older Debian releases are prohibited.";
+        return r;
+    }
+    if (!lockHeld) {
+        r.summary = "Blocked: exclusive update operation lock must be held before major upgrade.";
+        return r;
+    }
+    if (freeMiB < kMinMajorUpgradeFreeSpaceMiB) {
+        r.summary = "Blocked: insufficient disk space for major upgrade (minimum 8192 MiB required).";
+        return r;
+    }
+    if (!homeBackupConfirmed) {
+        r.summary = "Blocked: user confirmation of /home, accounts, and settings backup is required.";
+        return r;
+    }
+    r.ready = true;
+    r.summary = "Eligible for guided major upgrade planning (preserving /home, accounts, settings, and apps).";
+    return r;
+}
+
+std::unique_ptr<IUpdateBackend> UpdateClient::createDefaultBackend() {
+    return std::make_unique<LocalAptReadOnlyBackend>();
+}
+
+UpdateChannel UpdateClient::loadChannelConfig(const std::string& path) const {
+    const std::string cfgPath = path.empty()
+        ? (fs::path(m_historyPath).parent_path() / "channel.json").string()
+        : path;
+    std::error_code ec;
+    if (fs::is_symlink(cfgPath, ec) || !fs::is_regular_file(cfgPath, ec)) {
+        return UpdateChannel::Stable;
+    }
+    std::ifstream ifs(cfgPath);
+    if (!ifs.is_open()) {
+        return UpdateChannel::Stable;
+    }
+    std::ostringstream oss;
+    oss << ifs.rdbuf();
+    std::string raw;
+    if (extractStringField(oss.str(), "channel", raw)) {
+        UpdateChannel parsed = UpdateChannel::Stable;
+        if (parseChannel(raw, parsed)) {
+            return parsed;
+        }
+    }
+    return UpdateChannel::Stable;
+}
+
+bool UpdateClient::saveChannelConfigAtomic(UpdateChannel ch, const std::string& path) const {
+    const std::string cfgPath = path.empty()
+        ? (fs::path(m_historyPath).parent_path() / "channel.json").string()
+        : path;
+    std::ostringstream oss;
+    oss << "{\n"
+        << "  \"channel\": \"" << channelName(ch) << "\",\n"
+        << "  \"backend\": \"local-apt-readonly\"\n"
+        << "}\n";
+    return writeTextAtomic0600(cfgPath, oss.str());
+}
+
 bool UpdateClient::areAptArgsSafe(const std::vector<std::string>& args) {
     static constexpr const char* kForbiddenSubstrings[] = {
         "allow-unauthenticated",
@@ -420,7 +576,12 @@ UpdateHistory UpdateClient::loadHistory() const {
     if (pos != std::string::npos) {
         pos = raw.find(':', pos);
         if (pos != std::string::npos) {
-            hist.upgradableCount = std::atoi(raw.c_str() + pos + 1);
+            errno = 0;
+            char* endp = nullptr;
+            const long val = std::strtol(raw.c_str() + pos + 1, &endp, 10);
+            if (errno == 0 && endp != raw.c_str() + pos + 1 && val >= 0L && val <= 1000000L) {
+                hist.upgradableCount = static_cast<int>(val);
+            }
         }
     }
     return hist;

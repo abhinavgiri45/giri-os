@@ -64,6 +64,7 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QTreeView>
 #include <QUrl>
@@ -1313,20 +1314,28 @@ private:
         if (kind == QStringLiteral("pdf")) {
             const QString pdftoppm = QStandardPaths::findExecutable(QStringLiteral("pdftoppm"));
             if (!pdftoppm.isEmpty()) {
-                const QString prefix = QDir::tempPath() + QStringLiteral("/giri-pdf-%1").arg(QCoreApplication::applicationPid());
-                QProcess proc;
-                proc.start(pdftoppm, {QStringLiteral("-png"), QStringLiteral("-singlefile"), QStringLiteral("-f"), QStringLiteral("1"), QStringLiteral("-scale-to"), QStringLiteral("320"), path, prefix});
-                const QString outPng = prefix + QStringLiteral(".png");
-                if (proc.waitForFinished(2500) && QFileInfo::exists(outPng)) {
-                    QImage img(outPng);
-                    QFile::remove(outPng);
-                    if (!img.isNull()) {
-                        m_previewImage->setPixmap(QPixmap::fromImage(img).scaled(QSize(260, 260), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-                        m_previewStack->setCurrentIndex(0);
-                        return;
+                // Private 0700 temp directory prevents /tmp symlink TOCTOU overwrite
+                QTemporaryDir tmpDir;
+                if (tmpDir.isValid()) {
+                    const QString prefix = tmpDir.filePath(QStringLiteral("page1"));
+                    QProcess proc;
+                    proc.start(pdftoppm, {
+                        QStringLiteral("-png"), QStringLiteral("-singlefile"),
+                        QStringLiteral("-f"), QStringLiteral("1"),
+                        QStringLiteral("-scale-to"), QStringLiteral("320"),
+                        QStringLiteral("--"), path, prefix
+                    });
+                    const QString outPng = prefix + QStringLiteral(".png");
+                    if (proc.waitForFinished(2500) && proc.exitStatus() == QProcess::NormalExit &&
+                        proc.exitCode() == 0 && QFileInfo::exists(outPng) && !QFileInfo(outPng).isSymLink()) {
+                        QImage img(outPng);
+                        if (!img.isNull()) {
+                            m_previewImage->setPixmap(QPixmap::fromImage(img).scaled(QSize(260, 260), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                            m_previewStack->setCurrentIndex(0);
+                            return;
+                        }
                     }
                 }
-                QFile::remove(outPng);
             }
             m_previewFallbackIcon->setPixmap(renderGlyphIcon(QStringLiteral("pdf"), 48).pixmap(48, 48));
             m_previewFallbackTitle->setText(QStringLiteral("PDF Document"));

@@ -24,6 +24,9 @@ bash
 bash-completion
 coreutils
 curl
+ca-certificates
+gnupg
+apt-transport-https
 wget
 git
 pciutils

@@ -31,7 +31,7 @@ if command -v fc-cache >/dev/null 2>&1; then
     ls -la /var/cache/fontconfig || true
 fi
 
-# 3. Configure Plymouth Boot Splash Theme
+# 3. Configure Plymouth Boot Splash Theme & Installed-System GRUB Splash Args
 if [ -d /usr/share/plymouth/themes/giri-genesis ]; then
     echo ">>> Setting Plymouth default theme to giri-genesis..."
     plymouth-set-default-theme -R giri-genesis
@@ -39,6 +39,14 @@ if [ -d /usr/share/plymouth/themes/giri-genesis ]; then
         update-initramfs -u -k all
     fi
 fi
+# Ensure installed systems (via grub-mkconfig) retain quiet black Plymouth splash on normal boot
+# while leaving Debian-generated recovery entries verbose without splash.
+mkdir -p /etc/default/grub.d
+cat << 'EOF' > /etc/default/grub.d/90-giri-splash.cfg
+GRUB_DISTRIBUTOR="Giri OS"
+GRUB_CMDLINE_LINUX_DEFAULT="quiet splash loglevel=3 udev.log_priority=3 vt.global_cursor_default=0"
+EOF
+chmod 0644 /etc/default/grub.d/90-giri-splash.cfg
 
 # 4. Configure Default Live User Privileges (giri & autologin)
 groupadd -f -r autologin
@@ -70,6 +78,10 @@ autologin-user=giri
 autologin-user-timeout=0
 display-setup-script=/usr/bin/giri-display-setup
 EOF
+if [ -f /usr/share/giri-space/greeter/lightdm-gtk-greeter.conf ]; then
+    cp -f /usr/share/giri-space/greeter/lightdm-gtk-greeter.conf /etc/lightdm/lightdm-gtk-greeter.conf
+    chmod 0644 /etc/lightdm/lightdm-gtk-greeter.conf
+fi
 
 # Create display setup script to ensure Plymouth releases display buffer cleanly
 cat << 'EOF' > /usr/bin/giri-display-setup

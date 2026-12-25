@@ -16,7 +16,7 @@ RELEASES_DIR="${PROJECT_ROOT}/releases"
 echo "======================================================================"
 echo "          GIRI OS 0.1 'GENESIS' — OFFICIAL ISO BUILD PIPELINE          "
 echo "                Founder & Lead Architect: Abhinav Giri                "
-echo "                 One System. Infinite Possibilities.                  "
+echo "                 A new way to experience computing.                  "
 echo "======================================================================"
 
 # 1. Privileges Pre-Flight Check
@@ -243,7 +243,7 @@ exit 0
 EOF
 chmod +x "${INCLUDES_CHROOT}/usr/bin/giri-display-setup"
 
-# Preconfigure LightDM in includes.chroot
+# Preconfigure LightDM & installed-system GRUB splash defaults in includes.chroot
 mkdir -p "${INCLUDES_CHROOT}/etc/lightdm/lightdm.conf.d"
 cat << 'EOF' > "${INCLUDES_CHROOT}/etc/lightdm/lightdm.conf.d/01-giri-defaults.conf"
 [Seat:*]
@@ -253,6 +253,16 @@ autologin-user=giri
 autologin-user-timeout=0
 display-setup-script=/usr/bin/giri-display-setup
 EOF
+if [ -f "${PROJECT_ROOT}/desktop/giri-space/greeter/lightdm-gtk-greeter.conf" ]; then
+    cp -f "${PROJECT_ROOT}/desktop/giri-space/greeter/lightdm-gtk-greeter.conf" "${INCLUDES_CHROOT}/etc/lightdm/lightdm-gtk-greeter.conf"
+    chmod 0644 "${INCLUDES_CHROOT}/etc/lightdm/lightdm-gtk-greeter.conf"
+fi
+mkdir -p "${INCLUDES_CHROOT}/etc/default/grub.d"
+cat << 'EOF' > "${INCLUDES_CHROOT}/etc/default/grub.d/90-giri-splash.cfg"
+GRUB_DISTRIBUTOR="Giri OS"
+GRUB_CMDLINE_LINUX_DEFAULT="quiet splash loglevel=3 udev.log_priority=3 vt.global_cursor_default=0"
+EOF
+chmod 0644 "${INCLUDES_CHROOT}/etc/default/grub.d/90-giri-splash.cfg"
 cat << 'EOF' > "${INCLUDES_CHROOT}/usr/bin/giri-welcome"
 #!/bin/sh
 exec python3 /usr/lib/giri/first-boot/giri_welcome.py "$@"
@@ -322,6 +332,16 @@ cp -f "${PROJECT_ROOT}/system/etc/issue" "${INCLUDES_CHROOT}/etc/issue"
 cp -f "${PROJECT_ROOT}/system/etc/lsb-release" "${INCLUDES_CHROOT}/etc/lsb-release"
 cp -f "${PROJECT_ROOT}/system/etc/giri-wallpaper.json" "${INCLUDES_CHROOT}/etc/giri-wallpaper.json" || true
 cp -f "${PROJECT_ROOT}/system/etc/giri-desktop-prefs.json" "${INCLUDES_CHROOT}/etc/giri-desktop-prefs.json" || true
+if [ -f "${PROJECT_ROOT}/system/polkit/com.girios.updater.policy" ]; then
+    mkdir -p "${INCLUDES_CHROOT}/usr/share/polkit-1/actions"
+    cp -f "${PROJECT_ROOT}/system/polkit/com.girios.updater.policy" "${INCLUDES_CHROOT}/usr/share/polkit-1/actions/com.girios.updater.policy"
+    chmod 0644 "${INCLUDES_CHROOT}/usr/share/polkit-1/actions/com.girios.updater.policy"
+fi
+if [ -f "${PROJECT_ROOT}/system/bin/giri-update-helper" ]; then
+    mkdir -p "${INCLUDES_CHROOT}/usr/bin"
+    cp -f "${PROJECT_ROOT}/system/bin/giri-update-helper" "${INCLUDES_CHROOT}/usr/bin/giri-update-helper"
+    chmod 0755 "${INCLUDES_CHROOT}/usr/bin/giri-update-helper"
+fi
 
 # 4h. Copy Desktop shortcuts and user skeleton configs (Openbox, Picom, Dunst, GTK3, Theme)
 cp -f "${PROJECT_ROOT}/desktop/giri-space/shortcuts/"*.desktop "${INCLUDES_CHROOT}/etc/skel/Desktop/" || true
@@ -401,16 +421,17 @@ echo "[+] Verifying staged BIOS COM32 module architectures..."
 for staged_mod in "${INCLUDES_BINARY}/isolinux/"*.c32; do
     if [ -f "${staged_mod}" ]; then
         if command -v python3 >/dev/null 2>&1; then
-            python3 -c "
+            python3 - "${staged_mod}" << 'PY'
 import sys
-with open('${staged_mod}', 'rb') as f:
+path = sys.argv[1]
+with open(path, 'rb') as f:
     hdr = f.read(16)
     if hdr.startswith(b'\x7fELF'):
         ei_class = hdr[4]
         if ei_class == 2:
-            print('[-] ERROR: ${staged_mod} is a 64-bit ELF binary, incompatible with BIOS COM32!')
+            print(f'[-] ERROR: {path} is a 64-bit ELF binary, incompatible with BIOS COM32!')
             sys.exit(1)
-"
+PY
         fi
     fi
 done

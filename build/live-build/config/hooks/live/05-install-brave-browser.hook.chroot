@@ -1,0 +1,175 @@
+#!/bin/sh
+set -eu
+
+# ====================================================================
+# GIRI OS 0.1 "Genesis" — Official Brave Browser Installation Hook
+# Source: https://brave.com/linux/ (official signed APT repository)
+# Official signing-key page: https://brave.com/signing-keys/
+#
+# Independently authenticated Release Channel OpenPGP V4 fingerprints
+# verified against https://brave.com/signing-keys/ on 2026-12-25:
+#   - DBF1A116C220B8C7164F98230686B78420038257 (brave-linux-release@brave.com)
+#   - 47D32A74E9A9E013A4B4926C68D513D36A73CD96 (linux-release@brave.com)
+#   - B2A3DCA350E67256740DF904DE4EC67BE4B0DCA0 (linux-release@brave.com)
+#
+# Fail-closed: aborts ISO build if keyring fingerprint, source metadata,
+# APT signature check, binary, or desktop-entry safety check fails.
+# Never substitutes another browser or disables APT/TLS/sandbox checks.
+# ====================================================================
+
+KEYRING="/usr/share/keyrings/brave-browser-archive-keyring.gpg"
+KEYRING_URL="https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg"
+SOURCES_FILE="/etc/apt/sources.list.d/brave-browser-release.sources"
+SOURCES_URL="https://brave-browser-apt-release.s3.brave.com/brave-browser.sources"
+PIN_FILE="/etc/apt/preferences.d/90-giri-brave-official"
+PROV_FILE="/var/lib/giri/brave-provenance.txt"
+
+REQUIRED_PRIMARY_FPR="DBF1A116C220B8C7164F98230686B78420038257"
+ALLOWED_FPRS="DBF1A116C220B8C7164F98230686B78420038257 47D32A74E9A9E013A4B4926C68D513D36A73CD96 B2A3DCA350E67256740DF904DE4EC67BE4B0DCA0"
+
+echo ">>> [Giri OS] Installing official Brave Browser from authenticated Brave APT repository..."
+
+export DEBIAN_FRONTEND=noninteractive
+for pkg in curl ca-certificates gnupg apt-transport-https; do
+    if ! dpkg -s "$pkg" >/dev/null 2>&1; then
+        apt-get update
+        apt-get install -y --no-install-recommends curl ca-certificates gnupg apt-transport-https
+        break
+    fi
+done
+
+mkdir -p /usr/share/keyrings /etc/apt/sources.list.d /etc/apt/preferences.d /var/lib/giri
+TMP_KEY="$(mktemp)"
+TMP_SRC="$(mktemp)"
+trap 'rm -f "$TMP_KEY" "$TMP_SRC"' EXIT
+
+# 1. Fetch official Brave GPG archive keyring strictly over TLS >= 1.2
+curl --proto '=https' --tlsv1.2 -fsSLo "$TMP_KEY" "$KEYRING_URL"
+test -s "$TMP_KEY" || { echo "[-] FATAL: Downloaded Brave keyring is empty!" >&2; exit 1; }
+
+# 2. Independently authenticate EVERY primary key fingerprint in the keyring
+PUB_FPRS="$(gpg --batch --show-keys --with-colons "$TMP_KEY" | awk -F: '
+    $1 == "pub" { in_pub=1; next }
+    $1 == "sub" { in_pub=0; next }
+    $1 == "fpr" && in_pub { print toupper($10); in_pub=0 }
+')"
+test -n "$PUB_FPRS" || { echo "[-] FATAL: No OpenPGP primary key found in Brave keyring!" >&2; exit 1; }
+
+FOUND_REQUIRED=0
+for fpr in $PUB_FPRS; do
+    OK=0
+    for allowed in $ALLOWED_FPRS; do
+        if [ "$fpr" = "$allowed" ]; then
+            OK=1
+            break
+        fi
+    done
+    if [ "$OK" -ne 1 ]; then
+        echo "[-] FATAL: Unexpected/untrusted Brave GPG key fingerprint: $fpr" >&2
+        exit 1
+    fi
+    if [ "$fpr" = "$REQUIRED_PRIMARY_FPR" ]; then
+        FOUND_REQUIRED=1
+    fi
+done
+if [ "$FOUND_REQUIRED" -ne 1 ]; then
+    echo "[-] FATAL: Required Brave primary signing key $REQUIRED_PRIMARY_FPR missing from keyring!" >&2
+    exit 1
+fi
+KEYRING_SHA256="$(sha256sum "$TMP_KEY" | awk '{print $1}')"
+install -m 0644 "$TMP_KEY" "$KEYRING"
+
+# 3. Fetch official DEB822 .sources file and strictly validate every security field
+curl --proto '=https' --tlsv1.2 -fsSLo "$TMP_SRC" "$SOURCES_URL"
+test -s "$TMP_SRC" || { echo "[-] FATAL: Downloaded Brave .sources file is empty!" >&2; exit 1; }
+
+if grep -qiE 'trusted=yes|http://|check-valid-until=false|allow-insecure|allow-unauthenticated' "$TMP_SRC"; then
+    echo "[-] FATAL: Brave .sources file contains forbidden insecure APT options!" >&2
+    exit 1
+fi
+grep -qE '^URIs:[[:space:]]*https://brave-browser-apt-release\.s3\.brave\.com/?$' "$TMP_SRC" || {
+    echo "[-] FATAL: Brave .sources URI does not match official Brave HTTPS origin!" >&2
+    exit 1
+}
+grep -qE '^Suites:[[:space:]]*stable[[:space:]]*$' "$TMP_SRC" || {
+    echo "[-] FATAL: Brave .sources Suite does not match stable!" >&2
+    exit 1
+}
+grep -qE '^Components:[[:space:]]*main[[:space:]]*$' "$TMP_SRC" || {
+    echo "[-] FATAL: Brave .sources Component does not match main!" >&2
+    exit 1
+}
+grep -qE '^Architectures:[[:space:]]*.*\bamd64\b' "$TMP_SRC" || {
+    echo "[-] FATAL: Brave .sources does not include amd64!" >&2
+    exit 1
+}
+grep -qE '^Signed-By:[[:space:]]*/usr/share/keyrings/brave-browser-archive-keyring\.gpg$' "$TMP_SRC" || {
+    echo "[-] FATAL: Brave .sources Signed-By does not match dedicated keyring!" >&2
+    exit 1
+}
+# Scope installed source strictly to amd64 for Debian 12 AMD64 ISO reproducibility
+sed 's/^Architectures:.*/Architectures: amd64/' "$TMP_SRC" > "${SOURCES_FILE}.tmp"
+chmod 0644 "${SOURCES_FILE}.tmp"
+mv -f "${SOURCES_FILE}.tmp" "$SOURCES_FILE"
+
+# 4. Pin brave-browser strictly to the official Brave repository origin
+cat << 'EOF' > "$PIN_FILE"
+Package: brave-browser
+Pin: origin "brave-browser-apt-release.s3.brave.com"
+Pin-Priority: 900
+
+Package: brave-browser
+Pin: release *
+Pin-Priority: -1
+EOF
+chmod 0644 "$PIN_FILE"
+
+# 5. Refresh authenticated metadata and install official unmodified Brave Browser
+apt-get update
+apt-get install -y --no-install-recommends brave-browser
+
+# 6. Hard verification of binary, .desktop entry, permissions & safe flags
+test -x /usr/bin/brave-browser || { echo "[-] FATAL: /usr/bin/brave-browser missing or not executable!" >&2; exit 1; }
+test -f /usr/share/applications/brave-browser.desktop || { echo "[-] FATAL: brave-browser.desktop missing!" >&2; exit 1; }
+chmod 0644 /usr/share/applications/brave-browser.desktop
+
+if grep -qE -- '--no-sandbox|--ignore-certificate-errors|--disable-web-security' /usr/share/applications/brave-browser.desktop; then
+    echo "[-] FATAL: Unsafe Chromium security-disabling flag detected in brave-browser.desktop!" >&2
+    exit 1
+fi
+REAL_BIN="$(readlink -f /usr/bin/brave-browser || printf '/usr/bin/brave-browser')"
+if [ -f "$REAL_BIN" ] && head -c 2 "$REAL_BIN" | grep -q '#!'; then
+    if grep -qE -- '--no-sandbox|--ignore-certificate-errors|--disable-web-security' "$REAL_BIN"; then
+        echo "[-] FATAL: Unsafe Chromium security-disabling flag detected in $REAL_BIN!" >&2
+        exit 1
+    fi
+fi
+
+BRAVE_VER="$(dpkg-query -W -f='${Version}' brave-browser)"
+BRAVE_ORIGIN="$(apt-cache policy brave-browser)"
+test -n "$BRAVE_VER" || { echo "[-] FATAL: Unable to query installed brave-browser version!" >&2; exit 1; }
+
+# 7. Record auditable provenance metadata
+{
+    echo "package=brave-browser"
+    echo "version=${BRAVE_VER}"
+    echo "source_url=${SOURCES_URL}"
+    echo "keyring_url=${KEYRING_URL}"
+    echo "keyring_path=${KEYRING}"
+    echo "keyring_sha256=${KEYRING_SHA256}"
+    echo "keyring_fingerprints=$(printf '%s' "$PUB_FPRS" | tr '\n' ' ')"
+    echo "required_primary_fpr=${REQUIRED_PRIMARY_FPR}"
+    echo "sources_path=${SOURCES_FILE}"
+    echo "pin_path=${PIN_FILE}"
+    echo "installed_utc=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    echo "license_note=Official unmodified Brave Browser binary (MPL-2.0 core; Brave trademarks unmodified)"
+    echo "--- apt-cache policy brave-browser ---"
+    printf '%s\n' "$BRAVE_ORIGIN"
+} > "$PROV_FILE"
+chmod 0644 "$PROV_FILE"
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications || true
+fi
+
+echo ">>> [Giri OS] Official Brave Browser ${BRAVE_VER} installed (pinned primary fpr=${REQUIRED_PRIMARY_FPR})."

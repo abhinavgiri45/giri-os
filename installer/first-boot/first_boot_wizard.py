@@ -20,10 +20,42 @@ Handles:
 import sys
 import os
 import json
-import hashlib
+import tempfile
 import time
 import subprocess
 from pathlib import Path
+
+
+def _atomic_write_json(path, payload, mode=0o600):
+    """Safely writes JSON without following symlinks, using 0600 permissions and atomic rename."""
+    target = os.fspath(path)
+    if os.path.islink(target):
+        raise ValueError(f"Refusing to write through symlink: {target}")
+    parent = os.path.dirname(target) or "."
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".giri-tmp-", dir=parent)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        if not hasattr(os, "fchmod"):
+            try:
+                os.chmod(tmp_path, mode)
+            except OSError:
+                pass
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 try:
     import tkinter as tk
@@ -124,7 +156,6 @@ class GiriFirstBootWizard(tk.Tk):
             "timezone": "Asia/Kolkata (IST +5:30)",
             "username": "giri",
             "fullname": "Giri OS User",
-            "password_hash": "",
             "sudo_access": True,
             "theme_mode": "Dark",
             "wallpaper_choice": "wallpaper_001.png",
@@ -284,7 +315,8 @@ class GiriFirstBootWizard(tk.Tk):
 
             self.config_data["username"] = username
             self.config_data["fullname"] = self.entry_fullname.get().strip() or username
-            self.config_data["password_hash"] = hashlib.sha256(pwd.encode("utf-8")).hexdigest()
+            # Never persist passwords or unsalted hashes in user-setup.json;
+            # real Linux account creation and password hashing are delegated to Calamares/PAM.
             self.config_data["sudo_access"] = self.sudo_var.get()
 
         if self.current_step < len(self.steps) - 1:
@@ -668,17 +700,13 @@ class GiriFirstBootWizard(tk.Tk):
         tk.Label(self.content_frame, text=summary, font=("Consolas", 10), justify="left", fg="#00d2ff", bg="#10172e", padx=16, pady=16).pack(anchor="w", fill="x", pady=8)
 
     def save_and_finish(self):
-        """Atomically persists setup configuration and completion flag."""
-        # 1. User Configuration
-        os.makedirs(FLAG_DIR, exist_ok=True)
-        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(self.config_data, f, indent=2)
+        """Atomically persists setup configuration and completion flag (0600, no symlinks)."""
+        # 1. User Configuration (contains no password or hash)
+        _atomic_write_json(CONFIG_FILE, self.config_data, mode=0o600)
 
         # 2. System Copy
-        os.makedirs(os.path.dirname(SYSTEM_CONFIG_FILE), exist_ok=True)
         try:
-            with open(SYSTEM_CONFIG_FILE, "w", encoding="utf-8") as f:
-                json.dump(self.config_data, f, indent=2)
+            _atomic_write_json(SYSTEM_CONFIG_FILE, self.config_data, mode=0o600)
         except Exception:
             pass
 
@@ -711,17 +739,14 @@ class GiriFirstBootWizard(tk.Tk):
                 "4": space_4
             }
         }
-        os.makedirs(os.path.dirname(WALLPAPER_CONFIG_FILE), exist_ok=True)
         try:
-            with open(WALLPAPER_CONFIG_FILE, "w", encoding="utf-8") as f:
-                json.dump(wp_cfg, f, indent=2)
+            _atomic_write_json(WALLPAPER_CONFIG_FILE, wp_cfg, mode=0o644)
         except Exception:
             pass
 
         if os.path.exists("/etc") and os.access("/etc", os.W_OK):
             try:
-                with open("/etc/giri-wallpaper.json", "w", encoding="utf-8") as f:
-                    json.dump(wp_cfg, f, indent=2)
+                _atomic_write_json("/etc/giri-wallpaper.json", wp_cfg, mode=0o644)
             except Exception:
                 pass
 
@@ -735,15 +760,12 @@ class GiriFirstBootWizard(tk.Tk):
         }
 
         # User-level flag
-        with open(FLAG_FILE, "w", encoding="utf-8") as f:
-            json.dump(flag_info, f, indent=2)
+        _atomic_write_json(FLAG_FILE, flag_info, mode=0o600)
 
         # System-level flag (only written if not live session or if force permitted)
         if not self.is_live:
             try:
-                os.makedirs(SYSTEM_FLAG_DIR, exist_ok=True)
-                with open(SYSTEM_FLAG_FILE, "w", encoding="utf-8") as f:
-                    json.dump(flag_info, f, indent=2)
+                _atomic_write_json(SYSTEM_FLAG_FILE, flag_info, mode=0o644)
             except Exception:
                 pass
 

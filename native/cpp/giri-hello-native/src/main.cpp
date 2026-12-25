@@ -31,6 +31,7 @@
 #include <QWidget>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -323,15 +324,24 @@ int main(int argc, char** argv) {
     int previewW = 1920;
     int previewH = 1080;
 
+    auto parseIntArg = [](const char* s, int lo, int hi, int fallback) -> int {
+        if (!s || *s == '\0') return fallback;
+        errno = 0;
+        char* endp = nullptr;
+        const long v = std::strtol(s, &endp, 10);
+        if (errno != 0 || endp == s || *endp != '\0' || v < lo || v > hi) return fallback;
+        return static_cast<int>(v);
+    };
+
     for (int i = 1; i < argc; ++i) {
         std::string arg(argv[i]);
         if (arg == "--verify") verify = true;
         else if (arg == "--reduced-motion") reducedMotion = true;
         else if (arg == "--force") force = true;
         else if (arg == "--preview-frame" && i + 1 < argc) previewOut = argv[++i];
-        else if (arg == "--slide" && i + 1 < argc) previewSlide = static_cast<std::size_t>(std::atoi(argv[++i]));
-        else if (arg == "--width" && i + 1 < argc) previewW = std::max(640, std::atoi(argv[++i]));
-        else if (arg == "--height" && i + 1 < argc) previewH = std::max(480, std::atoi(argv[++i]));
+        else if (arg == "--slide" && i + 1 < argc) previewSlide = static_cast<std::size_t>(parseIntArg(argv[++i], 0, static_cast<int>(kSlideCount - 1), 0));
+        else if (arg == "--width" && i + 1 < argc) previewW = parseIntArg(argv[++i], 640, 7680, previewW);
+        else if (arg == "--height" && i + 1 < argc) previewH = parseIntArg(argv[++i], 480, 4320, previewH);
     }
 
     if (verify) {

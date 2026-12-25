@@ -385,11 +385,18 @@ class _X11EwmhHelper:
                         dpy,
                         wid,
                         "_NET_WM_STATE",
-                        ["_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER"],
+                        ["_NET_WM_STATE_STICKY", "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER", "_NET_WM_STATE_ABOVE"],
                     )
-                    # Keep floating dock genuinely floating without reserving bottom taskbar space.
-                    self._del_prop(dpy, wid, "_NET_WM_STRUT")
-                    self._del_prop(dpy, wid, "_NET_WM_STRUT_PARTIAL")
+                    # Reserve bottom workspace so maximized applications never cover or overlap the Dock.
+                    end_x = max(0, int(screen_w) - 1) if screen_w else 1919
+                    bottom_reserve = int(top_strut_h) if top_strut_h else 76
+                    self._set_cardinal_prop(dpy, wid, "_NET_WM_STRUT", [0, 0, 0, bottom_reserve])
+                    self._set_cardinal_prop(
+                        dpy,
+                        wid,
+                        "_NET_WM_STRUT_PARTIAL",
+                        [0, 0, 0, bottom_reserve, 0, 0, 0, 0, 0, 0, 0, end_x],
+                    )
                 else:
                     # Launcher & Quick Settings: undecorated floating dialog stacked above apps,
                     # retaining corner-radius, shadows, blur, and full keyboard/mouse focus.
@@ -969,7 +976,7 @@ class GiriSpaceDesktop(tk.Tk):
             self._x11.apply_role(
                 win,
                 role,
-                top_strut_h=(self.TOPBAR_HEIGHT if role == "topbar" else 0),
+                top_strut_h=(self.TOPBAR_HEIGHT if role == "topbar" else (self.DOCK_HEIGHT + self.DOCK_BOTTOM_MARGIN if role == "dock" else 0)),
                 screen_w=sw,
             )
             self._x11.apply_glass_properties(win, role, compositor_state=comp_state)

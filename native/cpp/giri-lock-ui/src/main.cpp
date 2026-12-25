@@ -26,9 +26,12 @@
 #include <QString>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdlib>
+#include <fcntl.h>
 #include <iostream>
 #include <string>
+#include <unistd.h>
 #include <utility>
 
 #include "girishell/LockLayout.hpp"
@@ -233,6 +236,19 @@ int main(int argc, char* argv[]) {
     int width = 0;
     int height = 0;
 
+    auto parseDim = [](const char* s, int lo, int hi) -> int {
+        if (!s || *s == '\0') {
+            return 0;
+        }
+        errno = 0;
+        char* endp = nullptr;
+        const long v = std::strtol(s, &endp, 10);
+        if (errno != 0 || endp == s || *endp != '\0' || v < lo || v > hi) {
+            return 0;
+        }
+        return static_cast<int>(v);
+    };
+
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--verify") {
@@ -240,9 +256,9 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--render" && i + 1 < argc) {
             outPath = QString::fromLocal8Bit(argv[++i]);
         } else if (arg == "--width" && i + 1 < argc) {
-            width = std::atoi(argv[++i]);
+            width = parseDim(argv[++i], 640, 7680);
         } else if (arg == "--height" && i + 1 < argc) {
-            height = std::atoi(argv[++i]);
+            height = parseDim(argv[++i], 480, 4320);
         }
     }
 
@@ -278,10 +294,22 @@ int main(int argc, char* argv[]) {
     giri::shell::PersonalizationConfig cfg;
     cfg.validate();
     const QImage img = renderLockImage(width, height, QColor(QString::fromStdString(cfg.appearance().accentHex)), cfg.appearance().reducedMotion);
-    if (!img.save(outPath, "PNG")) {
+    const QByteArray encodedPath = QFile::encodeName(outPath);
+    const int fd = ::open(encodedPath.constData(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        std::cerr << "ERROR: Refusing unsafe or unwritable lock backdrop path\n";
+        return 3;
+    }
+    QFile outFile;
+    if (!outFile.open(fd, QIODevice::WriteOnly, QFileDevice::AutoCloseHandle)) {
+        ::close(fd);
+        std::cerr << "ERROR: Failed to open lock backdrop descriptor\n";
+        return 3;
+    }
+    if (!img.save(&outFile, "PNG") || !outFile.flush()) {
         std::cerr << "ERROR: Failed to save lock backdrop PNG\n";
         return 3;
     }
-    QFile::setPermissions(outPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    outFile.close();
     return 0;
 }

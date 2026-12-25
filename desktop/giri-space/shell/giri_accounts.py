@@ -253,15 +253,22 @@ def switch_to_account(target_username, lock_current_fn=None, accounts_snapshot=N
         return False, f"Account '{uname}' is currently locked or disabled."
     if target.get("is_current"):
         if lock_current_fn is not None:
-            lock_current_fn()
+            try:
+                lock_res = lock_current_fn()
+            except Exception:
+                return False, "Refused to report lock engaged because locking the current session failed."
+            if lock_res is False:
+                return False, "Refused to report lock engaged because giri-lock returned failure."
         return True, "Current session retained; lock engaged."
 
     # Always protect the current session before switching away.
     if lock_current_fn is not None:
         try:
-            lock_current_fn()
+            lock_res = lock_current_fn()
         except Exception:
             return False, "Refused to switch away because locking the current session failed."
+        if lock_res is False:
+            return False, "Refused to switch away because giri-lock returned failure."
 
     # Prefer activating an existing seat session (stays behind its own lock).
     existing_sessions = target.get("active_sessions") or []

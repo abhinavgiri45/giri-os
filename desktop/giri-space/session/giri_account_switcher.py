@@ -428,7 +428,15 @@ class GiriAccountSwitcher(tk.Tk):
             "/usr/share/giri-space/session/giri-lock",
         ):
             if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
-                subprocess.Popen([cand], shell=False)
+                proc = subprocess.Popen([cand], shell=False)
+                # Fail closed if giri-lock exits immediately with an error
+                for _ in range(7):
+                    rc = proc.poll()
+                    if rc is not None:
+                        if rc == 0:
+                            return True
+                        raise RuntimeError(f"giri-lock exited with status {rc}")
+                    time.sleep(0.05)
                 return True
         raise FileNotFoundError("giri-lock not installed")
 

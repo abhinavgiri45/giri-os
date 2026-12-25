@@ -233,14 +233,18 @@ private:
         }
         qint64 lockPid = 0;
         const bool lockStarted = QProcess::startDetached(lockBin, {}, QString(), &lockPid);
-        if (!lockStarted) {
+        if (!lockStarted || lockPid <= 0) {
             m_statusLabel->setText(QStringLiteral("Session switch blocked: failed to start giri-lock."));
             return;
         }
         if (plan.action == GIRI_SWITCH_ACTIVATE_SESSION && plan.target_session_id[0] != '\0') {
             const QString loginctl = QStandardPaths::findExecutable(QStringLiteral("loginctl"));
             if (!loginctl.isEmpty()) {
-                (void)QProcess::execute(loginctl, {QStringLiteral("lock-session")});
+                const int lockRc = QProcess::execute(loginctl, {QStringLiteral("lock-session")});
+                if (lockRc != 0) {
+                    m_statusLabel->setText(QStringLiteral("Session switch blocked: loginctl lock-session failed (rc=%1).").arg(lockRc));
+                    return;
+                }
                 QProcess::startDetached(loginctl, {QStringLiteral("activate"), QString::fromUtf8(plan.target_session_id)});
                 close();
                 return;
@@ -251,7 +255,11 @@ private:
         if (plan.action == GIRI_SWITCH_DM_TOOL_USER) {
             const QString loginctl = QStandardPaths::findExecutable(QStringLiteral("loginctl"));
             if (!loginctl.isEmpty()) {
-                (void)QProcess::execute(loginctl, {QStringLiteral("lock-session")});
+                const int lockRc = QProcess::execute(loginctl, {QStringLiteral("lock-session")});
+                if (lockRc != 0) {
+                    m_statusLabel->setText(QStringLiteral("Session switch blocked: loginctl lock-session failed (rc=%1).").arg(lockRc));
+                    return;
+                }
             }
             const QString dmTool = QStandardPaths::findExecutable(QStringLiteral("dm-tool"));
             if (!dmTool.isEmpty()) {
