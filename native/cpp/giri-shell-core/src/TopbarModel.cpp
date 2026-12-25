@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -296,15 +297,14 @@ std::string TopbarModel::formatDate(const ClockSnapshot& snap, const std::string
     const std::string fmt = sanitizeDateFormat(dateFormat);
 
     auto pad2 = [](int v) -> std::string {
-        std::string s = std::to_string(v);
-        return v < 10 ? ("0" + s) : s;
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%02d", std::clamp(v, 0, 99));
+        return std::string(buf);
     };
     auto pad4 = [](int v) -> std::string {
-        std::string s = std::to_string(std::max(0, v));
-        while (s.size() < 4U) {
-            s.insert(s.begin(), '0');
-        }
-        return s;
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%04d", std::clamp(v, 0, 9999));
+        return std::string(buf);
     };
 
     if (fmt == "ddd, d MMM") {
@@ -331,7 +331,9 @@ std::string TopbarModel::formatTime(const ClockSnapshot& snap, bool clock24h, bo
     const int m = std::clamp(snap.minute, 0, 59);
     const int s = std::clamp(snap.second, 0, 59);
     auto pad2 = [](int v) -> std::string {
-        return v < 10 ? ("0" + std::to_string(v)) : std::to_string(v);
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%02d", std::clamp(v, 0, 99));
+        return std::string(buf);
     };
     if (clock24h) {
         return showSeconds ? (pad2(h) + ":" + pad2(m) + ":" + pad2(s))

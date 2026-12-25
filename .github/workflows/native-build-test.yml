@@ -1089,10 +1089,16 @@ jobs:
           xwininfo -id "$TOPBAR_WID" < /dev/null | grep -q 'Height:[[:space:]]*40'
 
           xprop -id "$DOCK_WID" _NET_WM_WINDOW_TYPE | grep -q '_NET_WM_WINDOW_TYPE_DOCK'
-          if xprop -id "$DOCK_WID" _NET_WM_STRUT_PARTIAL 2>/dev/null | grep -q 'CARDINAL'; then
-            echo "ERROR: Floating Dock unexpectedly reserved _NET_WM_STRUT_PARTIAL" >&2
-            exit 1
-          fi
+          DOCK_STRUT="$(xprop -id "$DOCK_WID" _NET_WM_STRUT_PARTIAL)"
+          echo "PYTHON_DOCK_STRUT=${DOCK_STRUT}"
+          echo "$DOCK_STRUT" | grep -q 'CARDINAL'
+          python3 - "$DOCK_STRUT" << 'PY'
+          import re, sys
+          m = re.search(r"=\s*(.+)$", sys.argv[1])
+          vals = [int(x.strip()) for x in m.group(1).split(",")] if m else []
+          assert len(vals) == 12, f"Expected 12 _NET_WM_STRUT_PARTIAL cardinals, got {vals}"
+          assert vals[3] >= 64, f"Expected Dock bottom strut >= 64px, got {vals[3]} ({vals})"
+          PY
           xwininfo -id "$DOCK_WID" < /dev/null | grep -q 'Width:[[:space:]]*508'
           xwininfo -id "$DOCK_WID" < /dev/null | grep -q 'Height:[[:space:]]*64'
           if xprop -id "$DOCK_WID" _GIRI_GLASS_NO_BLUR 2>/dev/null | grep -q 'CARDINAL'; then
