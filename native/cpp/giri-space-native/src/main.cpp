@@ -1154,7 +1154,7 @@ QString contextMenuStyleSheet(bool light) {
         "QMenu::separator { height: 1px; background: #1e2f52; margin: 4px 8px; }");
 }
 
-QPixmap tintIconForLightMode(const QPixmap& src) {
+static QPixmap tintIconForLightMode(const QPixmap& src) {
     if (src.isNull()) {
         return src;
     }
