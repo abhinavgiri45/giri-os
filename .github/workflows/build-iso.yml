@@ -290,8 +290,15 @@ jobs:
           done
 
           echo "[+] Auditing official Brave Browser installation, keyring, pin & safety flags in SquashFS..."
+          # /usr/bin/brave-browser is an absolute update-alternatives symlink, so verify inside chroot.
+          if ! sudo chroot /mnt/giri_squashfs_audit /usr/bin/test -x /usr/bin/brave-browser; then
+            echo "[-] CRITICAL AUDIT FAILURE: /usr/bin/brave-browser not executable inside SquashFS!"
+            sudo umount /mnt/giri_squashfs_audit || true
+            sudo umount /mnt/giri_iso_audit || true
+            exit 1
+          fi
           for req_path in \
-            /mnt/giri_squashfs_audit/usr/bin/brave-browser \
+            /mnt/giri_squashfs_audit/opt/brave.com/brave/brave-browser \
             /mnt/giri_squashfs_audit/usr/share/keyrings/brave-browser-archive-keyring.gpg \
             /mnt/giri_squashfs_audit/etc/apt/sources.list.d/brave-browser-release.sources \
             /mnt/giri_squashfs_audit/etc/apt/preferences.d/90-giri-brave-official \
