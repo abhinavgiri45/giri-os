@@ -433,11 +433,12 @@ start_polkit_agent
 start_network_applet
 start_idle_locker
 
-# 4. Set Default Background via feh using configured wallpaper (not hardcoded)
+# 4. Set Default Background via feh synchronously using configured wallpaper
+# so _XROOTPMAP_ID settles before Hello/shell windows map under Picom XRender.
 if command -v feh >/dev/null 2>&1; then
     WALLPAPER_PATH=$(resolve_wallpaper_path || true)
     if [ -n "$WALLPAPER_PATH" ] && [ -f "$WALLPAPER_PATH" ]; then
-        feh --bg-fill "$WALLPAPER_PATH" >> "$SESSION_LOG" 2>&1 &
+        feh --bg-fill "$WALLPAPER_PATH" >> "$SESSION_LOG" 2>&1 || true
     fi
 fi
 
@@ -446,8 +447,11 @@ fi
 # Live ISO sessions and subsequent boots automatically bypass this.
 # Prefers native C++20/Qt6 giri-hello-native -> giri-firstboot-native with safe fallback.
 if [ ! -d /run/live ] && [ ! -f /var/lib/giri/first-boot-done ] && [ ! -f "$HOME/.config/giri/first-boot-done" ]; then
+    # Allow Openbox and Picom XRender to settle after root pixmap setup before fullscreen map.
+    sleep 0.5
     if command -v giri-hello-native >/dev/null 2>&1; then
-        giri-hello-native || true
+        log_session "Launching first-boot greeting (giri-hello-native)..."
+        giri-hello-native >> "$SESSION_LOG" 2>&1 || true
     elif command -v giri-firstboot-native >/dev/null 2>&1; then
         giri-firstboot-native || true
     elif [ -f /usr/lib/giri/first-boot/giri_welcome.py ]; then

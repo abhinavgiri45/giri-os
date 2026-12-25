@@ -27,6 +27,7 @@
 #include <QPainterPath>
 #include <QProcess>
 #include <QRadialGradient>
+#include <QScreen>
 #include <QTimer>
 #include <QWidget>
 
@@ -261,6 +262,7 @@ protected:
         QPainterPath hintPill;
         hintPill.addRoundedRect(hintRect, 15.0, 15.0);
         p.fillPath(hintPill, QColor(15, 25, 48, 145));
+        p.setBrush(Qt::NoBrush);
         p.setPen(QPen(QColor(56, 189, 248, 75), 1.0));
         p.drawPath(hintPill);
 
@@ -375,8 +377,16 @@ int main(int argc, char** argv) {
     }
 
     GiriHelloWindow win(rm, false);
+    if (const QScreen* scr = QApplication::primaryScreen()) {
+        win.setGeometry(scr->geometry());
+    }
     win.showFullScreen();
     win.raise();
     win.activateWindow();
+    QTimer::singleShot(300, &win, [&win]() {
+        win.raise();
+        win.activateWindow();
+        win.update();
+    });
     return app.exec();
 }

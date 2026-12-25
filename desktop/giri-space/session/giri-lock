@@ -168,11 +168,40 @@ if [ "${GIRI_LOCK_SOLID:-0}" != "1" ] && [ -n "$BG_DIR" ] && [ -d "$BG_DIR" ] &&
     if [ -n "$LOCK_UI_NATIVE" ] && [ -x "$LOCK_UI_NATIVE" ]; then
         TMP_BG="$(mktemp "$BG_DIR/giri-lock-bg-XXXXXX.png" 2>/dev/null || printf '')"
         if [ -n "$TMP_BG" ]; then
-            if "$LOCK_UI_NATIVE" --render "$TMP_BG" >/dev/null 2>&1 && [ -s "$TMP_BG" ] && [ ! -L "$TMP_BG" ]; then
-                BG_CAND="$TMP_BG"
-            else
-                rm -f "$TMP_BG" 2>/dev/null || true
+            # Detect real X11 screen dimensions so offscreen Qt6 renders edge-to-edge
+            # instead of falling back to Qt's hardcoded 800x800 offscreen screen.
+            SCR_W=""
+            SCR_H=""
+            if command -v xrandr >/dev/null 2>&1; then
+                _dim="$(xrandr --current 2>/dev/null | sed -n 's/.*current \([0-9][0-9]*\) x \([0-9][0-9]*\).*/\1 \2/p' | head -n 1 || true)"
+                if [ -n "$_dim" ]; then
+                    SCR_W="${_dim%% *}"
+                    SCR_H="${_dim##* }"
+                fi
             fi
+            if { [ -z "$SCR_W" ] || [ -z "$SCR_H" ]; } && command -v xdpyinfo >/dev/null 2>&1; then
+                _dim="$(xdpyinfo 2>/dev/null | sed -n 's/.*dimensions:[[:space:]]*\([0-9][0-9]*\)x\([0-9][0-9]*\) pixels.*/\1 \2/p' | head -n 1 || true)"
+                if [ -n "$_dim" ]; then
+                    SCR_W="${_dim%% *}"
+                    SCR_H="${_dim##* }"
+                fi
+            fi
+            case "${SCR_W}:${SCR_H}" in
+                [0-9]*:[0-9]*)
+                    if "$LOCK_UI_NATIVE" --render "$TMP_BG" --width "$SCR_W" --height "$SCR_H" >/dev/null 2>&1 && [ -s "$TMP_BG" ] && [ ! -L "$TMP_BG" ]; then
+                        BG_CAND="$TMP_BG"
+                    else
+                        rm -f "$TMP_BG" 2>/dev/null || true
+                    fi
+                    ;;
+                *)
+                    if "$LOCK_UI_NATIVE" --render "$TMP_BG" >/dev/null 2>&1 && [ -s "$TMP_BG" ] && [ ! -L "$TMP_BG" ]; then
+                        BG_CAND="$TMP_BG"
+                    else
+                        rm -f "$TMP_BG" 2>/dev/null || true
+                    fi
+                    ;;
+            esac
         fi
     fi
     if [ -z "$BG_CAND" ] && [ -n "$LOCK_UI" ] && command -v python3 >/dev/null 2>&1; then
