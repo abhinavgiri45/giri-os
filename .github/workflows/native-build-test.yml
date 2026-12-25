@@ -1,5 +1,9 @@
 name: Native C/C++20 Phase 2 Build & Verification (Debian 12)
 
+# Default-deny repository writes; elevate only in a job that demonstrably needs it.
+permissions:
+  contents: read
+
 on:
   push:
     branches:
