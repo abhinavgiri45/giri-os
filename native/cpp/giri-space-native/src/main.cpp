@@ -1489,7 +1489,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         }
         for (QPushButton* tbBtn : m_topbar.findChildren<QPushButton*>()) {
             tbBtn->setStyleSheet(QStringLiteral(
-                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 7px; font-weight: 600; font-size: 11px; min-width: 28px; min-height: 22px; }"
+                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 7px; padding: 3px 4px; font-weight: 600; font-size: 11px; min-width: 20px; min-height: 22px; }"
                 "QPushButton:hover { background-color: %4; border-color: %5; }"
                 "QPushButton:pressed { background-color: rgba(37, 99, 235, 195); color: #ffffff; border-color: %5; }"
                 "QPushButton:focus { border: 1px solid %5; outline: none; }"
@@ -1511,7 +1511,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         if (m_qsBtn) {
             m_qsBtn->setIcon(themedTopbarIcon(QStringLiteral("controls.png"), QStringLiteral("controls"), light));
             m_qsBtn->setStyleSheet(QStringLiteral(
-                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 7px; font-weight: 600; font-size: 11px; min-width: 28px; min-height: 22px; }"
+                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 7px; padding: 3px 4px; font-weight: 600; font-size: 11px; min-width: 20px; min-height: 22px; }"
                 "QPushButton:hover { background-color: %4; border-color: %5; }"
                 "QPushButton:pressed { background-color: rgba(37, 99, 235, 195); color: #ffffff; border-color: %5; }"
                 "QPushButton:focus { border: 1px solid %5; outline: none; }")
@@ -1520,7 +1520,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         if (m_pwrBtn) {
             m_pwrBtn->setIcon(themedTopbarIcon(QStringLiteral("power.png"), QStringLiteral("power"), light));
             m_pwrBtn->setStyleSheet(QStringLiteral(
-                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 7px; font-weight: 600; font-size: 11px; min-width: 28px; min-height: 22px; }"
+                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 7px; padding: 3px 4px; font-weight: 600; font-size: 11px; min-width: 20px; min-height: 22px; }"
                 "QPushButton:hover { background-color: %1; border-color: %2; }"
                 "QPushButton:focus { border: 1px solid %2; outline: none; }")
                 .arg(pwrBg, pwrFg, pwrBd));

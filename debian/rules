@@ -13,6 +13,9 @@ override_dh_auto_configure:
 		-DGIRI_REQUIRE_GLASS=ON \
 		-DGIRI_WARNINGS_AS_ERRORS=ON
 
+# Native CTest (8 suites) and ASan/UBSan/LSan run separately in CI with -DGIRI_BUILD_TESTS=ON.
+override_dh_auto_test:
+
 override_dh_auto_install:
 	DESTDIR=$(CURDIR)/debian/giri-os-native cmake --install obj-$(DEB_HOST_GNU_TYPE)
 	if [ -f $(CURDIR)/system/polkit/com.girios.updater.policy ]; then \
