@@ -51,7 +51,7 @@ TEST(TopbarModelTest, CorruptJsonAndInvalidTimezoneAndSymlinkSafety) {
     EXPECT_FALSE(tm.fromJson(""));
     EXPECT_FALSE(tm.fromJson("not-json-at-all"));
 
-    EXPECT_TRUE(tm.fromJson(R"({"clock_24h": false, "timezone": "../etc/passwd", "date_format": "$(id)"})"));
+    EXPECT_TRUE(tm.fromJson(R"json({"clock_24h": false, "timezone": "../etc/passwd", "date_format": "$(id)"})json"));
     EXPECT_FALSE(tm.config().clock24h);
     EXPECT_TRUE(tm.config().timezone.empty());
     EXPECT_EQ(tm.config().dateFormat, "ddd MMM d");
