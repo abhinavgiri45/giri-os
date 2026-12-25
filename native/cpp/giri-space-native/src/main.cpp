@@ -1208,6 +1208,33 @@ public:
         return true;
     }
 
+    bool renderTopbarPreview(int widthPx, const QString& outPath) {
+        const int w = std::clamp(widthPx, 640, 3840);
+        m_topbar.resize(w, kTopbarHeight);
+        refreshClock();
+        layoutTopbarZones();
+        const int expectedCenterX = (w - m_tbCenter->width()) / 2;
+        if (m_tbCenter->x() != expectedCenterX) {
+            std::cerr << "FAIL: center mismatch w=" << w << " got=" << m_tbCenter->x() << " exp=" << expectedCenterX << "\n";
+            return false;
+        }
+        if (m_tbLeft->x() + m_tbLeft->width() > m_tbCenter->x() ||
+            m_tbRight->x() < m_tbCenter->x() + m_tbCenter->width()) {
+            std::cerr << "FAIL: zone overlap w=" << w << "\n";
+            return false;
+        }
+        QImage img(w, kTopbarHeight, QImage::Format_ARGB32_Premultiplied);
+        m_topbar.render(&img);
+        if (!img.save(outPath)) {
+            return false;
+        }
+        std::cout << "TOPBAR_PREVIEW_OK w=" << w
+                  << " left=" << m_tbLeft->x() << "+" << m_tbLeft->width()
+                  << " center=" << m_tbCenter->x() << "+" << m_tbCenter->width()
+                  << " right=" << m_tbRight->x() << "+" << m_tbRight->width() << "\n";
+        return true;
+    }
+
 private:
     static QRect primaryGeom() {
         if (const QScreen* scr = QGuiApplication::primaryScreen()) {
@@ -2784,33 +2811,6 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
             m_clockLabel->setToolTip(QStringLiteral("Time zone: %1").arg(QString::fromUtf8(now.timeZone().id())));
             m_clockLabel->update();
         }
-    }
-
-    bool renderTopbarPreview(int widthPx, const QString& outPath) {
-        const int w = std::clamp(widthPx, 640, 3840);
-        m_topbar.resize(w, kTopbarHeight);
-        refreshClock();
-        layoutTopbarZones();
-        const int expectedCenterX = (w - m_tbCenter->width()) / 2;
-        if (m_tbCenter->x() != expectedCenterX) {
-            std::cerr << "FAIL: center mismatch w=" << w << " got=" << m_tbCenter->x() << " exp=" << expectedCenterX << "\n";
-            return false;
-        }
-        if (m_tbLeft->x() + m_tbLeft->width() > m_tbCenter->x() ||
-            m_tbRight->x() < m_tbCenter->x() + m_tbCenter->width()) {
-            std::cerr << "FAIL: zone overlap w=" << w << "\n";
-            return false;
-        }
-        QImage img(w, kTopbarHeight, QImage::Format_ARGB32_Premultiplied);
-        m_topbar.render(&img);
-        if (!img.save(outPath)) {
-            return false;
-        }
-        std::cout << "TOPBAR_PREVIEW_OK w=" << w
-                  << " left=" << m_tbLeft->x() << "+" << m_tbLeft->width()
-                  << " center=" << m_tbCenter->x() << "+" << m_tbCenter->width()
-                  << " right=" << m_tbRight->x() << "+" << m_tbRight->width() << "\n";
-        return true;
     }
 
     struct TelemetrySnapshot {
