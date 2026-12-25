@@ -354,6 +354,8 @@ jobs:
 
       - name: Automated Headless QEMU Boot Smoke Test
         if: ${{ inputs.run_boot_test != false }}
+        env:
+          GIRI_QEMU_TIMEOUT_S: "180"
         run: |
           echo "[+] Running automated headless QEMU bootloader smoke test..."
           python3 scripts/test-iso-boot.py

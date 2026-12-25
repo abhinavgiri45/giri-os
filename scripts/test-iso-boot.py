@@ -155,7 +155,11 @@ def run_qemu_mode(
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     crashed = False
     exit_code = 0
-    capture_points = [20, 60, max(90, timeout_s - 5)] if shot_dir else []
+    capture_points = (
+        sorted({cp for cp in (20, 60, 115, 150, max(175, timeout_s - 5)) if 0 < cp < timeout_s} | ({max(1, timeout_s - 5)} if timeout_s > 10 else set()))
+        if shot_dir
+        else []
+    )
     taken = set()
 
     try:
@@ -227,13 +231,16 @@ def run_qemu_mode(
     # Firmware/bootloader banner alone (BdsDxe/GRUB) only proves firmware started, not OS boot.
     os_markers = ("Linux version", "Decompressing Linux", "EFI stub", "systemd")
     matched_os = [m for m in os_markers if m.lower() in lower_log]
+    session_markers = ("lightdm", "giri-session", "giri-space-native")
+    matched_session = [m for m in session_markers if m.lower() in lower_log]
+    session_note = f", session markers: {', '.join(matched_session)}" if matched_session else ""
     early_markers = ("GRUB", "ISOLINUX", "SYSLINUX", "BdsDxe")
     matched_early = [m for m in early_markers if m.lower() in lower_log]
     if matched_os:
         return {
             "mode": mode,
             "status": "PASS",
-            "reason": f"Verified OS boot markers ({', '.join(matched_os)}) in {elapsed:.1f}s{shot_note}",
+            "reason": f"Verified OS boot markers ({', '.join(matched_os)}){session_note} in {elapsed:.1f}s{shot_note}",
             "log_bytes": log_bytes,
             "shots": shots,
         }
@@ -241,14 +248,14 @@ def run_qemu_mode(
         return {
             "mode": mode,
             "status": "PARTIAL",
-            "reason": f"Reached firmware/bootloader ({', '.join(matched_early)}) without fatal error in {elapsed:.1f}s; no kernel serial markers (ISO cmdline lacks console=ttyS0){shot_note}",
+            "reason": f"Reached firmware/bootloader ({', '.join(matched_early)}) without fatal error in {elapsed:.1f}s; no kernel serial markers captured{shot_note}",
             "log_bytes": log_bytes,
             "shots": shots,
         }
     return {
         "mode": mode,
         "status": "PARTIAL",
-        "reason": f"QEMU stayed alive {elapsed:.1f}s without crash; serial log {log_bytes} bytes (ISO cmdline lacks console=ttyS0){shot_note}",
+        "reason": f"QEMU stayed alive {elapsed:.1f}s without crash; serial log {log_bytes} bytes (no kernel serial markers captured){shot_note}",
         "log_bytes": log_bytes,
         "shots": shots,
     }
@@ -308,7 +315,7 @@ def main():
         )
         return 0
 
-    boot_timeout = int(os.environ.get("GIRI_QEMU_TIMEOUT_S", "120"))
+    boot_timeout = int(os.environ.get("GIRI_QEMU_TIMEOUT_S", "180"))
     ovmf = find_ovmf_code()
     bios_res = run_qemu_mode(qemu_bin, iso_path, releases_dir / "qemu-boot.log", "bios", None, boot_timeout, releases_dir)
     uefi_res = run_qemu_mode(qemu_bin, iso_path, releases_dir / "qemu-uefi-boot.log", "uefi", ovmf, boot_timeout, releases_dir)

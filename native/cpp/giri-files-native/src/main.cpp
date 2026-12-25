@@ -934,12 +934,28 @@ private:
         m_previewText = new QPlainTextEdit;
         m_previewText->setObjectName(QStringLiteral("PreviewText"));
         m_previewText->setReadOnly(true);
-        m_previewText->setLineWrapMode(QPlainTextEdit::NoWrap);
+        m_previewText->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+        auto* noteRow = new QHBoxLayout;
+        noteRow->setContentsMargins(0, 0, 0, 0);
+        noteRow->setSpacing(6);
         m_previewTextNote = new QLabel;
         m_previewTextNote->setObjectName(QStringLiteral("Muted"));
         m_previewTextNote->setWordWrap(true);
+        auto* wrapBtn = new QPushButton(QStringLiteral("Wrap"));
+        wrapBtn->setCheckable(true);
+        wrapBtn->setChecked(true);
+        wrapBtn->setFixedHeight(22);
+        wrapBtn->setToolTip(QStringLiteral("Toggle soft word wrapping in this read-only text preview."));
+        wrapBtn->setStyleSheet(QStringLiteral(
+            "QPushButton { font-size: 11px; padding: 1px 8px; border-radius: 6px; }"
+            "QPushButton:checked { background: rgba(14,165,233,70); border-color: #38BDF8; color: #E2EEFF; }"));
+        connect(wrapBtn, &QPushButton::toggled, this, [this](bool on) {
+            m_previewText->setLineWrapMode(on ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
+        });
+        noteRow->addWidget(m_previewTextNote, 1);
+        noteRow->addWidget(wrapBtn, 0, Qt::AlignTop);
         tLay->addWidget(m_previewText, 1);
-        tLay->addWidget(m_previewTextNote);
+        tLay->addLayout(noteRow);
         m_previewStack->addWidget(textWrap);
 
         // 2: Honest unsupported / empty fallback

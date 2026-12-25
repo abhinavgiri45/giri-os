@@ -434,11 +434,15 @@ private:
             "QListWidget#Nav::item:selected { background: rgba(37,99,235,220); color: #FFFFFF; font-weight: 600; }"
             "QWidget#Page, QScrollArea { background: transparent; color: %5; }"
             "QWidget#Card { background: %3; border: 1px solid %7; border-radius: 14px; }"
+            "QListWidget#Card { background: %3; color: %5; border: 1px solid %7; border-radius: 14px; padding: 6px; outline: 0; }"
+            "QListWidget#Card::item { color: %5; padding: 6px 10px; border-radius: 7px; }"
+            "QListWidget#Card::item:hover { background: rgba(56,189,248,26); }"
+            "QListWidget#Card::item:selected { background: rgba(37,99,235,220); color: #FFFFFF; }"
             "QLineEdit, QComboBox, QSpinBox { background: %4; color: %5; border: 1px solid %7; border-radius: 9px; padding: 6px 12px; min-height: 20px; }"
             "QComboBox, QSpinBox { min-width: 240px; }"
             "QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: #38BDF8; }"
             "QComboBox QAbstractItemView { background: %3; color: %5; selection-background-color: #2563EB; border: 1px solid %7; }"
-            "QPushButton { background: %3; color: %5; border: 1px solid %7; border-radius: 9px; padding: 7px 14px; font-weight: 600; }"
+            "QPushButton { background: %3; color: %5; border: 1px solid %7; border-radius: 9px; padding: 7px 14px; font-weight: 600; min-height: 22px; }"
             "QPushButton#Primary { background: #2563EB; border-color: #38BDF8; color: #FFFFFF; }"
             "QPushButton:hover { background: #1D4ED8; border-color: #38BDF8; color: #FFFFFF; }"
             "QPushButton:disabled { color: %6; border-color: rgba(148,163,184,35); }"
@@ -885,6 +889,7 @@ private:
         form->addRow(QStringLiteral("Clock Detail:"), m_showSecChk);
 
         auto* resetDockBtn = new QPushButton(QStringLiteral("Restore Default Dock Pins"));
+        resetDockBtn->setMinimumHeight(32);
         connect(resetDockBtn, &QPushButton::clicked, this, [this]() {
             m_dock.restoreDefaults();
             (void)m_store.save(m_cfg, m_dock);
@@ -909,11 +914,15 @@ private:
                 const QString info = QStringLiteral("%1×%2 @ %3 Hz  (Scale / DPR: %4)")
                     .arg(s->size().width()).arg(s->size().height())
                     .arg(s->refreshRate(), 0, 'f', 1).arg(s->devicePixelRatio(), 0, 'f', 2);
-                form->addRow(s->name() + QLatin1Char(':'), new QLabel(info));
+                const QString screenLabel = s->name().trimmed().isEmpty()
+                    ? QStringLiteral("Display:")
+                    : (s->name().trimmed() + QLatin1Char(':'));
+                form->addRow(screenLabel, new QLabel(info));
             }
         }
         const QString nlBin = findFirstExecutable({QStringLiteral("giri-nightlight-native")});
         auto* nlBtn = new QPushButton(nlBin.isEmpty() ? QStringLiteral("Night Light (Unavailable)") : QStringLiteral("Open Night Light"));
+        nlBtn->setMinimumHeight(32);
         nlBtn->setEnabled(!nlBin.isEmpty());
         connect(nlBtn, &QPushButton::clicked, this, [nlBin]() { (void)QProcess::startDetached(nlBin, {}); });
         form->addRow(QStringLiteral("Color Temperature:"), nlBtn);
@@ -977,6 +986,7 @@ private:
         }
         const QString nmBin = findFirstExecutable({QStringLiteral("nm-connection-editor")});
         auto* nmBtn = new QPushButton(nmBin.isEmpty() ? QStringLiteral("Connection Editor (Not Installed)") : QStringLiteral("Open Network Connections"));
+        nmBtn->setMinimumHeight(32);
         nmBtn->setEnabled(!nmBin.isEmpty());
         connect(nmBtn, &QPushButton::clicked, this, [nmBin]() { (void)QProcess::startDetached(nmBin, {}); });
         form->addRow(QStringLiteral("Configuration:"), nmBtn);
@@ -1063,11 +1073,13 @@ private:
         }
         const QString swBin = findFirstExecutable({QStringLiteral("giri-account-switcher-native")});
         auto* switchBtn = new QPushButton(swBin.isEmpty() ? QStringLiteral("Account Switcher (Unavailable)") : QStringLiteral("Open Account Switcher"));
+        switchBtn->setMinimumHeight(32);
         switchBtn->setEnabled(!swBin.isEmpty());
         connect(switchBtn, &QPushButton::clicked, this, [swBin]() { (void)QProcess::startDetached(swBin, {}); });
 
         const QString termBin = findFirstExecutable({QStringLiteral("kitty"), QStringLiteral("xfce4-terminal"), QStringLiteral("xterm")});
         auto* passwdBtn = new QPushButton(termBin.isEmpty() ? QStringLiteral("Change Password (No Terminal)") : QStringLiteral("Change Password (Terminal)"));
+        passwdBtn->setMinimumHeight(32);
         passwdBtn->setEnabled(!termBin.isEmpty());
         connect(passwdBtn, &QPushButton::clicked, this, [termBin]() {
             (void)QProcess::startDetached(termBin, {QStringLiteral("-e"), QStringLiteral("passwd")});
@@ -1178,6 +1190,7 @@ private:
         }
         const QString updBin = findFirstExecutable({QStringLiteral("giri-update-native")});
         auto* updBtn = new QPushButton(updBin.isEmpty() ? QStringLiteral("Update Manager (Unavailable)") : QStringLiteral("Open Giri Update Manager"));
+        updBtn->setMinimumHeight(32);
         updBtn->setEnabled(!updBin.isEmpty());
         connect(updBtn, &QPushButton::clicked, this, [updBin]() { (void)QProcess::startDetached(updBin, {}); });
         form->addRow(QStringLiteral("Software Updates:"), updBtn);

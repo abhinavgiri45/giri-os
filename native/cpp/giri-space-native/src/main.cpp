@@ -1164,14 +1164,24 @@ QPixmap tintIconForLightMode(const QPixmap& src) {
             const QRgb px = img.pixel(x, y);
             const int a = qAlpha(px);
             if (a < 16) continue;
-            // Darken bright silver/white strokes so they remain crisp on Light glass docks
+            // Darken bright silver/white strokes so they remain crisp on Light glass surfaces
             const int luma = (qRed(px) * 299 + qGreen(px) * 587 + qBlue(px) * 114) / 1000;
             if (luma > 135) {
                 img.setPixel(x, y, qRgba(30, 41, 59, a));
             }
         }
     }
-    return QPixmap::fromImage(img);
+    QPixmap out = QPixmap::fromImage(img);
+    out.setDevicePixelRatio(src.devicePixelRatio());
+    return out;
+}
+
+QIcon themedTopbarIcon(const QString& filename, const QString& fallbackKind, bool light, int size = 15) const {
+    const QIcon ic = loadTopbarIcon(filename, fallbackKind, size);
+    if (!light || ic.isNull()) {
+        return ic;
+    }
+    return QIcon(tintIconForLightMode(ic.pixmap(size * 2, size * 2)));
 }
 
 QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int sizePx, const QColor& accent) const {
@@ -1321,10 +1331,21 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
             m_batteryLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 11px; padding: 0 4px;").arg(muted));
         }
         if (m_qsBtn) {
-            m_qsBtn->setStyleSheet(QStringLiteral("color: %1;").arg(light ? QStringLiteral("#0369a1") : acc));
+            m_qsBtn->setIcon(themedTopbarIcon(QStringLiteral("controls.png"), QStringLiteral("controls"), light));
+            m_qsBtn->setStyleSheet(QStringLiteral(
+                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 9px; font-weight: 600; font-size: 11px; }"
+                "QPushButton:hover { background-color: %4; border-color: %5; }")
+                .arg(btnBg, light ? QStringLiteral("#0369a1") : acc, btnBd, btnHover, acc));
         }
         if (m_pwrBtn) {
-            m_pwrBtn->setStyleSheet(QStringLiteral("background: %1; color: %2; border: 1px solid %3;").arg(pwrBg, pwrFg, pwrBd));
+            m_pwrBtn->setIcon(themedTopbarIcon(QStringLiteral("power.png"), QStringLiteral("power"), light));
+            m_pwrBtn->setStyleSheet(QStringLiteral(
+                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 9px; font-weight: 600; font-size: 11px; }"
+                "QPushButton:hover { background-color: %1; border-color: %2; }")
+                .arg(pwrBg, pwrFg, pwrBd));
+        }
+        if (m_netIconLabel && m_netLabel && m_audioBtn) {
+            refreshTelemetry();
         }
 
         const QString overlayCss = QStringLiteral(
@@ -1958,6 +1979,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         lay->addLayout(blRow);
         m_qsBrightSlider = new QSlider(Qt::Horizontal, &m_quickSettings);
         m_qsBrightSlider->setRange(30, 100);
+        m_qsBrightSlider->setValue(100);
         connect(m_qsBrightSlider, &QSlider::valueChanged, this, [this](int v) {
             if (m_qsBrightLabel && m_qsBrightSlider->isEnabled()) {
                 m_qsBrightLabel->setText(QStringLiteral("%1%").arg(v));
@@ -2070,7 +2092,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
                 m_qsBrightSlider->setValue(std::clamp(static_cast<int>(bl.percent), 30, 100));
                 m_qsBrightLabel->setText(QStringLiteral("%1%").arg(bl.percent));
             } else if (x11Ok) {
-                m_qsBrightLabel->setText(QStringLiteral("%1% (XRandR)").arg(m_qsBrightSlider->value()));
+                m_qsBrightLabel->setText(QStringLiteral("%1% (Software / XRandR)").arg(m_qsBrightSlider->value()));
             } else {
                 m_qsBrightLabel->setText(QStringLiteral("Unavailable"));
             }
@@ -2385,6 +2407,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
             const QString ramTxt = res.ram_available ? QStringLiteral("RAM %1/%2M").arg(res.ram_used_mib).arg(res.ram_total_mib) : QStringLiteral("RAM N/A");
             m_telemetryLabel->setText(cpuTxt + QStringLiteral(" | ") + ramTxt);
         }
+        const bool light = isLightMode();
         giri_sys_network_t net{};
         if (giri_sys_query_network(&net) == GIRI_SYS_OK && net.available) {
             const bool online = net.connected;
@@ -2392,13 +2415,13 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
             if (m_netIconLabel) {
                 const QString icName = online ? QStringLiteral("net-online.png") : QStringLiteral("net-offline.png");
                 const QString kind = online ? QStringLiteral("net-online") : QStringLiteral("net-offline");
-                m_netIconLabel->setPixmap(loadTopbarIcon(icName, kind).pixmap(15, 15));
+                m_netIconLabel->setPixmap(themedTopbarIcon(icName, kind, light).pixmap(15, 15));
                 m_netIconLabel->setToolTip(online ? QStringLiteral("Network: Connected") : QStringLiteral("Network: Disconnected"));
             }
         } else {
             m_netLabel->setText(QStringLiteral("Net N/A"));
             if (m_netIconLabel) {
-                m_netIconLabel->setPixmap(loadTopbarIcon(QStringLiteral("net-na.png"), QStringLiteral("net-na")).pixmap(15, 15));
+                m_netIconLabel->setPixmap(themedTopbarIcon(QStringLiteral("net-na.png"), QStringLiteral("net-na"), light).pixmap(15, 15));
                 m_netIconLabel->setToolTip(QStringLiteral("Network: Unavailable"));
             }
         }
@@ -2409,17 +2432,17 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
                                    (aud.volume_pct <= 40U ? QStringLiteral("vol-low.png") : QStringLiteral("vol-high.png"));
             const QString kind = aud.muted ? QStringLiteral("vol-muted") :
                                  (aud.volume_pct <= 40U ? QStringLiteral("vol-low") : QStringLiteral("vol-high"));
-            m_audioBtn->setIcon(loadTopbarIcon(icName, kind));
+            m_audioBtn->setIcon(themedTopbarIcon(icName, kind, light));
             m_audioBtn->setToolTip(aud.muted ? QStringLiteral("Audio: Muted (Click to unmute)") : QStringLiteral("Audio: %1% (Click to mute)").arg(aud.volume_pct));
         } else {
             m_audioBtn->setText(QStringLiteral("Vol N/A"));
-            m_audioBtn->setIcon(loadTopbarIcon(QStringLiteral("vol-na.png"), QStringLiteral("vol-na")));
+            m_audioBtn->setIcon(themedTopbarIcon(QStringLiteral("vol-na.png"), QStringLiteral("vol-na"), light));
             m_audioBtn->setToolTip(QStringLiteral("Audio: Unavailable"));
         }
         if (m_bellBtn) {
             const int unread = m_verifyMode ? 0 : queryUnreadNotificationCount();
-            m_bellBtn->setIcon(loadTopbarIcon(unread > 0 ? QStringLiteral("bell-unread.png") : QStringLiteral("bell.png"),
-                                              unread > 0 ? QStringLiteral("bell-unread") : QStringLiteral("bell")));
+            m_bellBtn->setIcon(themedTopbarIcon(unread > 0 ? QStringLiteral("bell-unread.png") : QStringLiteral("bell.png"),
+                                                unread > 0 ? QStringLiteral("bell-unread") : QStringLiteral("bell"), light));
             m_bellBtn->setToolTip(unread > 0
                 ? QStringLiteral("Notifications: %1 waiting (Dunst)").arg(unread)
                 : QStringLiteral("Notifications (Dunst)"));

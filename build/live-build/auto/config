@@ -17,7 +17,7 @@ lb config noauto \
     --initsystem systemd \
     --binary-images iso-hybrid \
     --bootloader syslinux \
-    --bootappend-live "boot=live components quiet splash username=giri hostname=giri-os" \
+    --bootappend-live "boot=live components quiet splash console=tty0 console=ttyS0,115200n8 username=giri hostname=giri-os" \
     --linux-flavours amd64 \
     --memtest memtest86+ \
     --iso-application "Giri OS 0.1 Genesis" \
