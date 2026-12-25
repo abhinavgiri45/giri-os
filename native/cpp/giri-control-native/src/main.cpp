@@ -463,7 +463,7 @@ private:
         setStyleSheet(QStringLiteral(
             "QWidget#Root { background: %1; color: %5; }"
             "QListWidget#Nav { background: %2; color: %5; border: 1px solid %7; border-radius: 14px; padding: 6px; outline: 0; }"
-            "QListWidget#Nav::item { padding: 8px 10px; border-radius: 9px; margin: 1px 0; }"
+            "QListWidget#Nav::item { padding: 5px 10px; border-radius: 8px; margin: 1px 0; }"
             "QListWidget#Nav::item:hover { background: rgba(56,189,248,26); }"
             "QListWidget#Nav::item:selected { background: rgba(37,99,235,220); color: #FFFFFF; font-weight: 600; }"
             "QWidget#Page, QScrollArea { background: transparent; color: %5; }"
@@ -473,7 +473,7 @@ private:
             "QListWidget#Card::item:hover { background: rgba(56,189,248,26); }"
             "QListWidget#Card::item:selected { background: rgba(37,99,235,220); color: #FFFFFF; }"
             "QLineEdit, QComboBox, QSpinBox { background: %4; color: %5; border: 1px solid %7; border-radius: 9px; padding: 6px 12px; min-height: 20px; }"
-            "QComboBox, QSpinBox { min-width: 240px; }"
+            "QComboBox, QSpinBox { min-width: 180px; }"
             "QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: #38BDF8; }"
             "QComboBox QAbstractItemView { background: %3; color: %5; selection-background-color: #2563EB; border: 1px solid %7; }"
             "QPushButton { background: %3; color: %5; border: 1px solid %7; border-radius: 9px; padding: 7px 14px; font-weight: 600; min-height: 22px; }"
@@ -562,24 +562,30 @@ private:
         m_stack->addWidget(wrapScrollable(buildDriversPage()));
         rightCol->addWidget(m_stack, 1);
 
-        // Persistent action bar
+        // Persistent action bar (two rows prevent button clipping at 820px netbook width)
         auto* barCard = new QWidget;
         barCard->setObjectName(QStringLiteral("Card"));
-        auto* bar = new QHBoxLayout(barCard);
-        bar->setContentsMargins(14, 10, 14, 10);
+        auto* barWrap = new QVBoxLayout(barCard);
+        barWrap->setContentsMargins(14, 9, 14, 10);
+        barWrap->setSpacing(8);
         m_statusMsg = new QLabel(QStringLiteral("Changes persist per user under ~/.config/giri/"));
         m_statusMsg->setObjectName(QStringLiteral("Muted"));
+        m_statusMsg->setWordWrap(true);
+        barWrap->addWidget(m_statusMsg);
+
+        auto* barBtns = new QHBoxLayout;
+        barBtns->setSpacing(8);
+        barBtns->addStretch(1);
         auto* btnApply = new QPushButton(QStringLiteral("Apply && Save"));
         btnApply->setObjectName(QStringLiteral("Primary"));
         auto* btnRevert = new QPushButton(QStringLiteral("Revert"));
         auto* btnLowPwr = new QPushButton(QStringLiteral("HD 2000 Preset"));
         auto* btnReset = new QPushButton(QStringLiteral("Restore Defaults"));
-
-        bar->addWidget(m_statusMsg, 1);
-        bar->addWidget(btnReset);
-        bar->addWidget(btnLowPwr);
-        bar->addWidget(btnRevert);
-        bar->addWidget(btnApply);
+        for (QPushButton* b : {btnReset, btnLowPwr, btnRevert, btnApply}) {
+            b->setStyleSheet(QStringLiteral("padding: 6px 12px;"));
+            barBtns->addWidget(b);
+        }
+        barWrap->addLayout(barBtns);
         rightCol->addWidget(barCard);
         outer->addLayout(rightCol, 1);
 
@@ -916,13 +922,14 @@ private:
         m_iconSpin->setRange(22, 34);
         form->addRow(QStringLiteral("Dock Icon Size (px):"), m_iconSpin);
 
-        m_autoHideChk = new QCheckBox(QStringLiteral("Auto-hide Dock (saved preference; shell reload applies)"));
+        m_autoHideChk = new QCheckBox(QStringLiteral("Auto-hide Dock on reload"));
+        m_autoHideChk->setToolTip(QStringLiteral("Saved preference; shell reload applies."));
         form->addRow(QStringLiteral("Visibility:"), m_autoHideChk);
 
-        m_clock24Chk = new QCheckBox(QStringLiteral("Use 24-hour clock format"));
+        m_clock24Chk = new QCheckBox(QStringLiteral("24-hour clock format"));
         form->addRow(QStringLiteral("Topbar Clock:"), m_clock24Chk);
 
-        m_showSecChk = new QCheckBox(QStringLiteral("Show seconds in Topbar clock"));
+        m_showSecChk = new QCheckBox(QStringLiteral("Show seconds"));
         form->addRow(QStringLiteral("Clock Detail:"), m_showSecChk);
 
         m_dateFmtBox = new QComboBox;
@@ -931,22 +938,25 @@ private:
         }
         form->addRow(QStringLiteral("Date Format:"), m_dateFmtBox);
 
-        m_tbSearchChk = new QCheckBox(QStringLiteral("Show Search shortcut on left Topbar zone"));
+        m_tbSearchChk = new QCheckBox(QStringLiteral("Search shortcut (left)"));
+        m_tbSearchChk->setToolTip(QStringLiteral("Show Search shortcut on left Topbar zone."));
         form->addRow(QStringLiteral("Topbar Left:"), m_tbSearchChk);
 
-        m_tbNotifLeftChk = new QCheckBox(QStringLiteral("Show optional Notifications shortcut on left Topbar zone"));
+        m_tbNotifLeftChk = new QCheckBox(QStringLiteral("Notifications shortcut (left)"));
+        m_tbNotifLeftChk->setToolTip(QStringLiteral("Show optional Notifications shortcut on left Topbar zone."));
         form->addRow(QString(), m_tbNotifLeftChk);
 
-        m_tbMicChk = new QCheckBox(QStringLiteral("Show Microphone indicator"));
+        m_tbMicChk = new QCheckBox(QStringLiteral("Microphone indicator"));
         form->addRow(QStringLiteral("Topbar Right:"), m_tbMicChk);
 
-        m_tbBtChk = new QCheckBox(QStringLiteral("Show Bluetooth indicator"));
+        m_tbBtChk = new QCheckBox(QStringLiteral("Bluetooth indicator"));
         form->addRow(QString(), m_tbBtChk);
 
-        m_tbBrightChk = new QCheckBox(QStringLiteral("Show Brightness indicator"));
+        m_tbBrightChk = new QCheckBox(QStringLiteral("Brightness indicator"));
         form->addRow(QString(), m_tbBrightChk);
 
-        m_tbRecChk = new QCheckBox(QStringLiteral("Show Screen Recording active pill (explicit sessions only)"));
+        m_tbRecChk = new QCheckBox(QStringLiteral("Screen Recording pill (active only)"));
+        m_tbRecChk->setToolTip(QStringLiteral("Only shown when an explicit user recording PID is running."));
         form->addRow(QString(), m_tbRecChk);
 
         auto* resetTopbarBtn = new QPushButton(QStringLiteral("Restore Default Topbar Pins"));

@@ -62,6 +62,7 @@ giri_sys_status_t giri_sys_query_network(giri_sys_network_t *out) {
     if (sd_bus_open_system(&bus) < 0 || !bus) {
         return GIRI_SYS_ERR_UNAVAILABLE;
     }
+    (void)sd_bus_set_method_call_timeout(bus, 300000ULL);
 
     rc = sd_bus_get_property_trivial(
         bus,
@@ -221,17 +222,27 @@ giri_sys_status_t giri_sys_query_bluetooth(giri_sys_bluetooth_t *out) {
     if (sd_bus_open_system(&bus) < 0 || !bus) {
         return GIRI_SYS_ERR_UNAVAILABLE;
     }
+    (void)sd_bus_set_method_call_timeout(bus, 300000ULL);
 
-    rc = sd_bus_call_method(
-        bus,
-        "org.bluez",
-        "/",
-        "org.freedesktop.DBus.ObjectManager",
-        "GetManagedObjects",
-        &err,
-        &reply,
-        ""
-    );
+    {
+        sd_bus_message *call_msg = NULL;
+        rc = sd_bus_message_new_method_call(
+            bus,
+            &call_msg,
+            "org.bluez",
+            "/",
+            "org.freedesktop.DBus.ObjectManager",
+            "GetManagedObjects"
+        );
+        if (rc >= 0 && call_msg) {
+            /* Never trigger a 25s systemd D-Bus activation stall when Bluetooth is absent. */
+            (void)sd_bus_message_set_auto_start(call_msg, 0);
+            rc = sd_bus_call(bus, call_msg, 300000ULL, &err, &reply);
+            sd_bus_message_unref(call_msg);
+        } else {
+            rc = -1;
+        }
+    }
     if (rc < 0 || !reply) {
         sd_bus_error_free(&err);
         sd_bus_unref(bus);
@@ -374,6 +385,7 @@ giri_sys_status_t giri_sys_query_power_caps(giri_sys_power_caps_t *out) {
     if (sd_bus_open_system(&bus) < 0 || !bus) {
         return GIRI_SYS_ERR_UNAVAILABLE;
     }
+    (void)sd_bus_set_method_call_timeout(bus, 300000ULL);
 
     out->can_poweroff = query_logind_can(bus, "CanPowerOff", &ok);
     out->can_reboot = query_logind_can(bus, "CanReboot", &ok);

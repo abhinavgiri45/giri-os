@@ -976,6 +976,20 @@ class TestGiriOSCore(unittest.TestCase):
         for ch in ("'&'", "'|'", "'\\n'", "'\\r'", "';'", "'`'", '"$("'):
             self.assertIn(ch, upd_txt)
 
+        with open(os.path.join(ROOT_DIR, "native", "c", "girisys", "src", "girisys_dbus.c"), "r", encoding="utf-8") as f:
+            dbus_txt = f.read()
+        self.assertIn("sd_bus_set_method_call_timeout", dbus_txt)
+        self.assertIn("sd_bus_message_set_auto_start(call_msg, 0)", dbus_txt)
+
+        self.assertIn("m_telemWorker", sp)
+        self.assertIn("CompositionMode_Clear", sp)
+        self.assertIn("--preview-topbar", sp)
+        self.assertIn("barWrap", cc)
+
+        with open(os.path.join(ROOT_DIR, "system", "etc", "issue"), "r", encoding="utf-8") as f:
+            issue_txt = f.read()
+        self.assertNotIn("infinite possibilities", issue_txt.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

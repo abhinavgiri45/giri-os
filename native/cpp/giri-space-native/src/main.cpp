@@ -26,6 +26,7 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -36,6 +37,7 @@
 #include <QListWidgetItem>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMetaObject>
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
@@ -60,12 +62,14 @@
 #include <QWidget>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(__linux__) || defined(__unix__)
@@ -697,7 +701,7 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
         const QColor baseRgb = m_light ? QColor(241, 245, 251) : QColor(10, 17, 34);
         if (m_useArgb) {
-            p.setCompositionMode(QPainter::CompositionMode_Source);
+            p.setCompositionMode(QPainter::CompositionMode_Clear);
             p.fillRect(rect(), Qt::transparent);
             p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         } else {
@@ -987,7 +991,6 @@ public:
         setupSessionDialog();
         applyShellTheme();
 
-        refreshTelemetry();
         refreshWindows(true);
 
         if (!m_verifyMode) {
@@ -1008,6 +1011,9 @@ public:
             m_desktop.lower();
             m_topbar.show();
             m_dock.show();
+            m_shellReady = true;
+            appendShellLog(QStringLiteral("giri-space-native mapped desktop/topbar/dock"));
+            QTimer::singleShot(50, this, [this]() { refreshTelemetry(); });
             QTimer::singleShot(200, this, [this]() {
                 const QRect g = primaryGeom();
                 applyX11DesktopHints(m_desktop);
@@ -1021,8 +1027,18 @@ public:
                 m_topbar.resize(std::max(1, g.width() - 1), kTopbarHeight);
                 m_topbar.resize(g.width(), kTopbarHeight);
                 layoutTopbarZones();
-                m_dock.resize(std::max(1, m_dock.width() - 1), m_dock.height());
-                m_dock.resize(m_dock.width() + 1, m_dock.height());
+                const int origDockW = m_dock.width();
+                const int origDockH = m_dock.height();
+                if (origDockW > 2) {
+                    m_dock.resize(origDockW - 1, origDockH);
+                    m_dock.repaint();
+                    QTimer::singleShot(30, this, [this, origDockW, origDockH]() {
+                        if (m_shuttingDown.load()) return;
+                        m_dock.resize(origDockW, origDockH);
+                        m_dock.update();
+                        m_dock.repaint();
+                    });
+                }
                 m_desktop.update();
                 m_topbar.update();
                 m_dock.update();
@@ -1042,11 +1058,15 @@ public:
     }
 
     ~GiriSpaceNative() override {
+        m_shuttingDown.store(true);
         m_clockTimer.stop();
         m_telemetryTimer.stop();
         m_wmTimer.stop();
         m_launcherSyncTimer.stop();
         m_configReloadTimer.stop();
+        if (m_telemWorker.joinable()) {
+            m_telemWorker.join();
+        }
     }
 
     bool eventFilter(QObject* watched, QEvent* ev) override {
@@ -1452,7 +1472,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         if (m_brightBtn) {
             m_brightBtn->setIcon(themedTopbarIcon(QStringLiteral("brightness.png"), QStringLiteral("brightness"), light));
         }
-        if (m_netIconLabel && m_netLabel && m_audioBtn) {
+        if (m_shellReady && m_netIconLabel && m_netLabel && m_audioBtn) {
             refreshTelemetry();
         }
         layoutTopbarZones();
@@ -2766,18 +2786,63 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         }
     }
 
-    void refreshTelemetry() {
+    bool renderTopbarPreview(int widthPx, const QString& outPath) {
+        const int w = std::clamp(widthPx, 640, 3840);
+        m_topbar.resize(w, kTopbarHeight);
+        refreshClock();
+        layoutTopbarZones();
+        const int expectedCenterX = (w - m_tbCenter->width()) / 2;
+        if (m_tbCenter->x() != expectedCenterX) {
+            std::cerr << "FAIL: center mismatch w=" << w << " got=" << m_tbCenter->x() << " exp=" << expectedCenterX << "\n";
+            return false;
+        }
+        if (m_tbLeft->x() + m_tbLeft->width() > m_tbCenter->x() ||
+            m_tbRight->x() < m_tbCenter->x() + m_tbCenter->width()) {
+            std::cerr << "FAIL: zone overlap w=" << w << "\n";
+            return false;
+        }
+        QImage img(w, kTopbarHeight, QImage::Format_ARGB32_Premultiplied);
+        m_topbar.render(&img);
+        if (!img.save(outPath)) {
+            return false;
+        }
+        std::cout << "TOPBAR_PREVIEW_OK w=" << w
+                  << " left=" << m_tbLeft->x() << "+" << m_tbLeft->width()
+                  << " center=" << m_tbCenter->x() << "+" << m_tbCenter->width()
+                  << " right=" << m_tbRight->x() << "+" << m_tbRight->width() << "\n";
+        return true;
+    }
+
+    struct TelemetrySnapshot {
         giri_sys_resources_t res{};
-        if (giri_sys_query_resources(nullptr, &m_cpuSample, &res) == GIRI_SYS_OK) {
-            const QString cpuTxt = res.cpu_available ? QStringLiteral("CPU %1%").arg(qRound(res.cpu_pct)) : QStringLiteral("CPU N/A");
-            const QString ramTxt = res.ram_available ? QStringLiteral("RAM %1/%2M").arg(res.ram_used_mib).arg(res.ram_total_mib) : QStringLiteral("RAM N/A");
+        bool resOk{false};
+        giri_sys_network_t net{};
+        bool netOk{false};
+        giri_sys_audio_t aud{};
+        bool audOk{false};
+        int unread{0};
+        giri_sys_battery_t bat{};
+        bool batOk{false};
+        giri_sys_bluetooth_t bt{};
+        bool btOk{false};
+        giri_sys_backlight_t bl{};
+        bool blOk{false};
+        giri_sys_mic_t mic{};
+        bool micOk{false};
+        giri_sys_recording_t rec{};
+        bool recOk{false};
+    };
+
+    void applyTelemetrySnapshot(const TelemetrySnapshot& s) {
+        if (s.resOk && m_telemetryLabel) {
+            const QString cpuTxt = s.res.cpu_available ? QStringLiteral("CPU %1%").arg(qRound(s.res.cpu_pct)) : QStringLiteral("CPU N/A");
+            const QString ramTxt = s.res.ram_available ? QStringLiteral("RAM %1/%2M").arg(s.res.ram_used_mib).arg(s.res.ram_total_mib) : QStringLiteral("RAM N/A");
             m_telemetryLabel->setText(cpuTxt + QStringLiteral(" | ") + ramTxt);
         }
         const bool light = isLightMode();
-        giri_sys_network_t net{};
-        if (giri_sys_query_network(&net) == GIRI_SYS_OK && net.available) {
-            const bool online = net.connected;
-            const bool connecting = (!online && net.connecting);
+        if (s.netOk && s.net.available) {
+            const bool online = s.net.connected;
+            const bool connecting = (!online && s.net.connecting);
             m_netLabel->setText(online ? QStringLiteral("Online") : (connecting ? QStringLiteral("Connecting...") : QStringLiteral("Offline")));
             if (m_netIconLabel) {
                 const QString icName = online ? QStringLiteral("net-online.png") : QStringLiteral("net-offline.png");
@@ -2792,43 +2857,39 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
                 m_netIconLabel->setToolTip(QStringLiteral("Network: Unavailable"));
             }
         }
-        giri_sys_audio_t aud{};
-        if (giri_sys_query_audio(&aud) == GIRI_SYS_OK && aud.available) {
-            m_audioBtn->setText(aud.muted ? QStringLiteral("Muted") : QStringLiteral("%1%").arg(aud.volume_pct));
-            const QString icName = aud.muted ? QStringLiteral("vol-muted.png") :
-                                   (aud.volume_pct <= 40U ? QStringLiteral("vol-low.png") : QStringLiteral("vol-high.png"));
-            const QString kind = aud.muted ? QStringLiteral("vol-muted") :
-                                 (aud.volume_pct <= 40U ? QStringLiteral("vol-low") : QStringLiteral("vol-high"));
+        if (s.audOk && s.aud.available) {
+            m_audioBtn->setText(s.aud.muted ? QStringLiteral("Muted") : QStringLiteral("%1%").arg(s.aud.volume_pct));
+            const QString icName = s.aud.muted ? QStringLiteral("vol-muted.png") :
+                                   (s.aud.volume_pct <= 40U ? QStringLiteral("vol-low.png") : QStringLiteral("vol-high.png"));
+            const QString kind = s.aud.muted ? QStringLiteral("vol-muted") :
+                                 (s.aud.volume_pct <= 40U ? QStringLiteral("vol-low") : QStringLiteral("vol-high"));
             m_audioBtn->setIcon(themedTopbarIcon(icName, kind, light));
-            m_audioBtn->setToolTip(aud.muted ? QStringLiteral("Audio: Muted (Click to unmute)") : QStringLiteral("Audio: %1% (Click to mute)").arg(aud.volume_pct));
+            m_audioBtn->setToolTip(s.aud.muted ? QStringLiteral("Audio: Muted (Click to unmute)") : QStringLiteral("Audio: %1% (Click to mute)").arg(s.aud.volume_pct));
         } else {
             m_audioBtn->setText(QStringLiteral("Vol N/A"));
             m_audioBtn->setIcon(themedTopbarIcon(QStringLiteral("vol-na.png"), QStringLiteral("vol-na"), light));
             m_audioBtn->setToolTip(QStringLiteral("Audio: Unavailable"));
         }
         if (m_bellBtn) {
-            const int unread = m_verifyMode ? 0 : queryUnreadNotificationCount();
-            m_bellBtn->setIcon(themedTopbarIcon(unread > 0 ? QStringLiteral("bell-unread.png") : QStringLiteral("bell.png"),
-                                                unread > 0 ? QStringLiteral("bell-unread") : QStringLiteral("bell"), light));
-            m_bellBtn->setToolTip(unread > 0
-                ? QStringLiteral("Notifications: %1 waiting (Dunst)").arg(unread)
+            m_bellBtn->setIcon(themedTopbarIcon(s.unread > 0 ? QStringLiteral("bell-unread.png") : QStringLiteral("bell.png"),
+                                                s.unread > 0 ? QStringLiteral("bell-unread") : QStringLiteral("bell"), light));
+            m_bellBtn->setToolTip(s.unread > 0
+                ? QStringLiteral("Notifications: %1 waiting (Dunst)").arg(s.unread)
                 : QStringLiteral("Notifications (Dunst)"));
         }
-        giri_sys_battery_t bat{};
-        if (giri_sys_query_battery(nullptr, &bat) == GIRI_SYS_OK && bat.available && bat.present) {
-            m_batteryLabel->setText(QStringLiteral("%1%").arg(bat.percent));
+        if (s.batOk && s.bat.available && s.bat.present) {
+            m_batteryLabel->setText(QStringLiteral("%1%").arg(s.bat.percent));
             m_batteryLabel->show();
         } else {
             m_batteryLabel->hide();
         }
         if (m_btBtn) {
             m_btBtn->setVisible(m_topbarModel.config().showBluetoothIndicator);
-            giri_sys_bluetooth_t bt{};
-            if (giri_sys_query_bluetooth(&bt) == GIRI_SYS_OK && bt.available) {
-                const QString kind = bt.powered ? QStringLiteral("bt-on") : QStringLiteral("bt-off");
+            if (s.btOk && s.bt.available) {
+                const QString kind = s.bt.powered ? QStringLiteral("bt-on") : QStringLiteral("bt-off");
                 m_btBtn->setIcon(themedTopbarIcon(kind + QStringLiteral(".png"), kind, light, 14));
-                m_btBtn->setToolTip(bt.powered
-                    ? QStringLiteral("Bluetooth: On (%1 connected)").arg(bt.connected_count)
+                m_btBtn->setToolTip(s.bt.powered
+                    ? QStringLiteral("Bluetooth: On (%1 connected)").arg(s.bt.connected_count)
                     : QStringLiteral("Bluetooth: Off"));
             } else {
                 m_btBtn->setIcon(themedTopbarIcon(QStringLiteral("bt-na.png"), QStringLiteral("bt-na"), light, 14));
@@ -2837,38 +2898,74 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         }
         if (m_brightBtn) {
             m_brightBtn->setVisible(m_topbarModel.config().showBrightnessIndicator);
-            giri_sys_backlight_t bl{};
-            if (giri_sys_query_backlight(nullptr, &bl) == GIRI_SYS_OK && bl.available) {
-                m_brightBtn->setToolTip(QStringLiteral("Brightness: %1% (%2)").arg(bl.percent).arg(QString::fromUtf8(bl.controller)));
+            if (s.blOk && s.bl.available) {
+                m_brightBtn->setToolTip(QStringLiteral("Brightness: %1% (%2)").arg(s.bl.percent).arg(QString::fromUtf8(s.bl.controller)));
             } else {
                 m_brightBtn->setToolTip(QStringLiteral("Brightness: Software / XRandR"));
             }
         }
         if (m_micBtn) {
             m_micBtn->setVisible(m_topbarModel.config().showMicIndicator);
-            giri_sys_mic_t mic{};
-            if (giri_sys_query_mic(&mic) == GIRI_SYS_OK && mic.available) {
-                const QString kind = mic.muted ? QStringLiteral("mic-muted") : QStringLiteral("mic-on");
+            if (s.micOk && s.mic.available) {
+                const QString kind = s.mic.muted ? QStringLiteral("mic-muted") : QStringLiteral("mic-on");
                 m_micBtn->setIcon(themedTopbarIcon(kind + QStringLiteral(".png"), kind, light, 14));
-                m_micBtn->setToolTip(mic.muted
+                m_micBtn->setToolTip(s.mic.muted
                     ? QStringLiteral("Microphone: Muted (Click to unmute)")
-                    : QStringLiteral("Microphone: Active %1% (Click to mute)").arg(mic.volume_pct));
+                    : QStringLiteral("Microphone: Active %1% (Click to mute)").arg(s.mic.volume_pct));
             } else {
                 m_micBtn->setIcon(themedTopbarIcon(QStringLiteral("mic-na.png"), QStringLiteral("mic-na"), light, 14));
                 m_micBtn->setToolTip(QStringLiteral("Microphone: Unavailable"));
             }
         }
         if (m_recBtn) {
-            giri_sys_recording_t rec{};
-            const bool active = m_topbarModel.config().showRecordingIndicator &&
-                                (giri_sys_query_recording_state(nullptr, &rec) == GIRI_SYS_OK && rec.active);
+            const bool active = m_topbarModel.config().showRecordingIndicator && s.recOk && s.rec.active;
             m_recBtn->setVisible(active);
             if (active) {
                 m_recBtn->setToolTip(QStringLiteral("Recording active (%1, PID %2) — click to stop")
-                                         .arg(QString::fromUtf8(rec.app_name)).arg(rec.pid));
+                                         .arg(QString::fromUtf8(s.rec.app_name)).arg(s.rec.pid));
             }
         }
         layoutTopbarZones();
+    }
+
+    // Run blocking D-Bus/PulseAudio/Dunst queries off the Qt UI thread so slow/absent
+    // services (e.g. QEMU TCG or missing BlueZ/PipeWire) NEVER block shell startup.
+    void refreshTelemetry() {
+        if (m_verifyMode || m_shuttingDown.load()) {
+            return;
+        }
+        if (m_telemInFlight.exchange(true)) {
+            return;
+        }
+        if (m_telemWorker.joinable()) {
+            m_telemWorker.join();
+        }
+        const bool queryBt = m_topbarModel.config().showBluetoothIndicator;
+        const bool queryMic = m_topbarModel.config().showMicIndicator;
+        const bool queryBl = m_topbarModel.config().showBrightnessIndicator;
+        const bool queryRec = m_topbarModel.config().showRecordingIndicator;
+        m_telemWorker = std::thread([this, queryBt, queryMic, queryBl, queryRec]() {
+            TelemetrySnapshot s;
+            s.resOk = (giri_sys_query_resources(nullptr, &m_cpuSample, &s.res) == GIRI_SYS_OK);
+            s.netOk = (giri_sys_query_network(&s.net) == GIRI_SYS_OK);
+            s.audOk = (giri_sys_query_audio(&s.aud) == GIRI_SYS_OK);
+            s.unread = queryUnreadNotificationCount();
+            s.batOk = (giri_sys_query_battery(nullptr, &s.bat) == GIRI_SYS_OK);
+            if (queryBt) s.btOk = (giri_sys_query_bluetooth(&s.bt) == GIRI_SYS_OK);
+            if (queryBl) s.blOk = (giri_sys_query_backlight(nullptr, &s.bl) == GIRI_SYS_OK);
+            if (queryMic) s.micOk = (giri_sys_query_mic(&s.mic) == GIRI_SYS_OK);
+            if (queryRec) s.recOk = (giri_sys_query_recording_state(nullptr, &s.rec) == GIRI_SYS_OK);
+            if (!m_shuttingDown.load()) {
+                QMetaObject::invokeMethod(this, [this, s]() {
+                    m_telemInFlight.store(false);
+                    if (!m_shuttingDown.load()) {
+                        applyTelemetrySnapshot(s);
+                    }
+                }, Qt::QueuedConnection);
+            } else {
+                m_telemInFlight.store(false);
+            }
+        });
     }
 
     void refreshWindows(bool forceRebuild) {
@@ -2916,6 +3013,10 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
     }
 
     bool m_verifyMode{false};
+    bool m_shellReady{false};
+    std::atomic<bool> m_telemInFlight{false};
+    std::atomic<bool> m_shuttingDown{false};
+    std::thread m_telemWorker;
     QString m_themeOverride;
     giri::shell::PersonalizationConfig m_cfg;
     giri::shell::DockModel m_dockModel;
@@ -2994,12 +3095,21 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
 
 int main(int argc, char* argv[]) {
     bool verify = false;
+    int previewTopbarW = 0;
+    QString previewTopbarOut;
     QString showOverlayArg;
     QString themeArg;
     for (int i = 1; i < argc; ++i) {
         const std::string arg(argv[i]);
         if (arg == "--verify") {
             verify = true;
+            if (std::getenv("QT_QPA_PLATFORM") == nullptr) {
+                qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
+            }
+        } else if (arg == "--preview-topbar" && i + 2 < argc) {
+            verify = true;
+            previewTopbarW = std::atoi(argv[++i]);
+            previewTopbarOut = QString::fromLocal8Bit(argv[++i]);
             if (std::getenv("QT_QPA_PLATFORM") == nullptr) {
                 qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
             }
@@ -3018,7 +3128,9 @@ int main(int argc, char* argv[]) {
     int rc = 0;
     {
         GiriSpaceNative shell(verify, themeArg);
-        if (verify) {
+        if (previewTopbarW > 0 && !previewTopbarOut.isEmpty()) {
+            rc = shell.renderTopbarPreview(previewTopbarW, previewTopbarOut) ? 0 : 1;
+        } else if (verify) {
             if (!shell.runSelfVerify()) {
                 std::cerr << "FAIL: giri-space-native self-verify failed\n";
                 rc = 1;

@@ -1144,10 +1144,14 @@ jobs:
           printf '\x00\x01\x02\x03GIRI_BIN_SAMPLE\x04\x05' > "$TMP_CI_DIR/files-preview-test/sample.bin"
           QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-files-native/giri-files-native --dir "$TMP_CI_DIR/files-preview-test" --select "$TMP_CI_DIR/files-preview-test/sample.bin" --preview-frame artifacts/ci-screenshots/15d-giri-files-unsupported-preview.png
           QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-control-native/giri-control-native --section 0 --preview-frame artifacts/ci-screenshots/16-giri-settings-preview.png
-          for sidx in $(seq 0 13); do
+          for sidx in $(seq 0 14); do
             snum="$(printf '%02d' "$sidx")"
             QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-control-native/giri-control-native --section "$sidx" --preview-frame "artifacts/ci-screenshots/16-${snum}-giri-settings.png"
             test -s "artifacts/ci-screenshots/16-${snum}-giri-settings.png"
+          done
+          for tbw in 800 1024 1280 1366 1440 1920; do
+            QT_QPA_PLATFORM=offscreen build-ci/native/cpp/giri-space-native/giri-space-native --preview-topbar "$tbw" "artifacts/ci-screenshots/topbar-res-${tbw}.png" | tee -a artifacts/ci-screenshots/topbar-res-matrix.txt
+            test -s "artifacts/ci-screenshots/topbar-res-${tbw}.png"
           done
           test -s artifacts/ci-screenshots/14-giri-hello-preview.png
           test -s artifacts/ci-screenshots/15-giri-files-preview.png
