@@ -373,7 +373,13 @@ bool UpdateClient::areAptArgsSafe(const std::vector<std::string>& args) {
         "check-valid-until=false"
     };
     for (const auto& arg : args) {
-        if (arg.find('`') != std::string::npos || arg.find("$(") != std::string::npos || arg.find(';') != std::string::npos) {
+        if (arg.find('`') != std::string::npos ||
+            arg.find("$(") != std::string::npos ||
+            arg.find(';') != std::string::npos ||
+            arg.find('&') != std::string::npos ||
+            arg.find('|') != std::string::npos ||
+            arg.find('\n') != std::string::npos ||
+            arg.find('\r') != std::string::npos) {
             return false;
         }
         for (const char* bad : kForbiddenSubstrings) {

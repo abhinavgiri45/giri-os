@@ -225,24 +225,39 @@ private:
             m_statusLabel->setText(QString::fromUtf8(plan.reason));
             return;
         }
+        // Fail-closed lock-first boundary: never switch away without securing the current session.
         const QString lockBin = QStandardPaths::findExecutable(QStringLiteral("giri-lock"));
-        if (!lockBin.isEmpty()) {
-            QProcess::startDetached(lockBin, {});
+        if (lockBin.isEmpty()) {
+            m_statusLabel->setText(QStringLiteral("Session switch blocked: giri-lock is unavailable."));
+            return;
+        }
+        qint64 lockPid = 0;
+        const bool lockStarted = QProcess::startDetached(lockBin, {}, QString(), &lockPid);
+        if (!lockStarted) {
+            m_statusLabel->setText(QStringLiteral("Session switch blocked: failed to start giri-lock."));
+            return;
         }
         if (plan.action == GIRI_SWITCH_ACTIVATE_SESSION && plan.target_session_id[0] != '\0') {
             const QString loginctl = QStandardPaths::findExecutable(QStringLiteral("loginctl"));
             if (!loginctl.isEmpty()) {
+                (void)QProcess::execute(loginctl, {QStringLiteral("lock-session")});
                 QProcess::startDetached(loginctl, {QStringLiteral("activate"), QString::fromUtf8(plan.target_session_id)});
                 close();
                 return;
             }
+            m_statusLabel->setText(QStringLiteral("loginctl unavailable; current session lock engaged."));
+            return;
         }
         if (plan.action == GIRI_SWITCH_DM_TOOL_USER) {
+            const QString loginctl = QStandardPaths::findExecutable(QStringLiteral("loginctl"));
+            if (!loginctl.isEmpty()) {
+                (void)QProcess::execute(loginctl, {QStringLiteral("lock-session")});
+            }
             const QString dmTool = QStandardPaths::findExecutable(QStringLiteral("dm-tool"));
             if (!dmTool.isEmpty()) {
                 QProcess::startDetached(dmTool, {QStringLiteral("switch-to-user"), QString::fromUtf8(plan.target_username)});
             } else {
-                m_statusLabel->setText(QStringLiteral("dm-tool not installed; current session lock requested."));
+                m_statusLabel->setText(QStringLiteral("dm-tool not installed; current session lock engaged."));
                 return;
             }
         }

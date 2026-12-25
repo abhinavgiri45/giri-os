@@ -16,6 +16,7 @@
  *  11. Applications       (Searchable real XDG AppDiscovery)
  *  12. Accessibility      (Reduced motion + honest contrast/keyboard guidance)
  *  13. System             (os-release, kernel, libgirihw, storage, Updater)
+ *  14. Hardware & Drivers (libgirihw + libgirisys + DriverCatalogModel advisor)
  */
 
 #include <QApplication>
@@ -26,9 +27,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QHeaderView>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QImage>
+#include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -47,6 +50,8 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QTreeWidget>
+#include <QTreeWidgetItem>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -60,9 +65,11 @@
 #include "girishell/AppDiscovery.hpp"
 #include "girishell/ConfigStore.hpp"
 #include "girishell/DockModel.hpp"
+#include "girishell/DriverCatalogModel.hpp"
 #include "girishell/FileOpsModel.hpp"
 #include "girishell/FirstBootModel.hpp"
 #include "girishell/PersonalizationConfig.hpp"
+#include "girishell/TopbarModel.hpp"
 #include "girishell/UpdateClient.hpp"
 
 extern "C" {
@@ -73,7 +80,7 @@ extern "C" {
 
 namespace {
 
-constexpr int kTotalSections = 14;
+constexpr int kTotalSections = 15;
 
 bool fileContainsText(const QString& path, const QString& needle) {
     QFile f(path);
@@ -269,6 +276,15 @@ QIcon renderSectionIcon(const QString& key, int size = 18) {
         p.drawLine(QPointF(s * 0.50, s * 0.40), QPointF(s * 0.50, s * 0.62));
         p.drawLine(QPointF(s * 0.50, s * 0.62), QPointF(s * 0.32, s * 0.84));
         p.drawLine(QPointF(s * 0.50, s * 0.62), QPointF(s * 0.68, s * 0.84));
+    } else if (key == QStringLiteral("drivers")) {
+        p.setPen(QPen(cyan, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawRoundedRect(QRectF(s * 0.26, s * 0.26, s * 0.48, s * 0.48), 4, 4);
+        for (qreal frac : {0.38, 0.50, 0.62}) {
+            p.drawLine(QPointF(s * frac, s * 0.14), QPointF(s * frac, s * 0.26));
+            p.drawLine(QPointF(s * frac, s * 0.74), QPointF(s * frac, s * 0.86));
+            p.drawLine(QPointF(s * 0.14, s * frac), QPointF(s * 0.26, s * frac));
+            p.drawLine(QPointF(s * 0.74, s * frac), QPointF(s * 0.86, s * frac));
+        }
     } else {
         p.drawEllipse(QRectF(s * 0.16, s * 0.16, s * 0.68, s * 0.68));
         p.drawLine(QPointF(s * 0.50, s * 0.42), QPointF(s * 0.50, s * 0.70));
@@ -350,6 +366,7 @@ public:
     explicit GiriSettingsWindow(bool verifyMode = false) : QWidget(nullptr) {
         (void)verifyMode;
         m_store.load(m_cfg, m_dock);
+        (void)m_topbarModel.loadFromFile(giri::shell::TopbarModel::defaultConfigPath(m_store.configDir()));
         const WallpaperConfigState wpState = readCurrentWallpaperState();
         m_selectedWallpaper = wpState.path;
         m_selectedWallpaperMode = wpState.mode;
@@ -357,8 +374,14 @@ public:
 
         setWindowTitle(QStringLiteral("Giri Settings"));
         setWindowIcon(renderSectionIcon(QStringLiteral("appearance"), 24));
-        resize(1120, 720);
-        setMinimumSize(820, 560);
+        if (const QScreen* scr = QGuiApplication::primaryScreen()) {
+            const QRect avail = scr->availableGeometry();
+            resize(std::min(1100, std::max(820, avail.width() - 40)),
+                   std::min(640, std::max(520, avail.height() - 32)));
+        } else {
+            resize(1100, 640);
+        }
+        setMinimumSize(820, 520);
 
         buildUi();
         applyTheme(m_cfg.appearance().themeMode == giri::shell::ThemeMode::Light);
@@ -382,6 +405,7 @@ public:
 private:
     giri::shell::PersonalizationConfig m_cfg;
     giri::shell::DockModel m_dock;
+    giri::shell::TopbarModel m_topbarModel;
     giri::shell::ConfigStore m_store;
     QString m_selectedWallpaper;
     QString m_selectedWallpaperMode = QStringLiteral("Fill");
@@ -415,6 +439,16 @@ private:
     QCheckBox* m_autoHideChk = nullptr;
     QCheckBox* m_clock24Chk = nullptr;
     QCheckBox* m_showSecChk = nullptr;
+    QComboBox* m_dateFmtBox = nullptr;
+    QCheckBox* m_tbSearchChk = nullptr;
+    QCheckBox* m_tbNotifLeftChk = nullptr;
+    QCheckBox* m_tbMicChk = nullptr;
+    QCheckBox* m_tbBtChk = nullptr;
+    QCheckBox* m_tbBrightChk = nullptr;
+    QCheckBox* m_tbRecChk = nullptr;
+    QTreeWidget* m_driversTree = nullptr;
+    QLabel* m_driverSafetyLbl = nullptr;
+    QLabel* m_driverMicLbl = nullptr;
     QCheckBox* m_notifChk = nullptr;
     QComboBox* m_lockTimeoutBox = nullptr;
 
@@ -492,7 +526,8 @@ private:
             {QStringLiteral("Privacy & Security"), QStringLiteral("security")},
             {QStringLiteral("Applications"), QStringLiteral("apps")},
             {QStringLiteral("Accessibility"), QStringLiteral("accessibility")},
-            {QStringLiteral("System"), QStringLiteral("system")}
+            {QStringLiteral("System"), QStringLiteral("system")},
+            {QStringLiteral("Hardware & Drivers"), QStringLiteral("drivers")}
         };
         for (const auto& [label, key] : sections) {
             m_navList->addItem(new QListWidgetItem(renderSectionIcon(key, 18), label));
@@ -524,6 +559,7 @@ private:
         m_stack->addWidget(wrapScrollable(buildApplicationsPage()));
         m_stack->addWidget(wrapScrollable(buildAccessibilityPage()));
         m_stack->addWidget(wrapScrollable(buildSystemPage()));
+        m_stack->addWidget(wrapScrollable(buildDriversPage()));
         rightCol->addWidget(m_stack, 1);
 
         // Persistent action bar
@@ -843,10 +879,11 @@ private:
                 if (m_wallpaperMeta) {
                     const QFileInfo fi(p);
                     const qint64 kb = fi.size() / 1024;
-                    QImage fullProbe(p);
-                    const QString dims = fullProbe.isNull()
-                        ? QStringLiteral("Unknown dimensions")
-                        : QStringLiteral("%1x%2").arg(fullProbe.width()).arg(fullProbe.height());
+                    QImageReader reader(p);
+                    const QSize fullSize = reader.size();
+                    const QString dims = fullSize.isValid()
+                        ? QStringLiteral("%1x%2").arg(fullSize.width()).arg(fullSize.height())
+                        : QStringLiteral("Unknown dimensions");
                     m_wallpaperMeta->setText(QStringLiteral("Selected: %1  |  %2  |  %3 KB  |  Mode: %4")
                                                  .arg(fi.fileName(), dims)
                                                  .arg(kb)
@@ -887,6 +924,40 @@ private:
 
         m_showSecChk = new QCheckBox(QStringLiteral("Show seconds in Topbar clock"));
         form->addRow(QStringLiteral("Clock Detail:"), m_showSecChk);
+
+        m_dateFmtBox = new QComboBox;
+        for (const auto& df : giri::shell::TopbarModel::supportedDateFormats()) {
+            m_dateFmtBox->addItem(QString::fromStdString(df));
+        }
+        form->addRow(QStringLiteral("Date Format:"), m_dateFmtBox);
+
+        m_tbSearchChk = new QCheckBox(QStringLiteral("Show Search shortcut on left Topbar zone"));
+        form->addRow(QStringLiteral("Topbar Left:"), m_tbSearchChk);
+
+        m_tbNotifLeftChk = new QCheckBox(QStringLiteral("Show optional Notifications shortcut on left Topbar zone"));
+        form->addRow(QString(), m_tbNotifLeftChk);
+
+        m_tbMicChk = new QCheckBox(QStringLiteral("Show Microphone indicator"));
+        form->addRow(QStringLiteral("Topbar Right:"), m_tbMicChk);
+
+        m_tbBtChk = new QCheckBox(QStringLiteral("Show Bluetooth indicator"));
+        form->addRow(QString(), m_tbBtChk);
+
+        m_tbBrightChk = new QCheckBox(QStringLiteral("Show Brightness indicator"));
+        form->addRow(QString(), m_tbBrightChk);
+
+        m_tbRecChk = new QCheckBox(QStringLiteral("Show Screen Recording active pill (explicit sessions only)"));
+        form->addRow(QString(), m_tbRecChk);
+
+        auto* resetTopbarBtn = new QPushButton(QStringLiteral("Restore Default Topbar Pins"));
+        resetTopbarBtn->setMinimumHeight(32);
+        connect(resetTopbarBtn, &QPushButton::clicked, this, [this]() {
+            m_topbarModel.restoreDefaults();
+            (void)m_topbarModel.saveToFile(giri::shell::TopbarModel::defaultConfigPath(m_store.configDir()));
+            syncControlsFromConfig();
+            m_statusMsg->setText(QStringLiteral("Default Topbar layout & pins restored."));
+        });
+        form->addRow(QStringLiteral("Topbar Pins (%1):").arg(m_topbarModel.pins().size()), resetTopbarBtn);
 
         auto* resetDockBtn = new QPushButton(QStringLiteral("Restore Default Dock Pins"));
         resetDockBtn->setMinimumHeight(32);
@@ -1198,6 +1269,222 @@ private:
         return page;
     }
 
+    QWidget* buildDriversPage() {
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(
+            QStringLiteral("Read-only hardware detection and Debian 12 driver safety advisor. Zero arbitrary installers or auto-switching."),
+            body);
+
+        QFormLayout* summaryForm = nullptr;
+        body->addWidget(makeCard(
+            QStringLiteral("Safety Policy & Status Key"),
+            QStringLiteral("Statuses: Installed | Available | Firmware Missing | Unsupported | Detected, Not Operational | Reboot Required. "
+                           "Existing working drivers are always preserved. No shell commands are executed from this page."),
+            summaryForm));
+
+        m_driverMicLbl = new QLabel(QStringLiteral("Probing microphone..."));
+        auto* micBtn = new QPushButton(QStringLiteral("Toggle Mic Mute"));
+        micBtn->setMinimumHeight(30);
+        connect(micBtn, &QPushButton::clicked, this, [this]() {
+            giri_sys_mic_t mic{};
+            if (giri_sys_query_mic(&mic) == GIRI_SYS_OK && mic.available) {
+                (void)giri_sys_set_mic_mute(!mic.muted);
+                populateDriversTree();
+            } else {
+                m_driverMicLbl->setText(QStringLiteral("Microphone unavailable (PipeWire/PulseAudio source not found)."));
+            }
+        });
+        auto* micRow = new QHBoxLayout;
+        micRow->addWidget(m_driverMicLbl, 1);
+        micRow->addWidget(micBtn);
+        auto* micWrap = new QWidget;
+        micWrap->setLayout(micRow);
+        summaryForm->addRow(QStringLiteral("Microphone:"), micWrap);
+
+        m_driversTree = new QTreeWidget;
+        m_driversTree->setObjectName(QStringLiteral("Card"));
+        m_driversTree->setColumnCount(5);
+        m_driversTree->setHeaderLabels({
+            QStringLiteral("Category"),
+            QStringLiteral("Device"),
+            QStringLiteral("Active Driver"),
+            QStringLiteral("Status"),
+            QStringLiteral("Recommended Package / Notes")
+        });
+        m_driversTree->setRootIsDecorated(false);
+        m_driversTree->setAlternatingRowColors(false);
+        m_driversTree->setMinimumHeight(290);
+        m_driversTree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+        m_driversTree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+        m_driversTree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+        m_driversTree->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+        m_driversTree->header()->setSectionResizeMode(4, QHeaderView::Stretch);
+        body->addWidget(m_driversTree, 1);
+
+        auto* actRow = new QHBoxLayout;
+        auto* refreshBtn = new QPushButton(QStringLiteral("Refresh Hardware Scan"));
+        refreshBtn->setMinimumHeight(32);
+        connect(refreshBtn, &QPushButton::clicked, this, [this]() { populateDriversTree(); });
+        auto* validateBtn = new QPushButton(QStringLiteral("Validate Selected Package Safety"));
+        validateBtn->setMinimumHeight(32);
+        connect(validateBtn, &QPushButton::clicked, this, [this]() {
+            if (!m_driversTree || !m_driverSafetyLbl) return;
+            QTreeWidgetItem* item = m_driversTree->currentItem();
+            if (!item) {
+                m_driverSafetyLbl->setText(QStringLiteral("Select a hardware row first to validate its Debian 12 package safety."));
+                return;
+            }
+            const auto vendorId = static_cast<std::uint16_t>(item->data(0, Qt::UserRole).toUInt());
+            const QString pkg = item->data(0, Qt::UserRole + 1).toString();
+            if (pkg.isEmpty()) {
+                m_driverSafetyLbl->setText(QStringLiteral("No external package recommended for this device."));
+                return;
+            }
+            girishell::UpdateClient upd;
+            const auto os = upd.readOsRelease();
+            std::string osId = os.id.empty() ? "debian" : os.id;
+            std::string reason;
+            const bool safe = giri::shell::DriverCatalogModel::validateDriverInstallSafety(
+                vendorId, "amd64", osId, pkg.toStdString(), reason);
+            m_driverSafetyLbl->setText((safe ? QStringLiteral("[ALLOWED] ") : QStringLiteral("[BLOCKED] "))
+                                       + pkg + QStringLiteral(": ") + QString::fromStdString(reason));
+        });
+        actRow->addWidget(refreshBtn);
+        actRow->addWidget(validateBtn);
+        actRow->addStretch();
+        body->addLayout(actRow);
+
+        m_driverSafetyLbl = new QLabel(QStringLiteral("Safety check idle. Select a device and click Validate to inspect allowlist eligibility."));
+        m_driverSafetyLbl->setObjectName(QStringLiteral("Muted"));
+        m_driverSafetyLbl->setWordWrap(true);
+        body->addWidget(m_driverSafetyLbl);
+
+        populateDriversTree();
+        return page;
+    }
+
+    void populateDriversTree() {
+        if (!m_driversTree) return;
+        m_driversTree->clear();
+
+        auto addRow = [this](const giri::shell::HardwareDeviceRow& r, std::uint16_t rawVendor) {
+            auto* item = new QTreeWidgetItem(m_driversTree);
+            item->setText(0, QString::fromUtf8(giri::shell::DriverCatalogModel::categoryName(r.category)));
+            item->setText(1, QString::fromStdString(r.name));
+            item->setText(2, QString::fromStdString(r.activeDriver));
+            item->setText(3, QString::fromUtf8(giri::shell::DriverCatalogModel::statusName(r.status)));
+            const QString pkgPrefix = r.recommendedPackage.empty()
+                ? QString()
+                : (QStringLiteral("[") + QString::fromStdString(r.recommendedPackage) + QStringLiteral("] "));
+            item->setText(4, pkgPrefix + QString::fromStdString(r.notes));
+            item->setToolTip(4, item->text(4));
+            item->setData(0, Qt::UserRole, static_cast<unsigned int>(rawVendor));
+            item->setData(0, Qt::UserRole + 1, QString::fromStdString(r.recommendedPackage));
+        };
+
+        giri_hw_system_profile_t hw{};
+        if (giri_hw_detect(nullptr, &hw) == GIRI_HW_OK) {
+            giri::shell::HardwareDeviceRow cpuRow;
+            cpuRow.category = giri::shell::DeviceCategory::Cpu;
+            cpuRow.name = std::string(hw.cpu.model) + " (" + std::to_string(hw.cpu.cores_logical) + " threads)";
+            cpuRow.activeDriver = hw.cpu.architecture;
+            cpuRow.status = giri::shell::DriverStatus::Installed;
+            cpuRow.notes = hw.cpu.sse4_2_supported ? "SSE4.2 supported." : "Legacy CPU instruction set.";
+            addRow(cpuRow, 0x0000U);
+
+            const auto gpuRow = giri::shell::DriverCatalogModel::classifyGpuDriver(
+                hw.gpu.vendor_id,
+                hw.gpu.device_id,
+                hw.gpu.model,
+                hw.gpu.driver,
+                hw.gpu.drm_kms_active,
+                true,
+                hw.gpu.vulkan_hardware_supported);
+            addRow(gpuRow, hw.gpu.vendor_id);
+        }
+
+        // Audio output & microphone
+        giri_sys_audio_t aud{};
+        giri::shell::HardwareDeviceRow spk;
+        spk.category = giri::shell::DeviceCategory::Audio;
+        if (giri_sys_query_audio(&aud) == GIRI_SYS_OK && aud.available) {
+            spk.name = std::string("Output: ") + aud.sink_name;
+            spk.activeDriver = "PipeWire/PulseAudio";
+            spk.status = giri::shell::DriverStatus::Installed;
+            spk.notes = aud.muted ? "Output currently muted." : ("Volume: " + std::to_string(aud.volume_pct) + "%");
+        } else {
+            spk.name = "Audio Output (Default Sink)";
+            spk.activeDriver = "unavailable";
+            spk.recommendedPackage = "pipewire-pulse";
+            spk.status = giri::shell::DriverStatus::DetectedNotOperational;
+            spk.notes = "PipeWire/PulseAudio sink unavailable in current environment.";
+        }
+        addRow(spk, 0x0000U);
+
+        giri_sys_mic_t mic{};
+        if (giri_sys_query_mic(&mic) == GIRI_SYS_OK && mic.available) {
+            if (m_driverMicLbl) {
+                m_driverMicLbl->setText(QString::fromUtf8(mic.source_name)
+                    + (mic.muted ? QStringLiteral(" — Muted") : QStringLiteral(" — Active (%1%)").arg(mic.volume_pct)));
+            }
+        } else if (m_driverMicLbl) {
+            m_driverMicLbl->setText(QStringLiteral("No active microphone source reported by PipeWire/PulseAudio."));
+        }
+
+        // Display outputs + brightness
+        giri_sys_backlight_t bl{};
+        const bool hasBl = (giri_sys_query_backlight(nullptr, &bl) == GIRI_SYS_OK && bl.available);
+        for (const QScreen* s : QApplication::screens()) {
+            giri::shell::HardwareDeviceRow disp;
+            disp.category = giri::shell::DeviceCategory::Display;
+            disp.name = (s->name().isEmpty() ? std::string("Display") : s->name().toStdString())
+                        + " (" + std::to_string(s->size().width()) + "x" + std::to_string(s->size().height()) + ")";
+            disp.activeDriver = hasBl ? bl.controller : "XRandR/KMS";
+            disp.status = giri::shell::DriverStatus::Installed;
+            disp.notes = hasBl ? ("Hardware backlight: " + std::to_string(bl.percent) + "%")
+                               : "Software brightness fallback (no sysfs backlight node).";
+            addRow(disp, 0x0000U);
+        }
+
+        // Network & Bluetooth status
+        giri_sys_network_t net{};
+        if (giri_sys_query_network(&net) == GIRI_SYS_OK && net.available) {
+            giri::shell::HardwareDeviceRow nr;
+            nr.category = giri::shell::DeviceCategory::Network;
+            nr.name = net.connected ? (net.ssid[0] ? std::string("Network: ") + net.ssid : "Network Interface (Connected)")
+                                    : (net.connecting ? "Network Interface (Connecting...)" : "Network Interface (Offline)");
+            nr.activeDriver = "NetworkManager";
+            nr.status = giri::shell::DriverStatus::Installed;
+            nr.notes = net.ip_addr[0] ? ("IP: " + std::string(net.ip_addr)) : "Managed via NetworkManager.";
+            addRow(nr, 0x0000U);
+        }
+        giri_sys_bluetooth_t bt{};
+        if (giri_sys_query_bluetooth(&bt) == GIRI_SYS_OK && bt.available) {
+            giri::shell::HardwareDeviceRow br;
+            br.category = giri::shell::DeviceCategory::Bluetooth;
+            br.name = bt.powered ? "Bluetooth Adapter (On)" : "Bluetooth Adapter (Off)";
+            br.activeDriver = "BlueZ";
+            br.status = giri::shell::DriverStatus::Installed;
+            br.notes = "Connected devices: " + std::to_string(bt.connected_count);
+            addRow(br, 0x0000U);
+        }
+
+        // Read-only sysfs enumeration (webcams, input, PCI controllers, printer hints)
+        for (const auto& r : giri::shell::DriverCatalogModel::discoverVideoDevices("/")) {
+            addRow(r, 0x0000U);
+        }
+        for (const auto& r : giri::shell::DriverCatalogModel::discoverInputDevices("/")) {
+            addRow(r, 0x0000U);
+        }
+        for (const auto& r : giri::shell::DriverCatalogModel::discoverPciControllers("/")) {
+            const auto v = static_cast<std::uint16_t>(std::strtoul(r.vendorId.c_str(), nullptr, 16));
+            addRow(r, v);
+        }
+        for (const auto& r : giri::shell::DriverCatalogModel::discoverPrinterHints("/")) {
+            addRow(r, 0x0000U);
+        }
+    }
+
     void syncControlsFromConfig() {
         m_themeBox->setCurrentIndex(static_cast<int>(m_cfg.appearance().themeMode));
         m_surfaceBox->setCurrentIndex(static_cast<int>(m_cfg.appearance().surfaceStyle));
@@ -1213,6 +1500,15 @@ private:
         m_autoHideChk->setChecked(m_cfg.desktop().dockAutoHide);
         m_clock24Chk->setChecked(m_cfg.desktop().clock24h);
         m_showSecChk->setChecked(m_cfg.desktop().showSeconds);
+        if (m_dateFmtBox) {
+            m_dateFmtBox->setCurrentText(QString::fromStdString(giri::shell::TopbarModel::sanitizeDateFormat(m_topbarModel.config().dateFormat)));
+        }
+        if (m_tbSearchChk) m_tbSearchChk->setChecked(m_topbarModel.config().showSearchShortcut);
+        if (m_tbNotifLeftChk) m_tbNotifLeftChk->setChecked(m_topbarModel.config().showNotificationsShortcut);
+        if (m_tbMicChk) m_tbMicChk->setChecked(m_topbarModel.config().showMicIndicator);
+        if (m_tbBtChk) m_tbBtChk->setChecked(m_topbarModel.config().showBluetoothIndicator);
+        if (m_tbBrightChk) m_tbBrightChk->setChecked(m_topbarModel.config().showBrightnessIndicator);
+        if (m_tbRecChk) m_tbRecChk->setChecked(m_topbarModel.config().showRecordingIndicator);
         if (m_notifChk) m_notifChk->setChecked(m_cfg.desktop().notificationsEnabled);
         m_lockTimeoutBox->setCurrentText(QString::number(m_cfg.desktop().lockTimeoutSeconds));
         if (m_wallpaperModeBox) {
@@ -1250,10 +1546,20 @@ private:
         m_cfg.desktop().dockAutoHide = m_autoHideChk->isChecked();
         m_cfg.desktop().clock24h = m_clock24Chk->isChecked();
         m_cfg.desktop().showSeconds = m_showSecChk->isChecked();
+        m_topbarModel.config().clock24h = m_clock24Chk->isChecked();
+        m_topbarModel.config().showSeconds = m_showSecChk->isChecked();
+        if (m_dateFmtBox) m_topbarModel.config().dateFormat = m_dateFmtBox->currentText().toStdString();
+        if (m_tbSearchChk) m_topbarModel.config().showSearchShortcut = m_tbSearchChk->isChecked();
+        if (m_tbNotifLeftChk) m_topbarModel.config().showNotificationsShortcut = m_tbNotifLeftChk->isChecked();
+        if (m_tbMicChk) m_topbarModel.config().showMicIndicator = m_tbMicChk->isChecked();
+        if (m_tbBtChk) m_topbarModel.config().showBluetoothIndicator = m_tbBtChk->isChecked();
+        if (m_tbBrightChk) m_topbarModel.config().showBrightnessIndicator = m_tbBrightChk->isChecked();
+        if (m_tbRecChk) m_topbarModel.config().showRecordingIndicator = m_tbRecChk->isChecked();
         if (m_notifChk) m_cfg.desktop().notificationsEnabled = m_notifChk->isChecked();
         m_cfg.desktop().lockTimeoutSeconds = m_lockTimeoutBox->currentText().toInt();
         m_cfg.commitPreview();
         bool ok = m_store.save(m_cfg, m_dock);
+        ok = m_topbarModel.saveToFile(giri::shell::TopbarModel::defaultConfigPath(m_store.configDir())) && ok;
         if (!m_selectedWallpaper.isEmpty() && QFileInfo::exists(m_selectedWallpaper)) {
             ok = saveCurrentWallpaper(m_selectedWallpaper, m_selectedWallpaperMode, m_wallpaperUserSelected) && ok;
         }

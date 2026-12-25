@@ -10,6 +10,7 @@ add_library(girisys STATIC
     src/girisys_proc.c
     src/girisys_dbus.c
     src/girisys_audio.c
+    src/girisys_media.c
     src/girisys_x11.c
     src/girisys_wm.c
 )

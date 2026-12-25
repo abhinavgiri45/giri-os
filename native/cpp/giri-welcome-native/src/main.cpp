@@ -30,11 +30,11 @@ struct Greeting {
 constexpr Greeting kGreetings[] = {
     {"WELCOME", "GIRI OS • DEBIAN 12 BOOKWORM", "#FFFFFF"},
     {"नमस्ते", "GIRI OS MEIN AAPKA SWAGAT HAI", "#38BDF8"},
-    {"BONJOUR", "UN SYSTÈME. POSSIBILITÉS INFINIES.", "#A78BFA"},
-    {"HOLA", "UN SISTEMA. INFINITAS POSIBILIDADES.", "#38BDF8"},
-    {"HALLO", "EIN SYSTEM. UNENDLICHE MÖGLICHKEITEN.", "#60A5FA"},
+    {"BONJOUR", "BIENVENUE SUR GIRI OS", "#A78BFA"},
+    {"HOLA", "BIENVENIDO A GIRI OS", "#38BDF8"},
+    {"HALLO", "WILLKOMMEN BEI GIRI OS", "#60A5FA"},
     {"வணக்கம்", "வரவேற்கிறோம் — கிரி ஓஎஸ்", "#38BDF8"},
-    {"ONE SYSTEM. INFINITE POSSIBILITIES.", "GIRI OS — FOUNDED BY ABHINAV GIRI", "#00D2FF"}
+    {"GIRI OS", "0.1 GENESIS • READY TO SET UP", "#00D2FF"}
 };
 
 std::string userFlagPath() {

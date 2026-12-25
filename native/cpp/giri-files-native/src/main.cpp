@@ -29,6 +29,7 @@
 #include <QFileIconProvider>
 #include <QFileInfo>
 #include <QFileSystemModel>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
@@ -54,6 +55,8 @@
 #include <QPolygonF>
 #include <QProcess>
 #include <QPushButton>
+#include <QRect>
+#include <QScreen>
 #include <QScrollArea>
 #include <QSet>
 #include <QShortcut>
@@ -418,8 +421,14 @@ public:
 
         setWindowTitle(QStringLiteral("Giri Files"));
         setWindowIcon(renderGlyphIcon(QStringLiteral("folder"), 32));
-        resize(1240, 740);
-        setMinimumSize(780, 500);
+        if (const QScreen* scr = QGuiApplication::primaryScreen()) {
+            const QRect avail = scr->availableGeometry();
+            resize(std::min(1180, std::max(780, avail.width() - 40)),
+                   std::min(640, std::max(500, avail.height() - 32)));
+        } else {
+            resize(1160, 640);
+        }
+        setMinimumSize(780, 480);
 
         m_model = new GiriFileSystemModel(m_iconProvider, this);
         m_model->setReadOnly(false);
@@ -1047,6 +1056,8 @@ private:
     }
 
     void populateSidebar() {
+        m_sidebar->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_sidebar->setTextElideMode(Qt::ElideMiddle);
         m_sidebar->clear();
         addPlace(QStringLiteral("Home"), QDir::homePath(), QStringLiteral("home"));
         addPlace(QStringLiteral("Recent"), QString(), QStringLiteral("recent"), QStringLiteral("recent"));
@@ -1063,17 +1074,34 @@ private:
             if (!vol.isValid() || !vol.isReady()) {
                 continue;
             }
-            const QString rootP = vol.rootPath();
+            const QString rootP = QDir::cleanPath(vol.rootPath());
+            const QByteArray fsType = vol.fileSystemType().toLower();
             if (rootP == QStringLiteral("/") ||
                 rootP.startsWith(QStringLiteral("/proc")) ||
                 rootP.startsWith(QStringLiteral("/sys")) ||
                 rootP.startsWith(QStringLiteral("/dev")) ||
-                rootP.startsWith(QStringLiteral("/run/user")) ||
+                rootP.startsWith(QStringLiteral("/run")) ||
+                rootP.startsWith(QStringLiteral("/usr/lib/live")) ||
+                rootP.startsWith(QStringLiteral("/lib/live")) ||
+                rootP.startsWith(QStringLiteral("/tmp")) ||
+                rootP.startsWith(QStringLiteral("/var/tmp")) ||
+                rootP.startsWith(QStringLiteral("/boot/efi")) ||
                 rootP.startsWith(QStringLiteral("/__")) ||
-                rootP.startsWith(QStringLiteral("/github/"))) {
+                rootP.startsWith(QStringLiteral("/github/")) ||
+                fsType == "squashfs" || fsType == "overlay" || fsType == "tmpfs" ||
+                fsType == "devtmpfs" || fsType == "ramfs" || fsType == "proc" ||
+                fsType == "sysfs" || fsType == "efivarfs") {
+                continue;
+            }
+            const QString devStr = QString::fromLatin1(vol.device());
+            if (devStr.startsWith(QStringLiteral("/dev/loop"))) {
                 continue;
             }
             const QString volName = vol.displayName().isEmpty() ? rootP : vol.displayName();
+            if (volName.contains(QStringLiteral("GIRI_OS_01_GENESIS"), Qt::CaseInsensitive) &&
+                !rootP.startsWith(QStringLiteral("/media")) && !rootP.startsWith(QStringLiteral("/mnt"))) {
+                continue;
+            }
             const QString avail = QString::fromStdString(
                 FileOpsModel::humanReadableSize(static_cast<std::uint64_t>(std::max<qint64>(0, vol.bytesAvailable()))));
             addPlace(volName + QStringLiteral(" (") + avail + QStringLiteral(")"), rootP, QStringLiteral("drive"));

@@ -16,31 +16,21 @@ terminal-width: "100%"
 terminal-height: "100%"
 terminal-border: "0"
 
-# Header Logo & Title
+# Header Logo
 + image {
-    top = 10%
+    top = 11%
     left = 50%-220
     width = 440
     height = 90
     file = "logo.png"
 }
 
-+ label {
-    top = 22%
-    left = 50%-250
-    width = 500
-    align = "center"
-    text = "ONE SYSTEM. INFINITE POSSIBILITIES."
-    color = "#8ea4c8"
-    font = "DejaVu Sans Bold 14"
-}
-
 # Boot Selection Menu Box
 + boot_menu {
     left = 50%-320
-    top = 32%
+    top = 27%
     width = 640
-    height = 42%
+    height = 46%
     item_font = "DejaVu Sans Bold 16"
     item_color = "#99b0d6"
     selected_item_font = "DejaVu Sans Bold 16"

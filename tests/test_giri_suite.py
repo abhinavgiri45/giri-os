@@ -790,6 +790,191 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertIn("Session Recovery &amp; Diagnostics", menu_content)
         self.assertIn("giri_recovery.py", menu_content)
 
+    def test_38_m1_5_serial_logging_and_security_hardening(self):
+        """Regression checks for M1.5 bootloader serial logging, fail-closed cleanup, and lock-first switching."""
+        grub_cfg = os.path.join(ROOT_DIR, "boot", "grub", "grub.cfg")
+        isolinux_cfg = os.path.join(ROOT_DIR, "boot", "isolinux", "isolinux.cfg")
+        cleanup_conf = os.path.join(ROOT_DIR, "installer", "calamares", "modules", "shellprocess-giri-cleanup.conf")
+        switcher_cpp = os.path.join(ROOT_DIR, "native", "cpp", "giri-account-switcher", "src", "main.cpp")
+        session_script = os.path.join(ROOT_DIR, "desktop", "giri-space", "session", "giri-session")
+
+        with open(grub_cfg, "r", encoding="utf-8") as f:
+            grub_txt = f.read()
+        self.assertIn("console=tty0 console=ttyS0,115200n8", grub_txt)
+        self.assertIn("Verbose Boot", grub_txt)
+
+        with open(isolinux_cfg, "r", encoding="utf-8") as f:
+            iso_txt = f.read()
+        self.assertIn("SERIAL 0 115200", iso_txt)
+        self.assertIn("console=tty0 console=ttyS0,115200n8", iso_txt)
+
+        with open(cleanup_conf, "r", encoding="utf-8") as f:
+            clean_txt = f.read()
+        self.assertIn("rm -f /etc/sudoers.d/giri-live /etc/sudoers.d/live", clean_txt)
+        self.assertIn("test ! -e /etc/sudoers.d/giri-live", clean_txt)
+        self.assertIn("test ! -e /etc/sudoers.d/live", clean_txt)
+        self.assertIn("! grep -qE", clean_txt)
+        self.assertIn("passwd -l giri", clean_txt)
+        self.assertIn("passwd -l user", clean_txt)
+
+        with open(switcher_cpp, "r", encoding="utf-8") as f:
+            sw_txt = f.read()
+        self.assertIn("Session switch blocked: giri-lock is unavailable.", sw_txt)
+        self.assertIn("Session switch blocked: failed to start giri-lock.", sw_txt)
+        self.assertIn("lock-session", sw_txt)
+
+        with open(session_script, "r", encoding="utf-8") as f:
+            sess_txt = f.read()
+        self.assertIn("/dev/ttyS0", sess_txt)
+        self.assertIn("visudo -c", clean_txt)
+        self.assertIn("sleep 0.1", sess_txt)
+
+    def test_39_m1_5_remediation_boot_slogan_audio_net_files_control(self):
+        """Regression checks for M1.5 boot slogan removal, audio/network telemetry, Files mount filter, and Control startup."""
+        no_slogan_files = [
+            os.path.join(ROOT_DIR, "boot", "plymouth", "giri-genesis", "giri-genesis.script"),
+            os.path.join(ROOT_DIR, "boot", "grub", "theme.txt"),
+            os.path.join(ROOT_DIR, "boot", "grub", "grub.cfg"),
+            os.path.join(ROOT_DIR, "boot", "isolinux", "isolinux.cfg"),
+            os.path.join(ROOT_DIR, "native", "cpp", "giri-hello-native", "src", "main.cpp"),
+            os.path.join(ROOT_DIR, "native", "cpp", "giri-welcome-native", "src", "main.cpp"),
+            os.path.join(ROOT_DIR, "native", "cpp", "giri-firstboot-native", "src", "main.cpp"),
+        ]
+        for path in no_slogan_files:
+            with open(path, "r", encoding="utf-8") as f:
+                txt = f.read().lower()
+            self.assertNotIn("infinite possibilities", txt, f"Promotional slogan remained in {path}")
+            self.assertNotIn("possibilités infinies", txt, f"Translated slogan remained in {path}")
+            self.assertNotIn("infinitas posibilidades", txt, f"Translated slogan remained in {path}")
+            self.assertNotIn("unendliche möglichkeiten", txt, f"Translated slogan remained in {path}")
+
+        with open(os.path.join(ROOT_DIR, "native", "c", "girisys", "src", "girisys_audio.c"), "r", encoding="utf-8") as f:
+            aud = f.read()
+        self.assertIn("EINTR", aud)
+        self.assertIn("1500ULL", aud)
+        self.assertIn("@DEFAULT_SINK@", aud)
+        self.assertNotIn("PA_CONTEXT_NOFAIL", aud)
+
+        with open(os.path.join(ROOT_DIR, "native", "c", "girisys", "include", "girisys", "girisys.h"), "r", encoding="utf-8") as f:
+            hdr = f.read()
+        self.assertIn("bool connecting;", hdr)
+
+        with open(os.path.join(ROOT_DIR, "native", "c", "girisys", "src", "girisys_dbus.c"), "r", encoding="utf-8") as f:
+            dbus = f.read()
+        self.assertIn("out->connecting = true;", dbus)
+
+        with open(os.path.join(ROOT_DIR, "native", "cpp", "giri-space-native", "src", "main.cpp"), "r", encoding="utf-8") as f:
+            space = f.read()
+        self.assertIn("Connecting...", space)
+
+        with open(os.path.join(ROOT_DIR, "native", "cpp", "giri-files-native", "src", "main.cpp"), "r", encoding="utf-8") as f:
+            files_cpp = f.read()
+        self.assertIn("availableGeometry()", files_cpp)
+        self.assertIn('fsType == "squashfs"', files_cpp)
+        self.assertIn('rootP.startsWith(QStringLiteral("/run"))', files_cpp)
+        self.assertIn("ScrollBarAlwaysOff", files_cpp)
+
+        with open(os.path.join(ROOT_DIR, "native", "cpp", "giri-control-native", "src", "main.cpp"), "r", encoding="utf-8") as f:
+            ctrl_cpp = f.read()
+        self.assertIn("QImageReader reader(p);", ctrl_cpp)
+        self.assertIn("availableGeometry()", ctrl_cpp)
+
+    def test_40_topbar_redesign_and_driver_manager(self):
+        """Regression checks for 3-zone mathematically centered Topbar, libgirisys media APIs, and Hardware & Drivers."""
+        shell_cmake = os.path.join(ROOT_DIR, "native", "cpp", "giri-shell-core", "CMakeLists.txt")
+        girisys_cmake = os.path.join(ROOT_DIR, "native", "c", "girisys", "CMakeLists.txt")
+        tests_cmake = os.path.join(ROOT_DIR, "native", "tests", "CMakeLists.txt")
+        topbar_hpp = os.path.join(ROOT_DIR, "native", "cpp", "giri-shell-core", "include", "girishell", "TopbarModel.hpp")
+        topbar_cpp = os.path.join(ROOT_DIR, "native", "cpp", "giri-shell-core", "src", "TopbarModel.cpp")
+        drv_hpp = os.path.join(ROOT_DIR, "native", "cpp", "giri-shell-core", "include", "girishell", "DriverCatalogModel.hpp")
+        drv_cpp = os.path.join(ROOT_DIR, "native", "cpp", "giri-shell-core", "src", "DriverCatalogModel.cpp")
+        girisys_h = os.path.join(ROOT_DIR, "native", "c", "girisys", "include", "girisys", "girisys.h")
+        girisys_media = os.path.join(ROOT_DIR, "native", "c", "girisys", "src", "girisys_media.c")
+        girisys_audio = os.path.join(ROOT_DIR, "native", "c", "girisys", "src", "girisys_audio.c")
+        space_cpp = os.path.join(ROOT_DIR, "native", "cpp", "giri-space-native", "src", "main.cpp")
+        ctrl_cpp_path = os.path.join(ROOT_DIR, "native", "cpp", "giri-control-native", "src", "main.cpp")
+
+        for p in (topbar_hpp, topbar_cpp, drv_hpp, drv_cpp, girisys_media):
+            self.assertTrue(os.path.isfile(p), f"Missing required file: {p}")
+
+        with open(shell_cmake, "r", encoding="utf-8") as f:
+            sc = f.read()
+        self.assertIn("src/TopbarModel.cpp", sc)
+        self.assertIn("src/DriverCatalogModel.cpp", sc)
+
+        with open(girisys_cmake, "r", encoding="utf-8") as f:
+            gc = f.read()
+        self.assertIn("src/girisys_media.c", gc)
+
+        with open(tests_cmake, "r", encoding="utf-8") as f:
+            tc = f.read()
+        self.assertIn("giri_test_giri_topbar_drivers", tc)
+
+        with open(topbar_cpp, "r", encoding="utf-8") as f:
+            tb_txt = f.read()
+        self.assertIn("const int centerX = (safeW - safeCenter) / 2;", tb_txt)
+        self.assertIn("ConfigStore::atomicWriteFile", tb_txt)
+        self.assertIn("isForbiddenModeLabel", tb_txt)
+
+        with open(drv_cpp, "r", encoding="utf-8") as f:
+            d_txt = f.read()
+        self.assertIn("0x0102U", d_txt)
+        self.assertIn("vulkanSupported = false", d_txt)
+        self.assertIn("firmware-amd-graphics", d_txt)
+        self.assertIn("nvidia-driver", d_txt)
+        self.assertIn("0x80eeU", d_txt)
+        self.assertIn("hasShellMeta", d_txt)
+        self.assertIn('"girios"', d_txt)
+
+        with open(girisys_h, "r", encoding="utf-8") as f:
+            gh = f.read()
+        for sym in ("giri_sys_query_mic", "giri_sys_set_mic_mute", "giri_sys_query_webcam", "giri_sys_query_recording_state"):
+            self.assertIn(sym, gh)
+
+        with open(girisys_audio, "r", encoding="utf-8") as f:
+            ga = f.read()
+        self.assertIn("pa_context_set_source_mute_by_name", ga)
+        self.assertIn("monitor_of_sink != PA_INVALID_INDEX", ga)
+        self.assertIn("q->failed = true;", ga)
+        self.assertNotIn("m->failed = true;\n        m->done = true;\n        return;\n    }\n    pa_operation *op;", ga)
+
+        with open(girisys_media, "r", encoding="utf-8") as f:
+            gm = f.read()
+        self.assertIn("/sys/class/video4linux", gm)
+        self.assertNotIn('fopen("/dev/video', gm)
+        self.assertIn("giri-recording.state", gm)
+        self.assertIn("O_NOFOLLOW", gm)
+
+        with open(topbar_cpp, "r", encoding="utf-8") as f:
+            tb_sec = f.read()
+        self.assertIn("isValidTimezoneId", tb_sec)
+
+        with open(space_cpp, "r", encoding="utf-8") as f:
+            sp = f.read()
+        self.assertIn("computeThreeZoneGeometry", sp)
+        self.assertIn("layoutTopbarZones", sp)
+        self.assertIn("QEvent::Resize", sp)
+        self.assertIn("topbar-pins.json", sp)
+        self.assertIn("stopActiveRecording", sp)
+        self.assertIn("giri_sys_query_mic", sp)
+        self.assertIn("giri_sys_query_bluetooth", sp)
+        self.assertIn("giri_sys_query_backlight", sp)
+        # Ensure none of the forbidden mode labels appear as Topbar buttons
+        for bad in ('"1 Core"', '"2 Dev"', '"3 Game"', '"4 Media"', '"Modern"'):
+            self.assertNotIn(bad, sp)
+
+        with open(ctrl_cpp_path, "r", encoding="utf-8") as f:
+            cc = f.read()
+        self.assertIn("constexpr int kTotalSections = 15;", cc)
+        self.assertIn("Hardware & Drivers", cc)
+        self.assertIn("buildDriversPage()", cc)
+        self.assertIn("validateDriverInstallSafety", cc)
+        self.assertIn("Restore Default Topbar Pins", cc)
+
+        with open(os.path.join(ROOT_DIR, "native", "cpp", "giri-shell-core", "src", "UpdateClient.cpp"), "r", encoding="utf-8") as f:
+            upd_txt = f.read()
+        for ch in ("'&'", "'|'", "'\\n'", "'\\r'", "';'", "'`'", '"$("'):
+            self.assertIn(ch, upd_txt)
 
 
 if __name__ == "__main__":

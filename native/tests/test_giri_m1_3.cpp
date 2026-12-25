@@ -128,9 +128,19 @@ TEST(UpdateClientTest, SourcesKeyringsSecurityAndLock) {
     EXPECT_TRUE(client.isRebootRequired());
 
     EXPECT_TRUE(girishell::UpdateClient::areAptArgsSafe({"-s", "upgrade"}));
+    EXPECT_TRUE(girishell::UpdateClient::areAptArgsSafe({"update"}));
+    EXPECT_TRUE(girishell::UpdateClient::areAptArgsSafe({"install", "--no-install-recommends", "mesa-va-drivers"}));
     EXPECT_FALSE(girishell::UpdateClient::areAptArgsSafe({"--allow-unauthenticated", "upgrade"}));
     EXPECT_FALSE(girishell::UpdateClient::areAptArgsSafe({"-o", "Acquire::AllowInsecureRepositories=true"}));
+    EXPECT_FALSE(girishell::UpdateClient::areAptArgsSafe({"--allow-downgrades", "upgrade"}));
+    EXPECT_FALSE(girishell::UpdateClient::areAptArgsSafe({"-o", "Acquire::Check-Valid-Until=false"}));
     EXPECT_FALSE(girishell::UpdateClient::areAptArgsSafe({"upgrade;id"}));
+    EXPECT_FALSE(girishell::UpdateClient::areAptArgsSafe({"upgrade && id"}));
+    EXPECT_FALSE(girishell::UpdateClient::areAptArgsSafe({"upgrade | cat"}));
+    EXPECT_FALSE(girishell::UpdateClient::areAptArgsSafe({"upgrade\nid"}));
+    EXPECT_FALSE(girishell::UpdateClient::areAptArgsSafe({"upgrade\rid"}));
+    EXPECT_FALSE(girishell::UpdateClient::areAptArgsSafe({"`id`"}));
+    EXPECT_FALSE(girishell::UpdateClient::areAptArgsSafe({"$(id)"}));
     EXPECT_EQ(girishell::UpdateClient::countUpgradableLines("Inst foo [1] (2 Debian)\nConf foo\nInst bar\n"), 2);
 
     std::string lockFile = (dir / "update.lock").string();

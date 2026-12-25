@@ -161,7 +161,7 @@ private:
         m_titleLabel->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: 700; color: #38BDF8; letter-spacing: 1px;"));
         m_subtitleLabel = new QLabel(m_liveSession
             ? QStringLiteral("Live Session Mode — Preferences remain local and will not lock system-wide setup.")
-            : QStringLiteral("One System. Infinite Possibilities."));
+            : QStringLiteral("Giri OS 0.1 Genesis — System Setup"));
         m_subtitleLabel->setObjectName(QStringLiteral("Sub"));
         m_progress = new QProgressBar;
         m_progress->setTextVisible(false);

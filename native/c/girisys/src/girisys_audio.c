@@ -1,5 +1,6 @@
 #include "girisys/girisys.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,13 +34,18 @@ static uint64_t monotonic_ms(void) {
 static bool run_pulse_loop(pa_mainloop *ml, const bool *done_flag, uint64_t timeout_ms) {
     uint64_t start = monotonic_ms();
     while (!(*done_flag)) {
+        int prc;
         if (monotonic_ms() - start >= timeout_ms) {
             return false;
         }
         if (pa_mainloop_prepare(ml, 20000) < 0) {
             return false;
         }
-        if (pa_mainloop_poll(ml) < 0) {
+        prc = pa_mainloop_poll(ml);
+        if (prc < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
             return false;
         }
         if (pa_mainloop_dispatch(ml) < 0) {
@@ -58,6 +64,13 @@ static void on_sink_info(pa_context *c, const pa_sink_info *i, int eol, void *us
     }
     if (eol < 0 || !i) {
         q->failed = true;
+        q->done = true;
+        return;
+    }
+    /* Never report an output loopback monitor source as an operational microphone. */
+    if (i->monitor_of_sink != PA_INVALID_INDEX ||
+        (i->name && strstr(i->name, ".monitor") != NULL)) {
+        q->result.available = false;
         q->done = true;
         return;
     }
@@ -81,14 +94,10 @@ static void on_sink_info(pa_context *c, const pa_sink_info *i, int eol, void *us
 
 static void on_server_info(pa_context *c, const pa_server_info *i, void *userdata) {
     audio_query_ctx_t *q = (audio_query_ctx_t *)userdata;
-    const char *sink;
+    const char *sink = (i && i->default_sink_name && i->default_sink_name[0] != '\0')
+        ? i->default_sink_name
+        : "@DEFAULT_SINK@";
     pa_operation *op;
-    if (!i || !i->default_sink_name) {
-        q->failed = true;
-        q->done = true;
-        return;
-    }
-    sink = i->default_sink_name;
     snprintf(q->default_sink, sizeof(q->default_sink), "%s", sink);
     op = pa_context_get_sink_info_by_name(c, sink, on_sink_info, q);
     if (!op) {
@@ -215,13 +224,13 @@ giri_sys_status_t giri_sys_query_audio(giri_sys_audio_t *out) {
         return GIRI_SYS_ERR_UNAVAILABLE;
     }
     pa_context_set_state_callback(ctx, on_query_ctx_state, &q);
-    if (pa_context_connect(ctx, NULL, PA_CONTEXT_NOAUTOSPAWN | PA_CONTEXT_NOFAIL, NULL) < 0) {
+    if (pa_context_connect(ctx, NULL, PA_CONTEXT_NOAUTOSPAWN, NULL) < 0) {
         pa_context_unref(ctx);
         pa_mainloop_free(ml);
         return GIRI_SYS_ERR_UNAVAILABLE;
     }
 
-    if (!run_pulse_loop(ml, &q.done, 400ULL)) {
+    if (!run_pulse_loop(ml, &q.done, 1500ULL)) {
         pa_context_disconnect(ctx);
         pa_context_unref(ctx);
         pa_mainloop_free(ml);
@@ -267,13 +276,13 @@ static giri_sys_status_t execute_audio_op(bool is_volume_set, uint32_t pct, bool
         return GIRI_SYS_ERR_UNAVAILABLE;
     }
     pa_context_set_state_callback(ctx, on_op_ctx_state, &op_ctx);
-    if (pa_context_connect(ctx, NULL, PA_CONTEXT_NOAUTOSPAWN | PA_CONTEXT_NOFAIL, NULL) < 0) {
+    if (pa_context_connect(ctx, NULL, PA_CONTEXT_NOAUTOSPAWN, NULL) < 0) {
         pa_context_unref(ctx);
         pa_mainloop_free(ml);
         return GIRI_SYS_ERR_UNAVAILABLE;
     }
 
-    if (!run_pulse_loop(ml, &op_ctx.done, 400ULL)) {
+    if (!run_pulse_loop(ml, &op_ctx.done, 1500ULL)) {
         pa_context_disconnect(ctx);
         pa_context_unref(ctx);
         pa_mainloop_free(ml);
@@ -298,4 +307,231 @@ giri_sys_status_t giri_sys_set_audio_volume(uint32_t level_pct) {
 
 giri_sys_status_t giri_sys_set_audio_mute(bool muted) {
     return execute_audio_op(false, 0U, muted);
+}
+
+#ifdef GIRI_HAVE_PULSE
+typedef struct mic_query_ctx {
+    bool done;
+    bool failed;
+    char default_source[128];
+    giri_sys_mic_t result;
+} mic_query_ctx_t;
+
+typedef struct mic_mute_ctx {
+    bool done;
+    bool failed;
+    bool target_mute;
+    char default_source[128];
+} mic_mute_ctx_t;
+
+static void on_source_info(pa_context *c, const pa_source_info *i, int eol, void *userdata) {
+    mic_query_ctx_t *q = (mic_query_ctx_t *)userdata;
+    (void)c;
+    if (eol > 0) {
+        q->done = true;
+        return;
+    }
+    if (eol < 0 || !i) {
+        q->failed = true;
+        q->done = true;
+        return;
+    }
+    /* Never report an output loopback monitor source as an operational microphone. */
+    if (i->monitor_of_sink != PA_INVALID_INDEX ||
+        (i->name && strstr(i->name, ".monitor") != NULL)) {
+        q->result.available = false;
+        q->done = true;
+        return;
+    }
+    {
+        pa_volume_t avg = pa_cvolume_avg(&i->volume);
+        double pct = ((double)avg / (double)PA_VOLUME_NORM) * 100.0;
+        if (pct < 0.0) {
+            pct = 0.0;
+        }
+        if (pct > 150.0) {
+            pct = 150.0;
+        }
+        q->result.available = true;
+        q->result.volume_pct = (uint32_t)(pct + 0.5);
+        q->result.muted = (i->mute != 0);
+        snprintf(q->result.source_name, sizeof(q->result.source_name), "%s",
+                 i->description ? i->description : (i->name ? i->name : "Default Mic"));
+        q->done = true;
+    }
+}
+
+static void on_mic_server_info(pa_context *c, const pa_server_info *i, void *userdata) {
+    mic_query_ctx_t *q = (mic_query_ctx_t *)userdata;
+    const char *src = (i && i->default_source_name && i->default_source_name[0] != '\0')
+        ? i->default_source_name
+        : "@DEFAULT_SOURCE@";
+    pa_operation *op;
+    if (strstr(src, ".monitor") != NULL) {
+        q->failed = true;
+        q->done = true;
+        return;
+    }
+    snprintf(q->default_source, sizeof(q->default_source), "%s", src);
+    op = pa_context_get_source_info_by_name(c, src, on_source_info, q);
+    if (!op) {
+        q->failed = true;
+        q->done = true;
+        return;
+    }
+    pa_operation_unref(op);
+}
+
+static void on_mic_query_state(pa_context *c, void *userdata) {
+    mic_query_ctx_t *q = (mic_query_ctx_t *)userdata;
+    pa_context_state_t st = pa_context_get_state(c);
+    if (st == PA_CONTEXT_READY) {
+        pa_operation *op = pa_context_get_server_info(c, on_mic_server_info, q);
+        if (!op) {
+            q->failed = true;
+            q->done = true;
+        } else {
+            pa_operation_unref(op);
+        }
+    } else if (st == PA_CONTEXT_FAILED || st == PA_CONTEXT_TERMINATED) {
+        q->failed = true;
+        q->done = true;
+    }
+}
+
+static void on_mic_mute_success(pa_context *c, int success, void *userdata) {
+    mic_mute_ctx_t *m = (mic_mute_ctx_t *)userdata;
+    (void)c;
+    m->failed = (success == 0);
+    m->done = true;
+}
+
+static void on_mic_mute_server_info(pa_context *c, const pa_server_info *i, void *userdata) {
+    mic_mute_ctx_t *m = (mic_mute_ctx_t *)userdata;
+    const char *src = (i && i->default_source_name && i->default_source_name[0] != '\0')
+        ? i->default_source_name
+        : "@DEFAULT_SOURCE@";
+    pa_operation *op;
+    if (strstr(src, ".monitor") != NULL) {
+        m->failed = true;
+        m->done = true;
+        return;
+    }
+    snprintf(m->default_source, sizeof(m->default_source), "%s", src);
+    op = pa_context_set_source_mute_by_name(c, src, m->target_mute ? 1 : 0, on_mic_mute_success, m);
+    if (!op) {
+        m->failed = true;
+        m->done = true;
+        return;
+    }
+    pa_operation_unref(op);
+}
+
+static void on_mic_mute_state(pa_context *c, void *userdata) {
+    mic_mute_ctx_t *m = (mic_mute_ctx_t *)userdata;
+    pa_context_state_t st = pa_context_get_state(c);
+    if (st == PA_CONTEXT_READY) {
+        pa_operation *op = pa_context_get_server_info(c, on_mic_mute_server_info, m);
+        if (!op) {
+            m->failed = true;
+            m->done = true;
+        } else {
+            pa_operation_unref(op);
+        }
+    } else if (st == PA_CONTEXT_FAILED || st == PA_CONTEXT_TERMINATED) {
+        m->failed = true;
+        m->done = true;
+    }
+}
+#endif
+
+giri_sys_status_t giri_sys_query_mic(giri_sys_mic_t *out) {
+#ifdef GIRI_HAVE_PULSE
+    pa_mainloop *ml;
+    pa_context *ctx;
+    mic_query_ctx_t q;
+
+    if (!out) {
+        return GIRI_SYS_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    memset(&q, 0, sizeof(q));
+
+    ml = pa_mainloop_new();
+    if (!ml) {
+        return GIRI_SYS_ERR_UNAVAILABLE;
+    }
+    ctx = pa_context_new(pa_mainloop_get_api(ml), "girisys-mic");
+    if (!ctx) {
+        pa_mainloop_free(ml);
+        return GIRI_SYS_ERR_UNAVAILABLE;
+    }
+    pa_context_set_state_callback(ctx, on_mic_query_state, &q);
+    if (pa_context_connect(ctx, NULL, PA_CONTEXT_NOAUTOSPAWN, NULL) < 0) {
+        pa_context_unref(ctx);
+        pa_mainloop_free(ml);
+        return GIRI_SYS_ERR_UNAVAILABLE;
+    }
+    if (!run_pulse_loop(ml, &q.done, 1500ULL)) {
+        pa_context_disconnect(ctx);
+        pa_context_unref(ctx);
+        pa_mainloop_free(ml);
+        return GIRI_SYS_ERR_TIMEOUT;
+    }
+    pa_context_disconnect(ctx);
+    pa_context_unref(ctx);
+    pa_mainloop_free(ml);
+
+    if (q.failed || !q.result.available) {
+        return GIRI_SYS_ERR_UNAVAILABLE;
+    }
+    *out = q.result;
+    return GIRI_SYS_OK;
+#else
+    if (!out) {
+        return GIRI_SYS_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    return GIRI_SYS_ERR_UNAVAILABLE;
+#endif
+}
+
+giri_sys_status_t giri_sys_set_mic_mute(bool muted) {
+#ifdef GIRI_HAVE_PULSE
+    pa_mainloop *ml;
+    pa_context *ctx;
+    mic_mute_ctx_t m;
+
+    memset(&m, 0, sizeof(m));
+    m.target_mute = muted;
+
+    ml = pa_mainloop_new();
+    if (!ml) {
+        return GIRI_SYS_ERR_UNAVAILABLE;
+    }
+    ctx = pa_context_new(pa_mainloop_get_api(ml), "girisys-mic-ctrl");
+    if (!ctx) {
+        pa_mainloop_free(ml);
+        return GIRI_SYS_ERR_UNAVAILABLE;
+    }
+    pa_context_set_state_callback(ctx, on_mic_mute_state, &m);
+    if (pa_context_connect(ctx, NULL, PA_CONTEXT_NOAUTOSPAWN, NULL) < 0) {
+        pa_context_unref(ctx);
+        pa_mainloop_free(ml);
+        return GIRI_SYS_ERR_UNAVAILABLE;
+    }
+    if (!run_pulse_loop(ml, &m.done, 1500ULL)) {
+        pa_context_disconnect(ctx);
+        pa_context_unref(ctx);
+        pa_mainloop_free(ml);
+        return GIRI_SYS_ERR_TIMEOUT;
+    }
+    pa_context_disconnect(ctx);
+    pa_context_unref(ctx);
+    pa_mainloop_free(ml);
+    return m.failed ? GIRI_SYS_ERR_UNAVAILABLE : GIRI_SYS_OK;
+#else
+    (void)muted;
+    return GIRI_SYS_ERR_UNAVAILABLE;
+#endif
 }

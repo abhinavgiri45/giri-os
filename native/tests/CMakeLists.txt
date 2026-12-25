@@ -80,6 +80,20 @@ target_link_libraries(giri_test_giri_m1_3
 giri_configure_cxx_target(giri_test_giri_m1_3)
 add_test(NAME giri_test_giri_m1_3 COMMAND giri_test_giri_m1_3)
 
+# 2e. C++20 Topbar redesign & DriverCatalogModel unit tests
+add_executable(giri_test_giri_topbar_drivers
+    test_giri_topbar_drivers.cpp
+)
+target_link_libraries(giri_test_giri_topbar_drivers
+    PRIVATE
+        GiriOS::shell_core
+        GiriOS::girisys
+        GTest::gtest
+        GTest::gtest_main
+)
+giri_configure_cxx_target(giri_test_giri_topbar_drivers)
+add_test(NAME giri_test_giri_topbar_drivers COMMAND giri_test_giri_topbar_drivers)
+
 # 3. C++20 GiriGlassKit tests (only when Qt6 target exists)
 if(TARGET GiriOS::giriglass)
     add_executable(giri_test_giriglass

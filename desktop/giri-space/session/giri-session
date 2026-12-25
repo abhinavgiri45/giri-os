@@ -63,7 +63,11 @@ cleanup_session_daemons() {
     for pid in "$XSSLOCK_PID" "$NM_PID" "$POLKIT_PID" "$DUNST_PID" "$PICOM_PID" "$OB_PID"; do
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
             kill "$pid" 2>/dev/null || true
-            wait "$pid" 2>/dev/null || true
+            _w=0
+            while [ "$_w" -lt 20 ] && kill -0 "$pid" 2>/dev/null; do
+                sleep 0.1
+                _w=$((_w + 1))
+            done
         fi
     done
 }
@@ -196,7 +200,11 @@ start_idle_locker() {
 }
 
 log_session() {
-    printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1" >> "$SESSION_LOG"
+    msg="$1"
+    printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$msg" >> "$SESSION_LOG"
+    if [ -w /dev/ttyS0 ]; then
+        printf '[giri-session] %s\n' "$msg" >> /dev/ttyS0 2>/dev/null || true
+    fi
 }
 
 resolve_picom_conf() {

@@ -73,6 +73,7 @@ typedef enum giri_sys_net_type {
 typedef struct giri_sys_network {
     bool available;
     bool connected;
+    bool connecting;
     giri_sys_net_type_t type;
     char ssid[128];
     char ip_addr[64];
@@ -100,6 +101,27 @@ typedef struct giri_sys_audio {
     bool muted;
     char sink_name[128];
 } giri_sys_audio_t;
+
+typedef struct giri_sys_mic {
+    bool available;
+    uint32_t volume_pct;
+    bool muted;
+    char source_name[128];
+} giri_sys_mic_t;
+
+typedef struct giri_sys_webcam {
+    bool available;
+    uint32_t device_count;
+    char primary_name[128];
+    char primary_node[32];
+} giri_sys_webcam_t;
+
+typedef struct giri_sys_recording {
+    bool active;
+    uint32_t pid;
+    char app_name[64];
+    char started_at[64];
+} giri_sys_recording_t;
 
 typedef struct giri_sys_display_state {
     bool x11_available;
@@ -145,6 +167,22 @@ GIRI_SYS_API giri_sys_status_t giri_sys_query_power_caps(giri_sys_power_caps_t *
 GIRI_SYS_API giri_sys_status_t giri_sys_query_audio(giri_sys_audio_t *out);
 GIRI_SYS_API giri_sys_status_t giri_sys_set_audio_volume(uint32_t level_pct);
 GIRI_SYS_API giri_sys_status_t giri_sys_set_audio_mute(bool muted);
+
+/* Query/toggle default microphone source via libpulse/PipeWire. */
+GIRI_SYS_API giri_sys_status_t giri_sys_query_mic(giri_sys_mic_t *out);
+GIRI_SYS_API giri_sys_status_t giri_sys_set_mic_mute(bool muted);
+
+/* Read-only V4L2 webcam enumeration via /sys/class/video4linux/video* (never opens /dev/video*). */
+GIRI_SYS_API giri_sys_status_t giri_sys_query_webcam(
+    const giri_sys_options_t *opts,
+    giri_sys_webcam_t *out
+);
+
+/* Query explicit user-initiated recording state file ($XDG_RUNTIME_DIR/giri-recording.state). */
+GIRI_SYS_API giri_sys_status_t giri_sys_query_recording_state(
+    const char *state_file_override,
+    giri_sys_recording_t *out
+);
 
 /* Query X11 EWMH compositor/workspace/active-window state and XRandR primary output. */
 GIRI_SYS_API giri_sys_status_t giri_sys_query_display_state(giri_sys_display_state_t *out);

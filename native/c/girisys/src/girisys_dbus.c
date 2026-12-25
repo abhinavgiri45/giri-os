@@ -80,7 +80,13 @@ giri_sys_status_t giri_sys_query_network(giri_sys_network_t *out) {
     }
 
     out->available = true;
-    /* NM_STATE_CONNECTED_LOCAL(50), SITE(60), GLOBAL(70) */
+    /* NM_STATE_CONNECTING(40), CONNECTED_LOCAL(50), SITE(60), GLOBAL(70) */
+    if (nm_state == 40U) {
+        out->connecting = true;
+        sd_bus_error_free(&err);
+        sd_bus_unref(bus);
+        return GIRI_SYS_OK;
+    }
     if (nm_state < 50U) {
         sd_bus_error_free(&err);
         sd_bus_unref(bus);

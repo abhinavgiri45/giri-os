@@ -7,6 +7,8 @@ add_library(giri_shell_core STATIC
     src/QuickSearchModel.cpp
     src/NightLightModel.cpp
     src/FileOpsModel.cpp
+    src/TopbarModel.cpp
+    src/DriverCatalogModel.cpp
 )
 
 add_library(GiriOS::shell_core ALIAS giri_shell_core)

@@ -46,13 +46,13 @@ struct HelloSlide {
 };
 
 constexpr HelloSlide kSlides[] = {
-    {"Hello", "Giri OS 0.1 Beta"},
+    {"Hello", "Giri OS 0.1 Genesis"},
     {"नमस्ते", "आपका स्वागत है"},
-    {"Bonjour", "Un système. Possibilités infinies."},
-    {"Hola", "Un sistema. Infinitas posibilidades."},
-    {"Hallo", "Ein System. Unendliche Möglichkeiten."},
+    {"Bonjour", "Bienvenue sur Giri OS"},
+    {"Hola", "Bienvenido a Giri OS"},
+    {"Hallo", "Willkommen bei Giri OS"},
     {"வணக்கம்", "கிரி ஓஎஸ் வரவேற்கிறது"},
-    {"Welcome to Giri OS", "One System. Infinite Possibilities."}
+    {"Welcome to Giri OS", "Giri OS 0.1 Genesis"}
 };
 constexpr std::size_t kSlideCount = sizeof(kSlides) / sizeof(kSlides[0]);
 
