@@ -1213,9 +1213,19 @@ public:
         m_topbar.resize(w, kTopbarHeight);
         refreshClock();
         layoutTopbarZones();
+        const int leftReq = m_tbLeft->sizeHint().width();
+        const int centerReq = m_tbCenter->sizeHint().width();
+        const int rightReq = m_tbRight->sizeHint().width();
+        const auto lay = giri::shell::TopbarModel::computeThreeZoneGeometry(w, leftReq, centerReq, rightReq, 12, 8);
         const int expectedCenterX = (w - m_tbCenter->width()) / 2;
         if (m_tbCenter->x() != expectedCenterX) {
             std::cerr << "FAIL: center mismatch w=" << w << " got=" << m_tbCenter->x() << " exp=" << expectedCenterX << "\n";
+            return false;
+        }
+        if (lay.leftClipped || lay.rightClipped) {
+            std::cerr << "FAIL: zone clipped w=" << w
+                      << " leftReq=" << leftReq << " leftAvail=" << lay.left.width
+                      << " rightReq=" << rightReq << " rightAvail=" << lay.right.width << "\n";
             return false;
         }
         if (m_tbLeft->x() + m_tbLeft->width() > m_tbCenter->x() ||
@@ -1436,7 +1446,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         const QString topbarCss = QStringLiteral(
             "QWidget#TopBarRoot { background-color: %1; color: %3; border-bottom: 1px solid %2; }"
             "QLabel { background-color: transparent; border: none; color: %3; }"
-            "QPushButton { background-color: %4; color: %3; border: 1px solid %5; border-radius: 8px; padding: 4px 9px; font-weight: 600; font-size: 11px; }"
+            "QPushButton { background-color: %4; color: %3; border: 1px solid %5; border-radius: 8px; padding: 4px 7px; font-weight: 600; font-size: 11px; }"
             "QPushButton:hover { background-color: %6; border-color: %7; }"
         ).arg(barBg, barBorder, fg, btnBg, btnBd, btnHover, acc);
         m_topbar.setStyleSheet(QString());
@@ -1447,7 +1457,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         }
         for (QPushButton* tbBtn : m_topbar.findChildren<QPushButton*>()) {
             tbBtn->setStyleSheet(QStringLiteral(
-                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 9px; font-weight: 600; font-size: 11px; }"
+                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 7px; font-weight: 600; font-size: 11px; }"
                 "QPushButton:hover { background-color: %4; border-color: %5; }"
             ).arg(btnBg, fg, btnBd, btnHover, acc));
             tbBtn->update();
@@ -1472,14 +1482,14 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         if (m_qsBtn) {
             m_qsBtn->setIcon(themedTopbarIcon(QStringLiteral("controls.png"), QStringLiteral("controls"), light));
             m_qsBtn->setStyleSheet(QStringLiteral(
-                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 9px; font-weight: 600; font-size: 11px; }"
+                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 7px; font-weight: 600; font-size: 11px; }"
                 "QPushButton:hover { background-color: %4; border-color: %5; }")
                 .arg(btnBg, light ? QStringLiteral("#0369a1") : acc, btnBd, btnHover, acc));
         }
         if (m_pwrBtn) {
             m_pwrBtn->setIcon(themedTopbarIcon(QStringLiteral("power.png"), QStringLiteral("power"), light));
             m_pwrBtn->setStyleSheet(QStringLiteral(
-                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 9px; font-weight: 600; font-size: 11px; }"
+                "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 4px 7px; font-weight: 600; font-size: 11px; }"
                 "QPushButton:hover { background-color: %1; border-color: %2; }")
                 .arg(pwrBg, pwrFg, pwrBd));
         }
@@ -1707,27 +1717,33 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         const int barW = m_topbar.width();
         const int barH = kTopbarHeight;
         if (m_telemetryLabel) {
-            m_telemetryLabel->setVisible(barW >= 1280);
+            m_telemetryLabel->setVisible(barW >= 1440);
         }
         if (m_netLabel) {
-            m_netLabel->setVisible(barW >= 1024);
+            m_netLabel->setVisible(barW >= 1152);
+        }
+        if (m_audioBtn) {
+            m_audioBtn->setText(barW >= 1024 ? m_lastAudioText : QString());
         }
         if (m_bellBtn) {
-            m_bellBtn->setText(barW >= 1400 ? QStringLiteral("Alerts") : QString());
+            m_bellBtn->setText(barW >= 1600 ? QStringLiteral("Alerts") : QString());
         }
         if (m_qsBtn) {
-            m_qsBtn->setText(barW >= 1400 ? QStringLiteral("Controls") : QString());
+            m_qsBtn->setText(barW >= 1600 ? QStringLiteral("Controls") : QString());
         }
         if (m_pwrBtn) {
-            m_pwrBtn->setText(barW >= 1400 ? QStringLiteral("Power") : QString());
+            m_pwrBtn->setText(barW >= 1600 ? QStringLiteral("Power") : QString());
         }
         if (m_tbPinsWrap) {
             m_tbPinsWrap->setVisible(barW >= 960);
         }
+        if (m_tbRightLayout) {
+            m_tbRightLayout->setSpacing(barW < 960 ? 2 : 5);
+        }
 
-        if (m_tbLeftLayout) m_tbLeftLayout->activate();
-        if (m_tbCenterLayout) m_tbCenterLayout->activate();
-        if (m_tbRightLayout) m_tbRightLayout->activate();
+        if (m_tbLeftLayout) { m_tbLeftLayout->invalidate(); m_tbLeftLayout->activate(); }
+        if (m_tbCenterLayout) { m_tbCenterLayout->invalidate(); m_tbCenterLayout->activate(); }
+        if (m_tbRightLayout) { m_tbRightLayout->invalidate(); m_tbRightLayout->activate(); }
 
         const int leftReq = m_tbLeft->sizeHint().width();
         const int centerReq = m_tbCenter->sizeHint().width();
@@ -2858,7 +2874,8 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
             }
         }
         if (s.audOk && s.aud.available) {
-            m_audioBtn->setText(s.aud.muted ? QStringLiteral("Muted") : QStringLiteral("%1%").arg(s.aud.volume_pct));
+            m_lastAudioText = s.aud.muted ? QStringLiteral("Muted") : QStringLiteral("%1%").arg(s.aud.volume_pct);
+            m_audioBtn->setText(m_topbar.width() >= 1024 ? m_lastAudioText : QString());
             const QString icName = s.aud.muted ? QStringLiteral("vol-muted.png") :
                                    (s.aud.volume_pct <= 40U ? QStringLiteral("vol-low.png") : QStringLiteral("vol-high.png"));
             const QString kind = s.aud.muted ? QStringLiteral("vol-muted") :
@@ -2866,7 +2883,8 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
             m_audioBtn->setIcon(themedTopbarIcon(icName, kind, light));
             m_audioBtn->setToolTip(s.aud.muted ? QStringLiteral("Audio: Muted (Click to unmute)") : QStringLiteral("Audio: %1% (Click to mute)").arg(s.aud.volume_pct));
         } else {
-            m_audioBtn->setText(QStringLiteral("Vol N/A"));
+            m_lastAudioText = QStringLiteral("Vol N/A");
+            m_audioBtn->setText(m_topbar.width() >= 1024 ? m_lastAudioText : QString());
             m_audioBtn->setIcon(themedTopbarIcon(QStringLiteral("vol-na.png"), QStringLiteral("vol-na"), light));
             m_audioBtn->setToolTip(QStringLiteral("Audio: Unavailable"));
         }
@@ -3078,6 +3096,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
     QLabel* m_netIconLabel{nullptr};
     QLabel* m_netLabel{nullptr};
     QPushButton* m_audioBtn{nullptr};
+    QString m_lastAudioText{QStringLiteral("Vol N/A")};
     QPushButton* m_bellBtn{nullptr};
     QPushButton* m_qsBtn{nullptr};
     QPushButton* m_pwrBtn{nullptr};

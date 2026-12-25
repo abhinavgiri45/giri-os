@@ -472,6 +472,14 @@ private:
             "QListWidget#Card::item { color: %5; padding: 6px 10px; border-radius: 7px; }"
             "QListWidget#Card::item:hover { background: rgba(56,189,248,26); }"
             "QListWidget#Card::item:selected { background: rgba(37,99,235,220); color: #FFFFFF; }"
+            "QTreeWidget#Card { background: %3; color: %5; border: 1px solid %7; border-radius: 12px; outline: 0; alternate-background-color: %4; }"
+            "QTreeWidget#Card::item { color: %5; background: %3; padding: 4px 6px; border-bottom: 1px solid rgba(148,163,184,26); }"
+            "QTreeWidget#Card::item:hover { background: rgba(56,189,248,26); color: %5; }"
+            "QTreeWidget#Card::item:selected { background: rgba(37,99,235,220); color: #FFFFFF; }"
+            "QTreeWidget#Card::branch { background: %3; }"
+            "QHeaderView { background: %2; border: none; }"
+            "QHeaderView::section { background: %2; color: %5; border: none; border-bottom: 1px solid %7; border-right: 1px solid rgba(148,163,184,28); padding: 5px 7px; font-weight: 600; font-size: 11px; }"
+            "QAbstractScrollArea::corner { background: %2; }"
             "QLineEdit, QComboBox, QSpinBox { background: %4; color: %5; border: 1px solid %7; border-radius: 9px; padding: 6px 12px; min-height: 20px; }"
             "QComboBox, QSpinBox { min-width: 180px; }"
             "QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: #38BDF8; }"
@@ -491,6 +499,9 @@ private:
             "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }"
             "QScrollBar::handle:vertical { background: rgba(148,163,184,85); border-radius: 4px; min-height: 24px; }"
             "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+            "QScrollBar:horizontal { background: transparent; height: 8px; margin: 2px; }"
+            "QScrollBar::handle:horizontal { background: rgba(148,163,184,85); border-radius: 4px; min-width: 24px; }"
+            "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }"
         ).arg(bg, side, card, field, fg, muted, border));
     }
 
@@ -1292,21 +1303,27 @@ private:
                            "Existing working drivers are always preserved. No shell commands are executed from this page."),
             summaryForm));
 
+        summaryForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         m_driverMicLbl = new QLabel(QStringLiteral("Probing microphone..."));
+        m_driverMicLbl->setWordWrap(true);
         auto* micBtn = new QPushButton(QStringLiteral("Toggle Mic Mute"));
         micBtn->setMinimumHeight(30);
+        micBtn->setStyleSheet(QStringLiteral("padding: 5px 11px;"));
+        micBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         connect(micBtn, &QPushButton::clicked, this, [this]() {
             giri_sys_mic_t mic{};
             if (giri_sys_query_mic(&mic) == GIRI_SYS_OK && mic.available) {
                 (void)giri_sys_set_mic_mute(!mic.muted);
                 populateDriversTree();
             } else {
-                m_driverMicLbl->setText(QStringLiteral("Microphone unavailable (PipeWire/PulseAudio source not found)."));
+                m_driverMicLbl->setText(QStringLiteral("Microphone unavailable (no PipeWire/PulseAudio source)."));
             }
         });
-        auto* micRow = new QHBoxLayout;
-        micRow->addWidget(m_driverMicLbl, 1);
-        micRow->addWidget(micBtn);
+        auto* micRow = new QVBoxLayout;
+        micRow->setContentsMargins(0, 0, 0, 0);
+        micRow->setSpacing(6);
+        micRow->addWidget(m_driverMicLbl);
+        micRow->addWidget(micBtn, 0, Qt::AlignLeft);
         auto* micWrap = new QWidget;
         micWrap->setLayout(micRow);
         summaryForm->addRow(QStringLiteral("Microphone:"), micWrap);
@@ -1317,26 +1334,34 @@ private:
         m_driversTree->setHeaderLabels({
             QStringLiteral("Category"),
             QStringLiteral("Device"),
-            QStringLiteral("Active Driver"),
+            QStringLiteral("Driver"),
             QStringLiteral("Status"),
-            QStringLiteral("Recommended Package / Notes")
+            QStringLiteral("Package / Notes")
         });
         m_driversTree->setRootIsDecorated(false);
         m_driversTree->setAlternatingRowColors(false);
-        m_driversTree->setMinimumHeight(290);
-        m_driversTree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-        m_driversTree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
-        m_driversTree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-        m_driversTree->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
-        m_driversTree->header()->setSectionResizeMode(4, QHeaderView::Stretch);
+        m_driversTree->setUniformRowHeights(true);
+        m_driversTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        m_driversTree->setMinimumWidth(0);
+        m_driversTree->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+        m_driversTree->setMinimumHeight(200);
+        m_driversTree->header()->setStretchLastSection(true);
+        m_driversTree->header()->setSectionResizeMode(QHeaderView::Interactive);
+        m_driversTree->setColumnWidth(0, 84);
+        m_driversTree->setColumnWidth(1, 140);
+        m_driversTree->setColumnWidth(2, 78);
+        m_driversTree->setColumnWidth(3, 98);
+        m_driversTree->setColumnWidth(4, 160);
         body->addWidget(m_driversTree, 1);
 
         auto* actRow = new QHBoxLayout;
         auto* refreshBtn = new QPushButton(QStringLiteral("Refresh Hardware Scan"));
-        refreshBtn->setMinimumHeight(32);
+        refreshBtn->setMinimumHeight(30);
+        refreshBtn->setStyleSheet(QStringLiteral("padding: 5px 11px;"));
         connect(refreshBtn, &QPushButton::clicked, this, [this]() { populateDriversTree(); });
         auto* validateBtn = new QPushButton(QStringLiteral("Validate Selected Package Safety"));
-        validateBtn->setMinimumHeight(32);
+        validateBtn->setMinimumHeight(30);
+        validateBtn->setStyleSheet(QStringLiteral("padding: 5px 11px;"));
         connect(validateBtn, &QPushButton::clicked, this, [this]() {
             if (!m_driversTree || !m_driverSafetyLbl) return;
             QTreeWidgetItem* item = m_driversTree->currentItem();
@@ -1387,7 +1412,9 @@ private:
                 ? QString()
                 : (QStringLiteral("[") + QString::fromStdString(r.recommendedPackage) + QStringLiteral("] "));
             item->setText(4, pkgPrefix + QString::fromStdString(r.notes));
-            item->setToolTip(4, item->text(4));
+            for (int col = 0; col < 5; ++col) {
+                item->setToolTip(col, item->text(col));
+            }
             item->setData(0, Qt::UserRole, static_cast<unsigned int>(rawVendor));
             item->setData(0, Qt::UserRole + 1, QString::fromStdString(r.recommendedPackage));
         };
