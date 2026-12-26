@@ -606,6 +606,8 @@ private:
             "QPushButton#Primary { background: #2563EB; border-color: #38BDF8; color: #FFFFFF; }"
             "QLabel { color: %5; background: transparent; border: none; }"
             "QLabel#Muted { color: %6; font-size: 11px; }"
+            "QMessageBox, QInputDialog, QDialog { background: %2; color: %5; }"
+            "QMessageBox QLabel, QInputDialog QLabel, QDialog QLabel { color: %5; }"
             "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }"
             "QScrollBar::handle:vertical { background: rgba(148,163,184,85); border-radius: 4px; min-height: 24px; }"
             "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
