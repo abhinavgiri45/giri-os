@@ -1437,8 +1437,16 @@ jobs:
           "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/17-native-space-desktop-glx.png 0 0 1920 1080 12 40.0 || NATIVE_STEP8B_OK=0
           "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/17-native-space-desktop-glx.png 738 1004 444 62 6 20.0 || NATIVE_STEP8B_OK=0
 
-          # Open native Launcher via Topbar Giri button and verify centered overlay + real keyboard search
+          # Open Topbar Giri session dropdown menu, verify render, then launch Applications (Launcher)
           xdotool mousemove 40 20 click 1
+          sleep 0.35
+          scrot -z artifacts/ci-screenshots/17b-native-space-logo-menu-glx.png
+          test -s artifacts/ci-screenshots/17b-native-space-logo-menu-glx.png
+          if ! "$TMP_CI_DIR/pngcheck/build/verify_png_visual" artifacts/ci-screenshots/17b-native-space-logo-menu-glx.png 12 40 240 170 4 10.0 artifacts/ci-screenshots/17-native-space-desktop-glx.png 10.0; then
+            echo "ERROR_NATIVE_LOGO_MENU_DIFF" >> artifacts/ci-screenshots/native-space-debug.txt
+            NATIVE_STEP8B_OK=0
+          fi
+          xdotool key Down Return
           N_LAUNCH_WID=""
           for _ in $(seq 1 25); do
             N_LAUNCH_WID="$(xdotool search --onlyvisible --name '^Giri Launcher$' 2>/dev/null | head -n1 || true)"
