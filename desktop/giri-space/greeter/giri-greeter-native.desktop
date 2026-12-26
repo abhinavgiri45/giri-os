@@ -1,0 +1,5 @@
+[Desktop Entry]
+Name=Giri OS Greeter
+Comment=Native C++20/Qt6 Multi-User Account-Card Greeter for LightDM
+Exec=/usr/bin/giri-greeter-native
+Type=Application

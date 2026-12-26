@@ -58,12 +58,21 @@ for arg in "$@"; do
     case "$arg" in
         --verify) MODE="verify" ;;
         --from-xss) MODE="from-xss" ;;
+        --switch-user) MODE="switch-user" ;;
         --help|-h)
-            printf 'Usage: giri-lock [--verify | --from-xss]\n'
+            printf 'Usage: giri-lock [--verify | --from-xss | --switch-user]\n'
             exit 0
             ;;
     esac
 done
+
+LIGHT_LOCKER_BIN="$(command -v light-locker 2>/dev/null || true)"
+LIGHT_LOCKER_CMD="$(command -v light-locker-command 2>/dev/null || true)"
+DM_TOOL_BIN="$(command -v dm-tool 2>/dev/null || true)"
+LIGHT_LOCKER_ACTIVE="false"
+if [ -n "${XDG_SEAT_PATH:-}" ] && [ -n "$LIGHT_LOCKER_CMD" ] && [ -n "$DM_TOOL_BIN" ] && pgrep -u "$UID_NUM" -x light-locker >/dev/null 2>&1; then
+    LIGHT_LOCKER_ACTIVE="true"
+fi
 
 LOCKER_BIN="${GIRI_LOCKER_BIN:-}"
 if [ -z "$LOCKER_BIN" ]; then
@@ -87,10 +96,13 @@ if [ "$MODE" = "verify" ]; then
     printf 'GIRI_LOCK_INDICATOR_DISABLED=true\n'
     printf 'GIRI_LOCK_UI_NATIVE=%s\n' "${LOCK_UI_NATIVE:-MISSING}"
     printf 'GIRI_LOCK_UI=%s\n' "${LOCK_UI:-MISSING}"
+    printf 'GIRI_LIGHT_LOCKER=%s\n' "${LIGHT_LOCKER_BIN:-MISSING}"
+    printf 'GIRI_LIGHT_LOCKER_ACTIVE=%s\n' "$LIGHT_LOCKER_ACTIVE"
+    printf 'GIRI_DM_TOOL=%s\n' "${DM_TOOL_BIN:-MISSING}"
     printf 'GIRI_XSS_LOCK=%s\n' "$(command -v xss-lock 2>/dev/null || printf 'MISSING')"
     printf 'GIRI_FLOCK=%s\n' "$(command -v flock 2>/dev/null || printf 'MISSING')"
     printf 'GIRI_DUNSTCTL=%s\n' "$(command -v dunstctl 2>/dev/null || printf 'MISSING')"
-    if [ -n "$LOCKER_BIN" ]; then
+    if [ -n "$LOCKER_BIN" ] || [ "$LIGHT_LOCKER_ACTIVE" = "true" ]; then
         printf 'GIRI_LOCK_AVAILABLE=true\n'
         exit 0
     fi
@@ -102,6 +114,26 @@ if [ -z "${DISPLAY:-}" ]; then
     log_lock "ERROR: DISPLAY is unset; refusing to report session as locked."
     printf 'ERROR: DISPLAY is unset; cannot lock X11 session.\n' >&2
     exit 2
+fi
+
+# Prefer light-locker inside a live LightDM seat so locking presents the native
+# account-card greeter (lock_hint=TRUE) with password-only unlock + Switch user.
+# Fail closed to i3lock if light-locker is absent or returns non-zero.
+if [ -z "${GIRI_LOCKER_BIN:-}" ] && [ "$LIGHT_LOCKER_ACTIVE" = "true" ]; then
+    log_lock "INFO: Engaging LightDM seat lock via light-locker-command (mode=$MODE)."
+    if "$LIGHT_LOCKER_CMD" -l >/dev/null 2>&1; then
+        if [ "$MODE" = "from-xss" ] && [ -n "${XSS_SLEEP_LOCK_FD:-}" ]; then
+            case "$XSS_SLEEP_LOCK_FD" in
+                ''|*[!0-9]*) ;;
+                *)
+                    sleep 0.3
+                    eval "exec ${XSS_SLEEP_LOCK_FD}>&-" 2>/dev/null || true
+                    ;;
+            esac
+        fi
+        exit 0
+    fi
+    log_lock "WARNING: light-locker-command -l failed; failing closed to i3lock."
 fi
 
 if [ -z "$LOCKER_BIN" ] || [ ! -x "$LOCKER_BIN" ]; then

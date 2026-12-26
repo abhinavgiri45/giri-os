@@ -9,12 +9,29 @@ set -e
 
 echo ">>> [Giri OS] Configuring System Branding & Live User Environment..."
 
-# 0. Configure Official Production APT Sources for Bookworm
+# 0. Configure Official Production APT Sources for Bookworm (deduplicate security list)
+rm -f /etc/apt/sources.list.d/bookworm-security.list
 cat << 'EOF' > /etc/apt/sources.list
 deb http://deb.debian.org/debian bookworm main contrib non-free non-free-firmware
 deb http://deb.debian.org/debian bookworm-updates main contrib non-free non-free-firmware
 deb http://security.debian.org/debian-security bookworm-security main contrib non-free non-free-firmware
 EOF
+
+# 0b. Enforce private home directories (0700) for multi-user isolation
+if [ -f /etc/login.defs ]; then
+    if grep -q '^HOME_MODE' /etc/login.defs; then
+        sed -i 's/^HOME_MODE.*/HOME_MODE\t0700/' /etc/login.defs
+    else
+        printf '\nHOME_MODE\t0700\n' >> /etc/login.defs
+    fi
+fi
+if [ -f /etc/adduser.conf ]; then
+    if grep -q '^DIR_MODE=' /etc/adduser.conf; then
+        sed -i 's/^DIR_MODE=.*/DIR_MODE=0700/' /etc/adduser.conf
+    else
+        printf '\nDIR_MODE=0700\n' >> /etc/adduser.conf
+    fi
+fi
 
 # 1. Enable 32-bit Multiarch for Wine Application Compatibility
 dpkg --add-architecture i386 || true
@@ -68,11 +85,15 @@ echo "giri ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/giri-live
 echo "user ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers.d/giri-live
 chmod 0440 /etc/sudoers.d/giri-live
 
-# 5. Configure LightDM Greeter & Default Session
+# 5. Configure LightDM Greeter & Default Session (prefer native Qt6 account-card greeter)
 mkdir -p /etc/lightdm/lightdm.conf.d/
-cat << 'EOF' > /etc/lightdm/lightdm.conf.d/01-giri-defaults.conf
+GREETER_SESSION="lightdm-gtk-greeter"
+if [ -x /usr/bin/giri-greeter-native ] && [ -f /usr/share/xgreeters/giri-greeter-native.desktop ]; then
+    GREETER_SESSION="giri-greeter-native"
+fi
+cat << EOF > /etc/lightdm/lightdm.conf.d/01-giri-defaults.conf
 [Seat:*]
-greeter-session=lightdm-gtk-greeter
+greeter-session=${GREETER_SESSION}
 user-session=giri-space-classic
 autologin-user=giri
 autologin-user-timeout=0

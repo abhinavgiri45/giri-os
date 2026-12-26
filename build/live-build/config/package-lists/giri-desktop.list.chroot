@@ -46,9 +46,12 @@ rofi
 dunst
 libnotify-bin
 
-# Session Locking & Hardware Backlight
+# Session Locking, Multi-User Accounts & Hardware Backlight
 i3lock
 xss-lock
+light-locker
+accountsservice
+psmisc
 brightnessctl
 
 # Display Manager / Greeter
@@ -77,6 +80,7 @@ libxrandr2
 libxcb1
 libpulse0
 libsystemd0
+liblightdm-gobject-1-0
 libgl1
 libvulkan1
 

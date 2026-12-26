@@ -48,6 +48,10 @@ grep -q 'usr/bin/giri-space-native' "${WORK_DIR}/deb-contents.txt"
 grep -q 'usr/bin/giri-control-native' "${WORK_DIR}/deb-contents.txt"
 grep -q 'usr/bin/giri-update-native' "${WORK_DIR}/deb-contents.txt"
 grep -q 'usr/bin/giri-update-helper' "${WORK_DIR}/deb-contents.txt"
+grep -q 'usr/bin/giri-update-refresh' "${WORK_DIR}/deb-contents.txt"
+grep -q 'usr/bin/giri-update-apply' "${WORK_DIR}/deb-contents.txt"
+grep -q 'usr/bin/giri-greeter-native' "${WORK_DIR}/deb-contents.txt"
+grep -q 'usr/share/xgreeters/giri-greeter-native.desktop' "${WORK_DIR}/deb-contents.txt"
 grep -q 'usr/share/polkit-1/actions/com.girios.updater.policy' "${WORK_DIR}/deb-contents.txt"
 
 # Sentinel user configuration must survive install, upgrade, reinstall, remove, and purge.
@@ -67,6 +71,10 @@ test -x /usr/bin/giri-control-native
 test -x /usr/bin/giri-update-native
 test -x /usr/bin/giri-update-helper
 test "$(stat -c %a /usr/bin/giri-update-helper)" = "755"
+test -x /usr/bin/giri-update-refresh
+test -x /usr/bin/giri-update-apply
+test -x /usr/bin/giri-greeter-native
+test -f /usr/share/xgreeters/giri-greeter-native.desktop
 test -f /usr/share/polkit-1/actions/com.girios.updater.policy
 test "$(stat -c %a /usr/share/polkit-1/actions/com.girios.updater.policy)" = "644"
 grep -q 'preserve-me' "${SENTINEL}"
@@ -82,6 +90,7 @@ echo "[+] Verifying installed native binaries execute (--verify)..."
 HOME="${TMP_HOME}" QT_QPA_PLATFORM=offscreen /usr/bin/giri-space-native --verify
 HOME="${TMP_HOME}" QT_QPA_PLATFORM=offscreen /usr/bin/giri-control-native --verify
 HOME="${TMP_HOME}" QT_QPA_PLATFORM=offscreen /usr/bin/giri-update-native --verify
+HOME="${TMP_HOME}" QT_QPA_PLATFORM=offscreen /usr/bin/giri-greeter-native --verify
 
 echo "[+] Testing reinstall (0.1.0-1)..."
 dpkg -i "${NEW_DEB}"

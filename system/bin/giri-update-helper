@@ -55,13 +55,23 @@ if ! flock -n 9; then
     exit 75
 fi
 
-# Respect active dpkg/apt transactions
+# Respect active dpkg/apt transactions (both POSIX fcntl open-fd locks via fuser and flock)
 if command -v fuser >/dev/null 2>&1; then
-    if fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || fuser /var/lib/apt/lists/lock >/dev/null 2>&1; then
+    if fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || \
+       fuser /var/lib/dpkg/lock >/dev/null 2>&1 || \
+       fuser /var/lib/apt/lists/lock >/dev/null 2>&1; then
         echo "ERROR: Package database is locked by another apt/dpkg process." >&2
         exit 75
     fi
 fi
+for _apt_lock in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock; do
+    if [ -e "$_apt_lock" ] && [ ! -L "$_apt_lock" ]; then
+        if ! flock -n "$_apt_lock" true 2>/dev/null; then
+            echo "ERROR: Package database lock is held: $_apt_lock" >&2
+            exit 75
+        fi
+    fi
+done
 
 # Check free disk space (>= 2048 MiB) before applying updates
 FREE_MIB="$(df -Pm / | awk 'NR==2 {print $4}')"
@@ -79,7 +89,7 @@ chmod 0600 "$LOG_FILE" 2>/dev/null || true
 set +e
 case "$ACTION" in
     refresh)
-        apt-get update
+        apt-get -o APT::Update::Error-Mode=any update
         RC=$?
         ;;
     simulate)

@@ -15,7 +15,9 @@ Build-Depends:
  libx11-dev,
  libxrandr-dev,
  libxcb1-dev,
- libvulkan-dev
+ libvulkan-dev,
+ liblightdm-gobject-dev,
+ libglib2.0-dev
 Standards-Version: 4.6.2
 Homepage: https://github.com/abhinavgiri45/giri-os
 
@@ -40,6 +42,9 @@ Recommends:
  picom,
  dunst,
  i3lock,
+ light-locker,
+ accountsservice,
+ psmisc,
  brave-browser,
  network-manager,
  policykit-1-gnome,

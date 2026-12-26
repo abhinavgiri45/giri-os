@@ -112,6 +112,13 @@ test -f /usr/share/xsessions/giri-space-classic.desktop || { echo "[-] ASSERTION
 test -x /usr/bin/giri-session || { echo "[-] ASSERTION FAILED: /usr/bin/giri-session not executable"; exit 1; }
 test -x /usr/bin/giri-lock || { echo "[-] ASSERTION FAILED: /usr/bin/giri-lock not executable"; exit 1; }
 test -f /etc/lightdm/lightdm-gtk-greeter.conf || { echo "[-] ASSERTION FAILED: /etc/lightdm/lightdm-gtk-greeter.conf missing"; exit 1; }
+if [ -x /usr/bin/giri-greeter-native ]; then
+    test -f /usr/share/xgreeters/giri-greeter-native.desktop || { echo "[-] ASSERTION FAILED: /usr/share/xgreeters/giri-greeter-native.desktop missing"; exit 1; }
+fi
+if [ -x /usr/bin/giri-update-helper ]; then
+    test -x /usr/bin/giri-update-refresh || { echo "[-] ASSERTION FAILED: /usr/bin/giri-update-refresh missing or not executable"; exit 1; }
+    test -x /usr/bin/giri-update-apply || { echo "[-] ASSERTION FAILED: /usr/bin/giri-update-apply missing or not executable"; exit 1; }
+fi
 test -f /etc/default/grub.d/90-giri-splash.cfg || { echo "[-] ASSERTION FAILED: /etc/default/grub.d/90-giri-splash.cfg missing"; exit 1; }
 grep -q 'splash' /etc/default/grub.d/90-giri-splash.cfg || { echo "[-] ASSERTION FAILED: splash missing from /etc/default/grub.d/90-giri-splash.cfg"; exit 1; }
 test -x /usr/bin/brave-browser || { echo "[-] ASSERTION FAILED: /usr/bin/brave-browser missing"; exit 1; }

@@ -556,7 +556,9 @@ class TestGiriOSCore(unittest.TestCase):
             hook_content = f.read()
         self.assertIn("user-session=giri-space-classic", hook_content)
         self.assertIn("autologin-user=giri", hook_content)
-        self.assertIn("greeter-session=lightdm-gtk-greeter", hook_content)
+        self.assertIn('GREETER_SESSION="lightdm-gtk-greeter"', hook_content)
+        self.assertIn('GREETER_SESSION="giri-greeter-native"', hook_content)
+        self.assertIn("greeter-session=${GREETER_SESSION}", hook_content)
         self.assertIn("display-setup-script=/usr/bin/giri-display-setup", hook_content)
 
         # 2. Verify all critical desktop dependencies are in package list
@@ -1073,14 +1075,24 @@ class TestGiriOSCore(unittest.TestCase):
             menu = f.read()
         self.assertIn("Web Browser (Brave)", menu)
 
-        # 7. Polkit updater policy enforces auth_admin_keep (never passwordless)
+        # 7. Polkit updater policy enforces auth_admin_keep (never passwordless) with split wrappers
         with open(os.path.join(ROOT_DIR, "system", "polkit", "com.girios.updater.policy"), "r", encoding="utf-8") as f:
             pol = f.read()
         self.assertIn("com.girios.updater.apply", pol)
         self.assertIn("auth_admin_keep", pol)
         self.assertIn("org.freedesktop.policykit.exec.path", pol)
-        self.assertIn("/usr/bin/giri-update-helper", pol)
+        self.assertIn("/usr/bin/giri-update-refresh", pol)
+        self.assertIn("/usr/bin/giri-update-apply", pol)
         self.assertNotIn("<allow_active>yes</allow_active>", pol)
+        for wrap in ("system/bin/giri-update-refresh", "system/bin/giri-update-apply"):
+            self.assertTrue(os.path.isfile(os.path.join(ROOT_DIR, wrap)), f"Missing {wrap}")
+
+        # 8. M1.7 native greeter & multi-user state machine wiring
+        self.assertTrue(os.path.isfile(os.path.join(ROOT_DIR, "native", "cpp", "giri-greeter-native", "src", "main.cpp")))
+        self.assertTrue(os.path.isfile(os.path.join(ROOT_DIR, "desktop", "giri-space", "greeter", "giri-greeter-native.desktop")))
+        with open(os.path.join(ROOT_DIR, "native", "tests", "CMakeLists.txt"), "r", encoding="utf-8") as f:
+            tcmake_mu = f.read()
+        self.assertIn("giri_test_giri_multiuser", tcmake_mu)
 
 
 if __name__ == "__main__":

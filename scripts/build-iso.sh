@@ -342,6 +342,18 @@ if [ -f "${PROJECT_ROOT}/system/bin/giri-update-helper" ]; then
     cp -f "${PROJECT_ROOT}/system/bin/giri-update-helper" "${INCLUDES_CHROOT}/usr/bin/giri-update-helper"
     chmod 0755 "${INCLUDES_CHROOT}/usr/bin/giri-update-helper"
 fi
+for upd_wrap in giri-update-refresh giri-update-apply; do
+    if [ -f "${PROJECT_ROOT}/system/bin/${upd_wrap}" ]; then
+        mkdir -p "${INCLUDES_CHROOT}/usr/bin"
+        cp -f "${PROJECT_ROOT}/system/bin/${upd_wrap}" "${INCLUDES_CHROOT}/usr/bin/${upd_wrap}"
+        chmod 0755 "${INCLUDES_CHROOT}/usr/bin/${upd_wrap}"
+    fi
+done
+if [ -f "${PROJECT_ROOT}/desktop/giri-space/greeter/giri-greeter-native.desktop" ]; then
+    mkdir -p "${INCLUDES_CHROOT}/usr/share/xgreeters"
+    cp -f "${PROJECT_ROOT}/desktop/giri-space/greeter/giri-greeter-native.desktop" "${INCLUDES_CHROOT}/usr/share/xgreeters/giri-greeter-native.desktop"
+    chmod 0644 "${INCLUDES_CHROOT}/usr/share/xgreeters/giri-greeter-native.desktop"
+fi
 
 # 4h. Copy Desktop shortcuts and user skeleton configs (Openbox, Picom, Dunst, GTK3, Theme)
 cp -f "${PROJECT_ROOT}/desktop/giri-space/shortcuts/"*.desktop "${INCLUDES_CHROOT}/etc/skel/Desktop/" || true

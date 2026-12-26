@@ -35,7 +35,7 @@ jobs:
             ca-certificates git build-essential gcc g++ cmake ninja-build pkg-config \
             libfmt-dev qt6-base-dev qt6-svg-dev libgtest-dev \
             libsystemd-dev libpulse-dev libx11-dev libxrandr-dev libxcb1-dev \
-            libvulkan-dev libgl1-mesa-dri
+            libvulkan-dev libgl1-mesa-dri liblightdm-gobject-dev libglib2.0-dev
       - name: Checkout repository
         uses: actions/checkout@v4
       - name: Build & Stage Native Artifacts (Release, Debian 12 ABI)
@@ -305,6 +305,9 @@ jobs:
             /mnt/giri_squashfs_audit/usr/share/applications/brave-browser.desktop \
             /mnt/giri_squashfs_audit/var/lib/giri/brave-provenance.txt \
             /mnt/giri_squashfs_audit/usr/bin/giri-update-helper \
+            /mnt/giri_squashfs_audit/usr/bin/giri-update-refresh \
+            /mnt/giri_squashfs_audit/usr/bin/giri-update-apply \
+            /mnt/giri_squashfs_audit/usr/share/xgreeters/giri-greeter-native.desktop \
             /mnt/giri_squashfs_audit/usr/share/polkit-1/actions/com.girios.updater.policy; do
             if [ ! -e "${req_path}" ]; then
               echo "[-] CRITICAL AUDIT FAILURE: missing ${req_path} in SquashFS!"
@@ -348,7 +351,7 @@ jobs:
           echo "[+] PASSED: All 3 live-build hooks executed, giri-genesis Plymouth configured, live user 'giri' exists, canonical /live/vmlinuz & /live/initrd.img present!"
 
           echo "[+] Verifying native C++20/Qt6 executables and Calamares security cleanup in final SquashFS..."
-          for bin in giri-space-native giri-lock-ui-native giri-control-native giri-account-switcher-native giri-firstboot-native giri-welcome-native giri-update-native giri-search-native giri-recovery-native giri-nightlight-native giri-hello-native giri-files-native giri-hw-native; do
+          for bin in giri-space-native giri-lock-ui-native giri-greeter-native giri-control-native giri-account-switcher-native giri-firstboot-native giri-welcome-native giri-update-native giri-search-native giri-recovery-native giri-nightlight-native giri-hello-native giri-files-native giri-hw-native; do
             if [ ! -x "/mnt/giri_squashfs_audit/usr/bin/${bin}" ]; then
               echo "[-] CRITICAL AUDIT FAILURE: /usr/bin/${bin} is missing or not executable in SquashFS!"
               sudo umount /mnt/giri_squashfs_audit || true

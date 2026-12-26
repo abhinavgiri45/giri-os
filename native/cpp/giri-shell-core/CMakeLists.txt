@@ -9,6 +9,7 @@ add_library(giri_shell_core STATIC
     src/FileOpsModel.cpp
     src/TopbarModel.cpp
     src/DriverCatalogModel.cpp
+    src/MultiUserStateMachine.cpp
 )
 
 add_library(GiriOS::shell_core ALIAS giri_shell_core)

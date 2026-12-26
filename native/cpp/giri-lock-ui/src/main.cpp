@@ -214,11 +214,15 @@ QImage renderLockImage(int width, int height, const QColor& accent, bool reduced
     p.setPen(QColor(100, 116, 139, 205));
     p.drawText(QRectF(g.cardX0 + 12, g.securityCaptionY, cardRect.width() - 24, 18), Qt::AlignCenter, QStringLiteral("Protected by PAM  •  i3lock"));
 
-    // Privacy footer
-    QFont footFont(QStringLiteral("Inter"), g.compact ? 9 : 11, QFont::Normal);
+    // Privacy footer (high-contrast pill readable over both light and dark wallpapers)
+    const QRectF footRect(g.cx - 140.0, g.height - (g.compact ? 36 : 44), 280.0, 26.0);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(5, 8, 17, 175));
+    p.drawRoundedRect(footRect, 13.0, 13.0);
+    QFont footFont(QStringLiteral("Inter"), g.compact ? 9 : 10, QFont::Medium);
     p.setFont(footFont);
-    p.setPen(QColor(100, 116, 139, 185));
-    p.drawText(QRectF(0, g.height - (g.compact ? 30 : 38), g.width, 24), Qt::AlignCenter, QStringLiteral("Notifications paused while locked"));
+    p.setPen(QColor(226, 232, 240, 240));
+    p.drawText(footRect, Qt::AlignCenter, QStringLiteral("Notifications paused while locked"));
 
     return canvas;
 }

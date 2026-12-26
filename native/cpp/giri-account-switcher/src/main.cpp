@@ -30,6 +30,7 @@
 #include "girishell/ConfigStore.hpp"
 #include "girishell/DockModel.hpp"
 #include "girishell/LockLayout.hpp"
+#include "girishell/MultiUserStateMachine.hpp"
 #include "girishell/PersonalizationConfig.hpp"
 
 extern "C" {
@@ -57,6 +58,23 @@ public:
         }
 
         (void)giri_accounts_discover(nullptr, &m_accounts);
+        std::vector<girishell::MultiUserAccount> muAccounts;
+        if (m_accounts.available) {
+            muAccounts.reserve(m_accounts.count);
+            for (std::size_t i = 0; i < m_accounts.count; ++i) {
+                const auto& ent = m_accounts.entries[i];
+                girishell::MultiUserAccount mu;
+                mu.username = ent.username;
+                mu.displayName = ent.display_name;
+                mu.avatarPath = ent.avatar_path;
+                mu.uid = ent.uid;
+                mu.hasActiveSession = (ent.session_count > 0U);
+                mu.sessionLocked = (ent.locked_known && ent.locked);
+                mu.accountDisabled = false;
+                muAccounts.push_back(std::move(mu));
+            }
+        }
+        m_stateMachine.setAccounts(std::move(muAccounts));
 
         auto* root = new QVBoxLayout(this);
         root->setContentsMargins(40, 28, 40, 32);
@@ -166,11 +184,12 @@ protected:
             }
             return;
         }
-        if (m_showingAccounts && m_accounts.count > 0U) {
+        if (m_showingAccounts && !m_stateMachine.accounts().empty()) {
+            const std::size_t n = m_stateMachine.accounts().size();
             if (ev->key() == Qt::Key_Left && m_selectedIdx > 0U) {
                 --m_selectedIdx;
                 renderCards();
-            } else if (ev->key() == Qt::Key_Right && m_selectedIdx + 1U < m_accounts.count) {
+            } else if (ev->key() == Qt::Key_Right && m_selectedIdx + 1U < n) {
                 ++m_selectedIdx;
                 renderCards();
             }
@@ -183,25 +202,45 @@ private:
             delete item->widget();
             delete item;
         }
-        if (!m_accounts.available || m_accounts.count == 0U) {
+        const auto& muList = m_stateMachine.accounts();
+        if (!m_accounts.available || muList.empty()) {
             auto* empty = new QLabel(QStringLiteral("No eligible local Linux accounts discovered."), m_accountsPanel);
             empty->setStyleSheet(QStringLiteral("border: none; color: #94a3b8; padding: 24px;"));
             m_cardsRow->addWidget(empty);
             m_primaryBtn->setText(QStringLiteral("Close"));
             return;
         }
-        for (std::size_t i = 0; i < m_accounts.count; ++i) {
-            const auto& ent = m_accounts.entries[i];
+        if (m_selectedIdx >= muList.size()) {
+            m_selectedIdx = 0U;
+        }
+        for (std::size_t i = 0; i < muList.size(); ++i) {
+            const auto& mu = muList[i];
+            bool isCurrent = false;
+            for (std::size_t j = 0; j < m_accounts.count; ++j) {
+                if (mu.username == m_accounts.entries[j].username) {
+                    isCurrent = m_accounts.entries[j].is_current;
+                    break;
+                }
+            }
             const bool sel = (i == m_selectedIdx);
             auto* card = new QPushButton(m_accountsPanel);
-            const QString role = ent.is_current ? QStringLiteral("Current session") :
-                                 (ent.locked_known && ent.locked) ? QStringLiteral("Locked") :
+            const QString role = isCurrent ? QStringLiteral("Current session") :
+                                 mu.sessionLocked ? QStringLiteral("Locked") :
+                                 mu.hasActiveSession ? QStringLiteral("Signed in") :
                                  QStringLiteral("Sign in");
-            card->setText(QString::fromUtf8(ent.display_name) + QStringLiteral("\n@") + QString::fromUtf8(ent.username) + QStringLiteral("\n") + role);
-            card->setMinimumSize(148, 128);
+            const QString shownName = QString::fromStdString(
+                girishell::MultiUserStateMachine::truncateDisplayName(mu.displayName));
+            const QString badge = QString::fromStdString(
+                girishell::MultiUserStateMachine::formatInitial(mu.displayName, mu.username));
+            const QString userSub = mu.disambiguateUsername
+                ? QStringLiteral("\n@") + QString::fromStdString(mu.username)
+                : QStringLiteral("");
+            card->setText(QStringLiteral("[%1]  %2%3\n%4").arg(badge, shownName, userSub, role));
+            card->setAccessibleName(QStringLiteral("%1, %2").arg(shownName, role));
+            card->setMinimumSize(172, 128);
             // Rounded-square card styling — zero circular badges
             card->setStyleSheet(QStringLiteral(
-                "QPushButton { background: %1; border: 1px solid %2; border-radius: 14px; padding: 12px; font-weight: 600; }"
+                "QPushButton { background: %1; border: 1px solid %2; border-radius: 14px; padding: 12px; font-weight: 600; text-align: left; }"
             ).arg(sel ? QStringLiteral("#19305c") : QStringLiteral("#101a30"),
                   sel ? QString::fromStdString(m_cfg.appearance().accentHex) : QStringLiteral("#1e2f52")));
             connect(card, &QPushButton::clicked, this, [this, i]() {
@@ -210,18 +249,32 @@ private:
             });
             m_cardsRow->addWidget(card);
         }
-        const auto& cur = m_accounts.entries[m_selectedIdx];
-        m_primaryBtn->setText(cur.is_current ? QStringLiteral("Lock & Authenticate (PAM)") : QStringLiteral("Switch to @%1").arg(QString::fromUtf8(cur.username)));
+        const auto& cur = muList[m_selectedIdx];
+        bool curIsCurrent = false;
+        for (std::size_t j = 0; j < m_accounts.count; ++j) {
+            if (cur.username == m_accounts.entries[j].username) {
+                curIsCurrent = m_accounts.entries[j].is_current;
+                break;
+            }
+        }
+        m_primaryBtn->setText(curIsCurrent
+            ? QStringLiteral("Lock && Authenticate (PAM)")
+            : QStringLiteral("Switch to %1").arg(QString::fromStdString(
+                girishell::MultiUserStateMachine::truncateDisplayName(cur.displayName))));
     }
 
     void activateSelected() {
-        if (!m_accounts.available || m_accounts.count == 0U) {
+        const auto& muList = m_stateMachine.accounts();
+        if (!m_accounts.available || muList.empty()) {
             close();
             return;
         }
-        const auto& ent = m_accounts.entries[m_selectedIdx];
+        if (m_selectedIdx >= muList.size()) {
+            m_selectedIdx = 0U;
+        }
+        const auto& selectedMu = muList[m_selectedIdx];
         giri_switch_plan_t plan{};
-        if (giri_accounts_build_switch_plan(&m_accounts, nullptr, 0U, ent.username, &plan) != GIRI_ACCOUNTS_OK) {
+        if (giri_accounts_build_switch_plan(&m_accounts, nullptr, 0U, selectedMu.username.c_str(), &plan) != GIRI_ACCOUNTS_OK) {
             m_statusLabel->setText(QString::fromUtf8(plan.reason));
             return;
         }
@@ -231,8 +284,11 @@ private:
             m_statusLabel->setText(QStringLiteral("Session switch blocked: giri-lock is unavailable."));
             return;
         }
+        const QStringList lockArgs = (plan.action == GIRI_SWITCH_DM_TOOL_USER)
+            ? QStringList{QStringLiteral("--switch-user")}
+            : QStringList{};
         qint64 lockPid = 0;
-        const bool lockStarted = QProcess::startDetached(lockBin, {}, QString(), &lockPid);
+        const bool lockStarted = QProcess::startDetached(lockBin, lockArgs, QString(), &lockPid);
         if (!lockStarted || lockPid <= 0) {
             m_statusLabel->setText(QStringLiteral("Session switch blocked: failed to start giri-lock."));
             return;
@@ -277,6 +333,7 @@ private:
     std::size_t m_selectedIdx{0};
     giri::shell::PersonalizationConfig m_cfg;
     giri_accounts_list_t m_accounts{};
+    girishell::MultiUserStateMachine m_stateMachine;
     QWidget* m_coverPanel{nullptr};
     QWidget* m_accountsPanel{nullptr};
     QHBoxLayout* m_cardsRow{nullptr};

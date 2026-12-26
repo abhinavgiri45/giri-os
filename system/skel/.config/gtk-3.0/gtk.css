@@ -72,9 +72,10 @@ headerbar button:active {
     color: #ffffff;
 }
 
-/* General Buttons */
+/* General Buttons (clear GTK3 linear-gradient background-image so dark fills stay readable) */
 button {
     background-color: @surface_dark;
+    background-image: none;
     border: 1px solid @border_dark;
     border-radius: 12px;
     color: @text_light;
@@ -82,9 +83,15 @@ button {
     transition: all 120ms ease;
 }
 
+button label {
+    color: inherit;
+}
+
 button:hover {
     border-color: @accent_blue;
     background-color: #121829;
+    background-image: none;
+    color: #ffffff;
 }
 
 button:focus {
@@ -93,14 +100,16 @@ button:focus {
 }
 
 button.suggested-action {
-    background: linear-gradient(135deg, @accent_blue 0%, #1d4ed8 100%);
+    background-color: @accent_blue;
+    background-image: linear-gradient(135deg, @accent_blue 0%, #1d4ed8 100%);
     border: 1px solid #3b82f6;
     color: #ffffff;
     font-weight: 500;
 }
 
 button.suggested-action:hover {
-    background: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%);
+    background-color: #1d4ed8;
+    background-image: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%);
     box-shadow: 0 0 8px rgba(37, 99, 235, 0.5);
 }
 

@@ -58,9 +58,10 @@ DUNST_PID=""
 POLKIT_PID=""
 NM_PID=""
 XSSLOCK_PID=""
+LIGHTLOCKER_PID=""
 
 cleanup_session_daemons() {
-    for pid in "$XSSLOCK_PID" "$NM_PID" "$POLKIT_PID" "$DUNST_PID" "$PICOM_PID" "$OB_PID"; do
+    for pid in "$XSSLOCK_PID" "$LIGHTLOCKER_PID" "$NM_PID" "$POLKIT_PID" "$DUNST_PID" "$PICOM_PID" "$OB_PID"; do
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
             kill "$pid" 2>/dev/null || true
             _w=0
@@ -147,7 +148,7 @@ start_polkit_agent() {
         /usr/bin/lxpolkit
     do
         if [ -x "$agent" ]; then
-            if ! pgrep -f "$(basename "$agent")" >/dev/null 2>&1; then
+            if ! pgrep -u "$(id -u)" -f "$(basename "$agent")" >/dev/null 2>&1; then
                 "$agent" >> "$SESSION_LOG" 2>&1 &
                 POLKIT_PID=$!
                 log_session "PolicyKit agent started ($agent, pid=$POLKIT_PID)."
@@ -161,7 +162,7 @@ start_polkit_agent() {
 
 start_network_applet() {
     if command -v nm-applet >/dev/null 2>&1; then
-        if ! pgrep -x nm-applet >/dev/null 2>&1; then
+        if ! pgrep -u "$(id -u)" -x nm-applet >/dev/null 2>&1; then
             nm-applet >> "$SESSION_LOG" 2>&1 &
             NM_PID=$!
             log_session "NetworkManager applet started (pid=$NM_PID)."
@@ -186,8 +187,17 @@ start_idle_locker() {
         xset s off 2>/dev/null || true
         log_session "X11 idle lock timeout disabled by user preference."
     fi
+    if [ -n "${XDG_SEAT_PATH:-}" ] && command -v light-locker >/dev/null 2>&1 && command -v dm-tool >/dev/null 2>&1; then
+        if ! pgrep -u "$(id -u)" -x light-locker >/dev/null 2>&1; then
+            light-locker --lock-on-suspend --late-locking --lock-after-screensaver=0 >> "$SESSION_LOG" 2>&1 &
+            LIGHTLOCKER_PID=$!
+            log_session "light-locker started for LightDM seat locking/switch-user (pid=$LIGHTLOCKER_PID)."
+        fi
+    else
+        log_session "INFO: light-locker inactive (outside LightDM seat or not installed); giri-lock uses i3lock fail-closed path."
+    fi
     if command -v xss-lock >/dev/null 2>&1; then
-        if ! pgrep -x xss-lock >/dev/null 2>&1; then
+        if ! pgrep -u "$(id -u)" -x xss-lock >/dev/null 2>&1; then
             xss-lock --transfer-sleep-lock -- "$lock_cmd" --from-xss >> "$SESSION_LOG" 2>&1 &
             XSSLOCK_PID=$!
             log_session "xss-lock idle/logind hook started (pid=$XSSLOCK_PID, lock=$lock_cmd)."
@@ -267,7 +277,7 @@ PY
             return "$rc"
         fi
     fi
-    pgrep -x picom >/dev/null 2>&1
+    pgrep -u "$(id -u)" -x picom >/dev/null 2>&1
 }
 
 wait_for_cm_selection() {
@@ -395,7 +405,7 @@ fi
 
 # 1. Start X11 Window Manager (Openbox) in background to manage window frames
 if command -v openbox >/dev/null 2>&1; then
-    if ! pidof openbox >/dev/null 2>&1; then
+    if ! pgrep -u "$(id -u)" -x openbox >/dev/null 2>&1; then
         if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/openbox/rc.xml" ]; then
             openbox --sm-disable --config-file "${XDG_CONFIG_HOME:-$HOME/.config}/openbox/rc.xml" &
         else
@@ -421,7 +431,7 @@ start_session_compositor
 
 # 3. Start Notification Daemon (Dunst)
 if command -v dunst >/dev/null 2>&1; then
-    if ! pidof dunst >/dev/null 2>&1; then
+    if ! pgrep -u "$(id -u)" -x dunst >/dev/null 2>&1; then
         dunst >> "$SESSION_LOG" 2>&1 &
         DUNST_PID=$!
         log_session "Notification daemon (dunst) started (pid=$DUNST_PID)."
@@ -520,7 +530,7 @@ if [ -n "$SHELL_SCRIPT" ]; then
     echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] WARNING: Giri Space crashed (exit code: $SHELL_EXIT, runtime: ${RUNTIME}s)." >> "$SESSION_LOG"
 
     # Ensure window manager is running so user has window controls
-    if ! pidof openbox >/dev/null 2>&1; then
+    if ! pgrep -u "$(id -u)" -x openbox >/dev/null 2>&1; then
         openbox --sm-disable &
     fi
 

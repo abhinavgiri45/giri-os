@@ -108,6 +108,20 @@ target_link_libraries(giri_test_giri_clock_dock
 giri_configure_cxx_target(giri_test_giri_clock_dock)
 add_test(NAME giri_test_giri_clock_dock COMMAND giri_test_giri_clock_dock)
 
+# 2g. C++20 M1.7 multi-user state machine unit tests
+add_executable(giri_test_giri_multiuser
+    test_giri_multiuser.cpp
+)
+target_link_libraries(giri_test_giri_multiuser
+    PRIVATE
+        GiriOS::shell_core
+        GiriOS::girisys
+        GTest::gtest
+        GTest::gtest_main
+)
+giri_configure_cxx_target(giri_test_giri_multiuser)
+add_test(NAME giri_test_giri_multiuser COMMAND giri_test_giri_multiuser)
+
 # 3. C++20 GiriGlassKit tests (only when Qt6 target exists)
 if(TARGET GiriOS::giriglass)
     add_executable(giri_test_giriglass

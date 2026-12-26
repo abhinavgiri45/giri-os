@@ -26,3 +26,11 @@ override_dh_auto_install:
 		install -D -m 0755 $(CURDIR)/system/bin/giri-update-helper \
 			$(CURDIR)/debian/giri-os-native/usr/bin/giri-update-helper; \
 	fi
+	if [ -f $(CURDIR)/system/bin/giri-update-refresh ]; then \
+		install -D -m 0755 $(CURDIR)/system/bin/giri-update-refresh \
+			$(CURDIR)/debian/giri-os-native/usr/bin/giri-update-refresh; \
+	fi
+	if [ -f $(CURDIR)/system/bin/giri-update-apply ]; then \
+		install -D -m 0755 $(CURDIR)/system/bin/giri-update-apply \
+			$(CURDIR)/debian/giri-os-native/usr/bin/giri-update-apply; \
+	fi
