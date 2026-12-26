@@ -4,7 +4,7 @@ set -e
 # ====================================================================
 # GIRI OS 0.1 "Genesis" — Live-Build Auto Configuration Script
 # Target: Debian 12 (Bookworm) amd64 Hybrid Live/Installer ISO
-# Founder: Abhinav Giri | Tagline: One System. Infinite Possibilities.
+# Founder: Abhinav Giri | Tagline: A new way to experience computing.
 # ====================================================================
 
 export DEBOOTSTRAP_OPTIONS="${DEBOOTSTRAP_OPTIONS:---keyring=/usr/share/keyrings/debian-archive-keyring.gpg}"
@@ -21,8 +21,8 @@ lb config noauto \
     --linux-flavours amd64 \
     --memtest memtest86+ \
     --iso-application "Giri OS 0.1 Genesis" \
-    --iso-preparer "Abhinav Giri <lead@girios.org>" \
-    --iso-publisher "Giri OS Open Source Project; https://girios.org" \
+    --iso-preparer "Abhinav Giri (https://github.com/abhinavgiri45/giri-os)" \
+    --iso-publisher "Giri OS Open Source Project; https://giri-os.pages.dev" \
     --iso-volume "GIRI_OS_01_GENESIS" \
     --mirror-bootstrap "http://deb.debian.org/debian/" \
     --mirror-chroot "http://deb.debian.org/debian/" \

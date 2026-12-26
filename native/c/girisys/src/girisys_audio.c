@@ -113,8 +113,10 @@ static void on_query_ctx_state(pa_context *c, void *userdata) {
             pa_operation_unref(op);
         }
     } else if (st == PA_CONTEXT_FAILED || st == PA_CONTEXT_TERMINATED) {
-        q->failed = true;
-        q->done = true;
+        if (!q->done) {
+            q->failed = true;
+            q->done = true;
+        }
     }
 }
 
@@ -189,8 +191,10 @@ static void on_op_ctx_state(pa_context *c, void *userdata) {
             pa_operation_unref(op);
         }
     } else if (st == PA_CONTEXT_FAILED || st == PA_CONTEXT_TERMINATED) {
-        op_ctx->failed = true;
-        op_ctx->done = true;
+        if (!op_ctx->done) {
+            op_ctx->failed = true;
+            op_ctx->done = true;
+        }
     }
 }
 #endif
@@ -224,17 +228,20 @@ giri_sys_status_t giri_sys_query_audio(giri_sys_audio_t *out) {
     }
 
     if (!run_pulse_loop(ml, &q.done, 1500ULL)) {
+        pa_context_set_state_callback(ctx, NULL, NULL);
         pa_context_disconnect(ctx);
         pa_context_unref(ctx);
         pa_mainloop_free(ml);
         return GIRI_SYS_ERR_TIMEOUT;
     }
 
+    const bool ok = (!q.failed && q.result.available);
+    pa_context_set_state_callback(ctx, NULL, NULL);
     pa_context_disconnect(ctx);
     pa_context_unref(ctx);
     pa_mainloop_free(ml);
 
-    if (q.failed || !q.result.available) {
+    if (!ok) {
         return GIRI_SYS_ERR_UNAVAILABLE;
     }
     *out = q.result;
@@ -276,16 +283,19 @@ static giri_sys_status_t execute_audio_op(bool is_volume_set, uint32_t pct, bool
     }
 
     if (!run_pulse_loop(ml, &op_ctx.done, 1500ULL)) {
+        pa_context_set_state_callback(ctx, NULL, NULL);
         pa_context_disconnect(ctx);
         pa_context_unref(ctx);
         pa_mainloop_free(ml);
         return GIRI_SYS_ERR_TIMEOUT;
     }
 
+    const bool failed = op_ctx.failed;
+    pa_context_set_state_callback(ctx, NULL, NULL);
     pa_context_disconnect(ctx);
     pa_context_unref(ctx);
     pa_mainloop_free(ml);
-    return op_ctx.failed ? GIRI_SYS_ERR_UNAVAILABLE : GIRI_SYS_OK;
+    return failed ? GIRI_SYS_ERR_UNAVAILABLE : GIRI_SYS_OK;
 #else
     (void)is_volume_set;
     (void)pct;
@@ -387,8 +397,10 @@ static void on_mic_query_state(pa_context *c, void *userdata) {
             pa_operation_unref(op);
         }
     } else if (st == PA_CONTEXT_FAILED || st == PA_CONTEXT_TERMINATED) {
-        q->failed = true;
-        q->done = true;
+        if (!q->done) {
+            q->failed = true;
+            q->done = true;
+        }
     }
 }
 
@@ -432,8 +444,10 @@ static void on_mic_mute_state(pa_context *c, void *userdata) {
             pa_operation_unref(op);
         }
     } else if (st == PA_CONTEXT_FAILED || st == PA_CONTEXT_TERMINATED) {
-        m->failed = true;
-        m->done = true;
+        if (!m->done) {
+            m->failed = true;
+            m->done = true;
+        }
     }
 }
 #endif
@@ -466,16 +480,19 @@ giri_sys_status_t giri_sys_query_mic(giri_sys_mic_t *out) {
         return GIRI_SYS_ERR_UNAVAILABLE;
     }
     if (!run_pulse_loop(ml, &q.done, 1500ULL)) {
+        pa_context_set_state_callback(ctx, NULL, NULL);
         pa_context_disconnect(ctx);
         pa_context_unref(ctx);
         pa_mainloop_free(ml);
         return GIRI_SYS_ERR_TIMEOUT;
     }
+    const bool ok = (!q.failed && q.result.available);
+    pa_context_set_state_callback(ctx, NULL, NULL);
     pa_context_disconnect(ctx);
     pa_context_unref(ctx);
     pa_mainloop_free(ml);
 
-    if (q.failed || !q.result.available) {
+    if (!ok) {
         return GIRI_SYS_ERR_UNAVAILABLE;
     }
     *out = q.result;
@@ -514,15 +531,18 @@ giri_sys_status_t giri_sys_set_mic_mute(bool muted) {
         return GIRI_SYS_ERR_UNAVAILABLE;
     }
     if (!run_pulse_loop(ml, &m.done, 1500ULL)) {
+        pa_context_set_state_callback(ctx, NULL, NULL);
         pa_context_disconnect(ctx);
         pa_context_unref(ctx);
         pa_mainloop_free(ml);
         return GIRI_SYS_ERR_TIMEOUT;
     }
+    const bool failed = m.failed;
+    pa_context_set_state_callback(ctx, NULL, NULL);
     pa_context_disconnect(ctx);
     pa_context_unref(ctx);
     pa_mainloop_free(ml);
-    return m.failed ? GIRI_SYS_ERR_UNAVAILABLE : GIRI_SYS_OK;
+    return failed ? GIRI_SYS_ERR_UNAVAILABLE : GIRI_SYS_OK;
 #else
     (void)muted;
     return GIRI_SYS_ERR_UNAVAILABLE;

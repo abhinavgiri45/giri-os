@@ -51,7 +51,7 @@ std::string defaultLogPath() {
     if (home && *home != '\0') {
         return std::string(home) + "/.local/share/giri/logs/session.log";
     }
-    return "/tmp/giri-session.log";
+    return {};
 }
 
 class RecoveryDialog final : public QWidget {

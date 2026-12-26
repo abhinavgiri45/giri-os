@@ -1542,17 +1542,18 @@ private:
         if (sel.isEmpty()) return;
         const auto reply = QMessageBox::question(
             this,
-            QStringLiteral("Delete Items"),
-            QStringLiteral("Move %1 selected item(s) to Trash (or permanently delete if Trash is unavailable)?").arg(sel.size()),
+            QStringLiteral("Move to Trash"),
+            QStringLiteral("Move %1 selected item(s) to Trash?").arg(sel.size()),
             QMessageBox::Yes | QMessageBox::No);
         if (reply != QMessageBox::Yes) return;
         for (const QString& path : sel) {
             if (!QFile::moveToTrash(path)) {
-                const auto res = FileOpsModel::removeEntryRecursive(path.toStdString());
-                if (!res.ok) {
-                    QMessageBox::warning(this, QStringLiteral("Delete Failed"), QString::fromStdString(res.error));
-                    break;
-                }
+                QMessageBox::warning(
+                    this,
+                    QStringLiteral("Move to Trash Failed"),
+                    QStringLiteral("Could not move \"%1\" to Trash. The item was left untouched.")
+                        .arg(QFileInfo(path).fileName()));
+                break;
             }
         }
         refreshEmptyState();

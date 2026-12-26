@@ -179,6 +179,16 @@ start_idle_locker() {
         log_session "WARNING: giri-lock not found; automatic idle locking disabled."
         return 0
     fi
+    # Skip automatic idle blanking/locking during live ISO installer sessions
+    # so slow Calamares disk installs do not blank behind light-locker.
+    # Manual locking via giri-lock remains available.
+    if [ -d /run/live/medium ]; then
+        if command -v xset >/dev/null 2>&1; then
+            xset s off 2>/dev/null || true
+        fi
+        log_session "Live ISO session detected: automatic idle blanking disabled (manual giri-lock remains available)."
+        return 0
+    fi
     timeout_s=$(read_lock_timeout_seconds)
     if [ "$timeout_s" -gt 0 ] && command -v xset >/dev/null 2>&1; then
         xset s "$timeout_s" "$timeout_s" 2>/dev/null || true

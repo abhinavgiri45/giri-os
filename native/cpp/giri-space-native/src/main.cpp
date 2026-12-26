@@ -1882,8 +1882,31 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         }
         btnGiri->setFocusPolicy(Qt::TabFocus);
         btnGiri->setAccessibleName(QStringLiteral("Giri Menu"));
-        btnGiri->setToolTip(QStringLiteral("Giri Menu & Applications"));
-        connect(btnGiri, &QPushButton::clicked, this, [this]() { toggleOverlay(giri::shell::OverlayState::Launcher); });
+        btnGiri->setToolTip(QStringLiteral("Giri Menu & Session Actions"));
+        connect(btnGiri, &QPushButton::clicked, this, [this, btnGiri]() {
+            QMenu menu;
+            menu.setStyleSheet(contextMenuStyleSheet(isLightMode()));
+            menu.addAction(QStringLiteral("Applications (Launcher)"), [this]() {
+                toggleOverlay(giri::shell::OverlayState::Launcher);
+            });
+            menu.addSeparator();
+            menu.addAction(QStringLiteral("Lock Session"), [this]() { engageLock(); });
+            menu.addAction(QStringLiteral("Log Out"), []() {
+                const QByteArray sid = qgetenv("XDG_SESSION_ID");
+                if (!sid.isEmpty()) {
+                    (void)QProcess::startDetached(QStringLiteral("loginctl"), {QStringLiteral("terminate-session"), QString::fromUtf8(sid)});
+                } else {
+                    QApplication::quit();
+                }
+            });
+            menu.addAction(QStringLiteral("Restart"), []() {
+                (void)QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("reboot")});
+            });
+            menu.addAction(QStringLiteral("Shut Down"), []() {
+                (void)QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("poweroff")});
+            });
+            menu.exec(btnGiri->mapToGlobal(QPoint(0, btnGiri->height())));
+        });
         m_tbLeftLayout->addWidget(btnGiri);
 
         m_tbPinsWrap = new QWidget(m_tbLeft);

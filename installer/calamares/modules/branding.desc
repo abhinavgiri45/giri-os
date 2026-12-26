@@ -12,11 +12,11 @@ strings:
     versionedName:       "Giri OS 0.1 Genesis"
     shortVersionedName:  "Giri OS 0.1"
     bootloaderEntryName: "Giri OS"
-    productUrl:          "https://girios.org"
-    supportUrl:          "https://github.com/girios/giri-os/issues"
-    knownIssuesUrl:      "https://github.com/girios/giri-os/issues"
-    releaseNotesUrl:     "https://github.com/girios/giri-os/releases"
-    donateUrl:           "https://girios.org"
+    productUrl:          "https://giri-os.pages.dev"
+    supportUrl:          "https://github.com/abhinavgiri45/giri-os/issues"
+    knownIssuesUrl:      "https://github.com/abhinavgiri45/giri-os/issues"
+    releaseNotesUrl:     "https://github.com/abhinavgiri45/giri-os/releases"
+    donateUrl:           "https://giri-os.pages.dev"
 
 images:
     productLogo:         "/usr/share/pixmaps/giri-os-logo.png"

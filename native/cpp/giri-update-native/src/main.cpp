@@ -44,7 +44,11 @@ std::string defaultLockPath() {
     if (xdg && *xdg != '\0') {
         return std::string(xdg) + "/giri-update.lock";
     }
-    return "/tmp/giri-update.lock";
+    const char* home = std::getenv("HOME");
+    if (home && *home != '\0') {
+        return std::string(home) + "/.cache/giri/giri-update.lock";
+    }
+    return {};
 }
 
 QString formatBytesHuman(std::uint64_t bytes) {

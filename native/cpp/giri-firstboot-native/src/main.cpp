@@ -53,7 +53,7 @@ std::string userConfigDir() {
     if (home && *home != '\0') {
         return std::string(home) + "/.config/giri";
     }
-    return "/tmp/giri-config";
+    return {};
 }
 
 class FirstBootWizard final : public QWidget {
@@ -62,11 +62,14 @@ public:
         : QWidget(parent)
         , m_forceReconfigure(forceReconfigure)
         , m_liveSession(FirstBootModel::isLiveSession()) {
-        m_cfgPath = userConfigDir() + "/user-setup.json";
-        m_userFlag = userConfigDir() + "/first-boot-done";
+        const std::string cfgDir = userConfigDir();
+        m_cfgPath = cfgDir.empty() ? std::string() : (cfgDir + "/user-setup.json");
+        m_userFlag = cfgDir.empty() ? std::string() : (cfgDir + "/first-boot-done");
         m_sysFlag = "/var/lib/giri/first-boot-done";
 
-        (void)FirstBootModel::loadFromFile(m_cfgPath, m_cfg);
+        if (!m_cfgPath.empty()) {
+            (void)FirstBootModel::loadFromFile(m_cfgPath, m_cfg);
+        }
 
         std::string existingUser;
         if (!m_liveSession && hasExistingNonLiveUser(existingUser)) {
@@ -406,7 +409,11 @@ int main(int argc, char** argv) {
         if (!FirstBootModel::validate(cfg).ok) {
             return 1;
         }
-        std::string path = userConfigDir() + "/user-setup.json";
+        const std::string cfgDir = userConfigDir();
+        if (cfgDir.empty()) {
+            return 1;
+        }
+        std::string path = cfgDir + "/user-setup.json";
         return FirstBootModel::saveToFileAtomic(path, cfg) ? 0 : 1;
     }
 

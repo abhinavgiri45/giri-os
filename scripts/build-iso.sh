@@ -261,6 +261,7 @@ mkdir -p "${INCLUDES_CHROOT}/etc/default/grub.d"
 cat << 'EOF' > "${INCLUDES_CHROOT}/etc/default/grub.d/90-giri-splash.cfg"
 GRUB_DISTRIBUTOR="Giri OS"
 GRUB_CMDLINE_LINUX_DEFAULT="quiet splash loglevel=3 udev.log_priority=3 vt.global_cursor_default=0"
+GRUB_THEME="/usr/share/grub/themes/giri/theme.txt"
 EOF
 chmod 0644 "${INCLUDES_CHROOT}/etc/default/grub.d/90-giri-splash.cfg"
 cat << 'EOF' > "${INCLUDES_CHROOT}/usr/bin/giri-welcome"

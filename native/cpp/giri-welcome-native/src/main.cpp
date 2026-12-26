@@ -39,7 +39,7 @@ constexpr Greeting kGreetings[] = {
 
 std::string userFlagPath() {
     const char* home = std::getenv("HOME");
-    return home ? std::string(home) + "/.config/giri/first-boot-done" : "/tmp/giri-first-boot-done";
+    return (home && *home != '\0') ? std::string(home) + "/.config/giri/first-boot-done" : std::string();
 }
 
 class WelcomeWindow final : public QWidget {

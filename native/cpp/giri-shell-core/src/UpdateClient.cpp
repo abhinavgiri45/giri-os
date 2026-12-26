@@ -200,8 +200,6 @@ UpdateClient::UpdateClient(std::string rootPrefix, std::string historyPath)
             m_historyPath = prefixedPath("/var/log/giri-update/history.json");
         } else if (home && *home != '\0') {
             m_historyPath = std::string(home) + "/.local/share/giri-update/history.json";
-        } else {
-            m_historyPath = "/tmp/giri-update-history.json";
         }
     }
 }
@@ -484,6 +482,9 @@ std::unique_ptr<IUpdateBackend> UpdateClient::createDefaultBackend() {
 }
 
 UpdateChannel UpdateClient::loadChannelConfig(const std::string& path) const {
+    if (path.empty() && m_historyPath.empty()) {
+        return UpdateChannel::Stable;
+    }
     const std::string cfgPath = path.empty()
         ? (fs::path(m_historyPath).parent_path() / "channel.json").string()
         : path;
@@ -508,6 +509,9 @@ UpdateChannel UpdateClient::loadChannelConfig(const std::string& path) const {
 }
 
 bool UpdateClient::saveChannelConfigAtomic(UpdateChannel ch, const std::string& path) const {
+    if (path.empty() && m_historyPath.empty()) {
+        return false;
+    }
     const std::string cfgPath = path.empty()
         ? (fs::path(m_historyPath).parent_path() / "channel.json").string()
         : path;
@@ -561,6 +565,9 @@ int UpdateClient::countUpgradableLines(const std::string& aptSimulateStdout) {
 
 UpdateHistory UpdateClient::loadHistory() const {
     UpdateHistory hist;
+    if (m_historyPath.empty()) {
+        return hist;
+    }
     std::ifstream ifs(m_historyPath);
     if (!ifs.is_open()) {
         return hist;
@@ -588,6 +595,9 @@ UpdateHistory UpdateClient::loadHistory() const {
 }
 
 bool UpdateClient::saveHistoryAtomic(const UpdateHistory& history) const {
+    if (m_historyPath.empty()) {
+        return false;
+    }
     std::ostringstream oss;
     oss << "{\n"
         << "  \"os_name\": \"" << jsonEscape(history.osName) << "\",\n"

@@ -393,7 +393,7 @@ jobs:
             sudo umount /mnt/giri_iso_audit || true
             exit 1
           fi
-          echo "[+] PASSED: All 13 native binaries + desktop/compositor/theme configs + Calamares cleanup verified in final SquashFS!"
+          echo "[+] PASSED: All 14 native binaries + desktop/compositor/theme configs + Calamares cleanup verified in final SquashFS!"
           sudo umount /mnt/giri_squashfs_audit || true
           sudo umount /mnt/giri_iso_audit || true
 
@@ -449,7 +449,7 @@ jobs:
           **Base Distribution:** Debian 12 (Bookworm) amd64  
           **Kernel Flavour:** Linux amd64  
           **Desktop Environment:** Giri Space (Classic / Modern profile via Openbox)  
-          **Target Testing Medium:** VirtualBox VM on \`E:\GiriOS-Testing\`
+          **Target Testing Medium:** VirtualBox VM on \`F:\GiriOS-M1.5-VM\`
 
           ---
 
@@ -485,7 +485,7 @@ jobs:
 
           1. Download the artifact: \`Giri-OS-0.1-Genesis-AMD64.zip\`.
           2. Extract \`$(basename "${ISO_FILE}")\` into:
-             \`E:\GiriOS-Testing\ISO\\$(basename "${ISO_FILE}")\`
+             \`F:\GiriOS-M1.5-VM\ISO\\$(basename "${ISO_FILE}")\`
           EOF
 
           # Output to GitHub Step Summary

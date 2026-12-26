@@ -63,7 +63,7 @@ std::string userFlagPath() {
     if (home && *home != '\0') {
         return std::string(home) + "/.config/giri/first-boot-done";
     }
-    return "/tmp/giri-first-boot-done";
+    return {};
 }
 
 bool readReducedMotionPref() {

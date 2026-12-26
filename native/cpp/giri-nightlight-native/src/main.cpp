@@ -21,7 +21,7 @@ namespace {
 
 std::string configPath() {
     const char* home = std::getenv("HOME");
-    return home ? std::string(home) + "/.config/giri/nightlight.json" : "/tmp/giri-nightlight.json";
+    return (home && *home != '\0') ? std::string(home) + "/.config/giri/nightlight.json" : std::string();
 }
 
 bool applyGammaXrandr(const std::string& gamma) {
@@ -131,13 +131,17 @@ int main(int argc, char** argv) {
         }
         NightLightConfig cfg;
         const std::string path = configPath();
-        (void)NightLightModel::loadConfig(path, cfg);
+        if (!path.empty()) {
+            (void)NightLightModel::loadConfig(path, cfg);
+        }
         std::string target;
         if (cmd == "--toggle" || cmd == "-t" || cmd == "toggle") {
             std::string label = NightLightModel::toggle(cfg);
             NightLightPreset p;
             (void)NightLightModel::findPreset(cfg.currentPreset, p);
-            (void)NightLightModel::saveConfigAtomic(path, cfg);
+            if (!path.empty()) {
+                (void)NightLightModel::saveConfigAtomic(path, cfg);
+            }
             (void)applyGammaXrandr(p.gamma);
             std::cout << "Night Light toggled: " << label << "\n";
             return 0;
@@ -154,7 +158,9 @@ int main(int argc, char** argv) {
         if (!NightLightModel::findPreset(target, p) || !NightLightModel::applyPreset(cfg, target)) {
             return 1;
         }
-        (void)NightLightModel::saveConfigAtomic(path, cfg);
+        if (!path.empty()) {
+            (void)NightLightModel::saveConfigAtomic(path, cfg);
+        }
         (void)applyGammaXrandr(p.gamma);
         std::cout << "Night Light set to " << p.name << "\n";
         return 0;
