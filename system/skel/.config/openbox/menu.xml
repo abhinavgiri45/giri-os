@@ -14,10 +14,10 @@
     </item>
     <item label="File Manager">
       <action name="Execute">
-        <command>thunar</command>
+        <command>sh -c 'command -v giri-files-native &gt;/dev/null 2&gt;&amp;1 &amp;&amp; exec giri-files-native || exec thunar'</command>
       </action>
     </item>
-    <item label="Control Center">
+    <item label="Giri Settings">
       <action name="Execute">
         <command>giri-control</command>
       </action>

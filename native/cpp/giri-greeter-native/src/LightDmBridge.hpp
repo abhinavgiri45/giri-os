@@ -44,8 +44,10 @@ public:
     bool isAuthenticated() const noexcept;
     bool startSession(const std::string& sessionKey, std::string& outError);
 
+    bool canSuspend() const noexcept;
     bool canRestart() const noexcept;
     bool canShutdown() const noexcept;
+    bool suspend(std::string& outError);
     bool restart(std::string& outError);
     bool shutdown(std::string& outError);
 

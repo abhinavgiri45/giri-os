@@ -3,6 +3,8 @@ if(NOT TARGET GiriOS::giriglass)
     return()
 endif()
 
+find_package(Qt6 REQUIRED COMPONENTS Network)
+
 add_executable(giri-control-native
     src/main.cpp
 )
@@ -20,6 +22,7 @@ target_link_libraries(giri-control-native
         GiriOS::girisys
         Qt6::Core
         Qt6::Gui
+        Qt6::Network
         Qt6::Widgets
 )
 

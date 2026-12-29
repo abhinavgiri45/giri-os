@@ -16,14 +16,15 @@ enum class FirstBootStep {
     UserSetup = 6,
     Appearance = 7,
     DesktopProfile = 8,
-    Privacy = 9,
-    Summary = 10,
-    Count = 11
+    Accessibility = 9,
+    Privacy = 10,
+    Summary = 11,
+    Count = 12
 };
 
 struct FirstBootConfig {
-    int schemaVersion = 1;
-    std::string language = "English (United States)";
+    int schemaVersion = 2;
+    std::string language = "en-US";
     std::string region = "India (IN)";
     std::string keyboard = "US Standard (QWERTY)";
     std::string timezone = "Asia/Kolkata";
@@ -36,6 +37,9 @@ struct FirstBootConfig {
     std::string desktopProfile = "modern";
     std::string wallpaperChoice = "wallpaper_001.png";
     bool reducedMotion = false;
+    bool a11yHighContrast = false;
+    bool a11yScreenReader = false;
+    bool a11yOsk = false;
     int lastCompletedStep = -1;
 };
 

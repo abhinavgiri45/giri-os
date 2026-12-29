@@ -4,7 +4,7 @@ set -e
 # ====================================================================
 # GIRI OS 0.1 "Genesis" — Live Chroot Configuration Hook
 # Executed inside the live environment before squashfs creation
-# Founder: Abhinav Giri | Tagline: One System. Infinite Possibilities.
+# Founder: Abhinav Giri | Tagline: A new way to experience computing.
 # ====================================================================
 
 echo ">>> [Giri OS] Configuring System Branding & Live User Environment..."
@@ -12,9 +12,9 @@ echo ">>> [Giri OS] Configuring System Branding & Live User Environment..."
 # 0. Configure Official Production APT Sources for Bookworm (deduplicate security list)
 rm -f /etc/apt/sources.list.d/bookworm-security.list
 cat << 'EOF' > /etc/apt/sources.list
-deb http://deb.debian.org/debian bookworm main contrib non-free non-free-firmware
-deb http://deb.debian.org/debian bookworm-updates main contrib non-free non-free-firmware
-deb http://security.debian.org/debian-security bookworm-security main contrib non-free non-free-firmware
+deb https://deb.debian.org/debian bookworm main contrib non-free non-free-firmware
+deb https://deb.debian.org/debian bookworm-updates main contrib non-free non-free-firmware
+deb https://security.debian.org/debian-security bookworm-security main contrib non-free non-free-firmware
 EOF
 
 # 0b. Enforce private home directories (0700) for multi-user isolation
@@ -52,9 +52,6 @@ fi
 if [ -d /usr/share/plymouth/themes/giri-genesis ]; then
     echo ">>> Setting Plymouth default theme to giri-genesis..."
     plymouth-set-default-theme -R giri-genesis
-    if command -v update-initramfs >/dev/null 2>&1; then
-        update-initramfs -u -k all
-    fi
 fi
 # Ensure installed systems (via grub-mkconfig) retain quiet black Plymouth splash on normal boot
 # while leaving Debian-generated recovery entries verbose without splash.
@@ -95,7 +92,7 @@ fi
 cat << EOF > /etc/lightdm/lightdm.conf.d/01-giri-defaults.conf
 [Seat:*]
 greeter-session=${GREETER_SESSION}
-user-session=giri-space-classic
+user-session=giri-space-modern
 autologin-user=giri
 autologin-user-timeout=0
 display-setup-script=/usr/bin/giri-display-setup
@@ -105,29 +102,64 @@ if [ -f /usr/share/giri-space/greeter/lightdm-gtk-greeter.conf ]; then
     chmod 0644 /etc/lightdm/lightdm-gtk-greeter.conf
 fi
 
-# Create display setup script to ensure Plymouth releases display buffer cleanly
+# Create minimal display setup script (avoid synchronous xrandr --auto reprobe/flash).
+# Stock Debian 12 lightdm.service coordinates Plymouth handoff cleanly via Conflicts=plymouth-quit.service.
 cat << 'EOF' > /usr/bin/giri-display-setup
 #!/bin/sh
-if command -v plymouth >/dev/null 2>&1; then
-    plymouth --quit || true
-fi
-if command -v xrandr >/dev/null 2>&1; then
-    xrandr --auto || true
+if command -v plymouth >/dev/null 2>&1 && plymouth --ping >/dev/null 2>&1; then
+    plymouth --quit --retain-splash || true
 fi
 exit 0
 EOF
 chmod +x /usr/bin/giri-display-setup
 
-# 5b. Configure systemd LightDM override to ensure Plymouth releases DRM master before Xorg
-mkdir -p /etc/systemd/system/lightdm.service.d
-cat << 'EOF' > /etc/systemd/system/lightdm.service.d/override.conf
-[Unit]
-Wants=plymouth-quit.service
-After=plymouth-quit.service
+# 5b. Remove conflicting LightDM systemd override if present (stock Debian 12 lightdm.service
+# already declares Conflicts=plymouth-quit.service and OnFailure=plymouth-quit.service) and
+# disable blocking NetworkManager-wait-online.service so offline boots reach login promptly.
+rm -f /etc/systemd/system/lightdm.service.d/override.conf
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl disable NetworkManager-wait-online.service >/dev/null 2>&1 || true
+fi
 
-[Service]
-ExecStartPre=-/bin/sh -c 'if command -v plymouth >/dev/null 2>&1; then plymouth --quit; fi'
+# 5c. Prefer kernel modesetting DDX over legacy intel DDX on Sandy Bridge (HD 2000) and newer Intel GPUs
+mkdir -p /etc/X11/xorg.conf.d
+cat << 'EOF' > /etc/X11/xorg.conf.d/20-giri-modesetting.conf
+Section "OutputClass"
+    Identifier "Giri Intel Modesetting"
+    MatchDriver "i915"
+    Driver "modesetting"
+    Option "AccelMethod" "glamor"
+EndSection
 EOF
+
+# 5d. Mask low-level plumbing/duplicate desktop entries from the everyday Launcher
+# without uninstalling any underlying packages or system dependencies.
+mkdir -p /usr/local/share/applications
+for desk_id in \
+    picom \
+    obconf \
+    lightdm-gtk-greeter-settings \
+    rofi \
+    rofi-theme-selector \
+    org.xfce.mousepad-settings \
+    display-im6.q16 \
+    kdesystemsettings \
+    thunar-settings \
+    thunar-volman-settings \
+    thunar-bulk-rename \
+    install-debian \
+    calamares; do
+    cat << EOF > "/usr/local/share/applications/${desk_id}.desktop"
+[Desktop Entry]
+Type=Application
+Name=${desk_id}
+NoDisplay=true
+Hidden=true
+EOF
+    chmod 0644 "/usr/local/share/applications/${desk_id}.desktop"
+done
+rm -rf /etc/calamares/branding/debian
+rm -f /usr/share/applications/install-debian.desktop
 
 # 6. Ensure Giri Space Desktop & Session Executables are Linked
 if [ -f /usr/share/giri-space/shell/giri_space.py ]; then
@@ -219,7 +251,7 @@ mkdir -p /usr/lib/ISOLINUX /usr/lib/syslinux/modules/bios
 if [ -d /usr/lib/syslinux/modules/bios ]; then
     for mod in /usr/lib/syslinux/modules/bios/*; do
         if [ -f "$mod" ]; then
-            ln -sf "$mod" /usr/lib/syslinux/$(basename "$mod") 2>/dev/null || true
+            ln -sf "$mod" "/usr/lib/syslinux/$(basename "$mod")" 2>/dev/null || true
         fi
     done
 fi

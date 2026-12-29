@@ -1,0 +1,74 @@
+#!/bin/sh
+# Privileged APT package helper for Giri Store (invoked via Polkit pkexec).
+# Strictly allows only `install <pkg>` or `remove <pkg>` with validated names.
+set -eu
+umask 077
+PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+LC_ALL="C.UTF-8"
+export PATH LC_ALL
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "giri-pkg-helper: must run as root via pkexec" >&2
+    exit 1
+fi
+
+if [ "$#" -ne 2 ]; then
+    echo "Usage: giri-pkg-helper <install|remove> <package-name>" >&2
+    exit 2
+fi
+
+ACTION="$1"
+PKG="$2"
+
+case "$ACTION" in
+    install|remove) ;;
+    *)
+        echo "giri-pkg-helper: unsupported action '$ACTION'" >&2
+        exit 2
+        ;;
+esac
+
+case "$PKG" in
+    ""|-*|*-|*+|*..*|*[!a-z0-9+.-]*)
+        echo "giri-pkg-helper: invalid package name" >&2
+        exit 2
+        ;;
+esac
+
+export DEBIAN_FRONTEND=noninteractive
+LOCK_PATH="/run/lock/giri-update.lock"
+if [ -L "$LOCK_PATH" ]; then
+    echo "giri-pkg-helper: unsafe lock symlink" >&2
+    exit 3
+fi
+exec 9>"$LOCK_PATH"
+flock -n 9 || {
+    echo "giri-pkg-helper: another package operation is running" >&2
+    exit 4
+}
+
+for _apt_lock in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock; do
+    if [ -e "$_apt_lock" ] && [ ! -L "$_apt_lock" ]; then
+        if ! flock -n "$_apt_lock" true 2>/dev/null; then
+            echo "giri-pkg-helper: apt/dpkg database is locked ($_apt_lock)" >&2
+            exit 4
+        fi
+    fi
+done
+
+if [ "$ACTION" = "install" ]; then
+    FREE_MIB="$(df -Pm / | awk 'NR==2 {print $4}')"
+    if [ -z "$FREE_MIB" ] || [ "$FREE_MIB" -lt 512 ]; then
+        echo "giri-pkg-helper: insufficient free disk space (${FREE_MIB:-unknown} MiB; minimum 512 MiB)" >&2
+        exit 5
+    fi
+    exec /usr/bin/apt-get install -y --no-install-recommends -- "$PKG"
+else
+    case "$PKG" in
+        dpkg|apt|base-files|libc6|systemd|sudo|i3lock|lightdm|polkitd|policykit-1|giri-os-native|giri-*)
+            echo "giri-pkg-helper: refusing to remove protected system package '$PKG'" >&2
+            exit 6
+            ;;
+    esac
+    exec /usr/bin/apt-get remove -y -- "$PKG"
+fi

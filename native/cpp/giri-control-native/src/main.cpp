@@ -1,7 +1,7 @@
 /*
  * Giri OS — Redesigned Native C++20 / Qt6 System Settings (giri-control-native)
  *
- * 14-section searchable Control Center backed by real Linux system APIs:
+ * 15-section searchable System Settings backed by real Linux system APIs:
  *   0. Appearance         (Theme, accent swatches, surface, corners, blur/alpha)
  *   1. Wallpaper          (Live thumbnail preview + atomic wallpaper.json persistence)
  *   2. Desktop & Dock     (Dock size, icon size, auto-hide, clock, restore pins)
@@ -26,6 +26,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QFormLayout>
 #include <QHeaderView>
 #include <QHBoxLayout>
@@ -37,6 +38,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QPainter>
 #include <QPen>
 #include <QPixmap>
@@ -50,6 +53,7 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QTimeZone>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
@@ -59,16 +63,20 @@
 #include <cerrno>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <sys/utsname.h>
 #include <vector>
 
+#include "giriglass/GiriBranding.hpp"
+#include "girishell/AccessibilityConfig.hpp"
 #include "girishell/AppDiscovery.hpp"
 #include "girishell/ConfigStore.hpp"
 #include "girishell/DockModel.hpp"
 #include "girishell/DriverCatalogModel.hpp"
 #include "girishell/FileOpsModel.hpp"
 #include "girishell/FirstBootModel.hpp"
+#include "girishell/GiriLocale.hpp"
 #include "girishell/PersonalizationConfig.hpp"
 #include "girishell/TopbarModel.hpp"
 #include "girishell/UpdateClient.hpp"
@@ -81,7 +89,7 @@ extern "C" {
 
 namespace {
 
-constexpr int kTotalSections = 15;
+constexpr int kTotalSections = 17;
 
 bool fileContainsText(const QString& path, const QString& needle) {
     QFile f(path);
@@ -354,6 +362,10 @@ QString queryDunstStatus() {
     QProcess p;
     p.start(dunstctl, {QStringLiteral("is-paused")});
     if (!p.waitForFinished(400) || p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
+        if (p.state() != QProcess::NotRunning) {
+            p.kill();
+            p.waitForFinished(100);
+        }
         return QStringLiteral("Dunst installed, but daemon is not currently running.");
     }
     const QString out = QString::fromUtf8(p.readAllStandardOutput()).trimmed();
@@ -368,13 +380,16 @@ public:
         (void)verifyMode;
         m_store.load(m_cfg, m_dock);
         (void)m_topbarModel.loadFromFile(giri::shell::TopbarModel::defaultConfigPath(m_store.configDir()));
+        (void)giri::shell::AccessibilityConfig::load(
+            giri::shell::AccessibilityConfig::defaultPath(m_store.configDir()), m_a11yCfg);
         const WallpaperConfigState wpState = readCurrentWallpaperState();
         m_selectedWallpaper = wpState.path;
         m_selectedWallpaperMode = wpState.mode;
         m_cfg.beginPreview();
 
         setWindowTitle(QStringLiteral("Giri Settings"));
-        setWindowIcon(renderSectionIcon(QStringLiteral("appearance"), 24));
+        const QIcon brandIc = giri::glass::GiriBranding::brandIcon();
+        setWindowIcon(brandIc.isNull() ? renderSectionIcon(QStringLiteral("appearance"), 24) : brandIc);
         if (const QScreen* scr = QGuiApplication::primaryScreen()) {
             const QRect avail = scr->availableGeometry();
             resize(std::min(1100, std::max(820, avail.width() - 40)),
@@ -387,11 +402,28 @@ public:
         buildUi();
         applyTheme(m_cfg.appearance().themeMode == giri::shell::ThemeMode::Light);
         syncControlsFromConfig();
+        if (!verifyMode) {
+            const QString tbPath = QString::fromStdString(giri::shell::TopbarModel::defaultConfigPath(m_store.configDir()));
+            const QString cfgDir = QFileInfo(tbPath).absolutePath();
+            QDir().mkpath(cfgDir);
+            m_tbWatcher.addPath(cfgDir);
+            if (QFileInfo::exists(tbPath)) m_tbWatcher.addPath(tbPath);
+            connect(&m_tbWatcher, &QFileSystemWatcher::directoryChanged, this, [this]() { reloadTopbarPinsFromDisk(); });
+            connect(&m_tbWatcher, &QFileSystemWatcher::fileChanged, this, [this](const QString& p) {
+                if (QFileInfo::exists(p) && !m_tbWatcher.files().contains(p)) m_tbWatcher.addPath(p);
+                reloadTopbarPinsFromDisk();
+            });
+        }
     }
 
     void selectSection(int idx) {
-        if (idx >= 0 && idx < m_navList->count()) {
-            m_navList->setCurrentRow(idx);
+        for (int i = 0; i < m_navList->count(); ++i) {
+            QListWidgetItem* item = m_navList->item(i);
+            const QVariant role = item->data(Qt::UserRole);
+            if (role.isValid() && role.toInt() == idx) {
+                m_navList->setCurrentRow(i);
+                return;
+            }
         }
     }
 
@@ -408,6 +440,29 @@ private:
     giri::shell::DockModel m_dock;
     giri::shell::TopbarModel m_topbarModel;
     giri::shell::ConfigStore m_store;
+    giri::shell::AccessibilitySettings m_a11yCfg;
+    QCheckBox* m_a11yOrcaChk = nullptr;
+    QCheckBox* m_a11yOskChk = nullptr;
+    QComboBox* m_a11yOskLayoutBox = nullptr;
+    QCheckBox* m_a11yTtsChk = nullptr;
+    QSlider* m_a11yTtsRateSlider = nullptr;
+    QLineEdit* m_a11yTtsVoiceEdit = nullptr;
+    QCheckBox* m_a11yTtsNotifChk = nullptr;
+    QCheckBox* m_a11ySttConsentChk = nullptr;
+    QCheckBox* m_a11ySttChk = nullptr;
+    QCheckBox* m_a11yHighContrastChk = nullptr;
+    QSpinBox* m_a11yTextScaleSpin = nullptr;
+    QComboBox* m_a11yCursorSizeBox = nullptr;
+    QCheckBox* m_a11yMagChk = nullptr;
+    QSlider* m_a11yMagZoomSlider = nullptr;
+    QCheckBox* m_a11yStickyChk = nullptr;
+    QCheckBox* m_a11ySlowChk = nullptr;
+    QCheckBox* m_a11yBounceChk = nullptr;
+    QCheckBox* m_a11yMouseKeysChk = nullptr;
+    QCheckBox* m_a11yVisualBellChk = nullptr;
+    QCheckBox* m_a11yMonoAudioChk = nullptr;
+    QCheckBox* m_a11yCaptionsChk = nullptr;
+    QSpinBox* m_a11yCaptionSizeSpin = nullptr;
     QString m_selectedWallpaper;
     QString m_selectedWallpaperMode = QStringLiteral("Fill");
     bool m_wallpaperUserSelected = false;
@@ -416,6 +471,7 @@ private:
     QLineEdit* m_navSearch = nullptr;
     QListWidget* m_navList = nullptr;
     QStackedWidget* m_stack = nullptr;
+    QLabel* m_brandLabel = nullptr;
     QLabel* m_sectionTitle = nullptr;
     QLabel* m_statusMsg = nullptr;
 
@@ -447,6 +503,10 @@ private:
     QCheckBox* m_tbBtChk = nullptr;
     QCheckBox* m_tbBrightChk = nullptr;
     QCheckBox* m_tbRecChk = nullptr;
+    QFileSystemWatcher m_tbWatcher;
+    QLabel* m_tbPinsCountLbl = nullptr;
+    std::vector<std::pair<std::string, QCheckBox*>> m_tbPinChecks;
+    bool m_suppressTbPinSignal = false;
     QTreeWidget* m_driversTree = nullptr;
     QLabel* m_driverSafetyLbl = nullptr;
     QLabel* m_driverMicLbl = nullptr;
@@ -454,54 +514,62 @@ private:
     QComboBox* m_lockTimeoutBox = nullptr;
 
     void applyTheme(bool light) {
-        const QString bg = light ? QStringLiteral("#EDF2F7") : QStringLiteral("#060B17");
-        const QString side = light ? QStringLiteral("#E2E8F0") : QStringLiteral("#0B1325");
-        const QString card = light ? QStringLiteral("#FFFFFF") : QStringLiteral("#0D172E");
+        const QString bg = light ? QStringLiteral("#F4F7FB") : QStringLiteral("#070C18");
+        const QString side = light ? QStringLiteral("#EBF0F7") : QStringLiteral("#0A1222");
+        const QString card = light ? QStringLiteral("#FFFFFF") : QStringLiteral("#0E182D");
         const QString field = light ? QStringLiteral("#F8FAFC") : QStringLiteral("#091122");
-        const QString fg = light ? QStringLiteral("#0F172A") : QStringLiteral("#E2EEFF");
-        const QString muted = light ? QStringLiteral("#64748B") : QStringLiteral("#94A3B8");
-        const QString border = light ? QStringLiteral("#CBD5E1") : QStringLiteral("rgba(56,189,248,46)");
+        const QString fg = light ? QStringLiteral("#0F172A") : QStringLiteral("#E6EFFC");
+        const QString muted = light ? QStringLiteral("#52647D") : QStringLiteral("#94A3B8");
+        const QString border = light ? QStringLiteral("#D8E1EC") : QStringLiteral("rgba(148,163,184,38)");
+        const QString brandColor = light ? QStringLiteral("#0369A1") : QStringLiteral("#38BDF8");
+        if (m_brandLabel) {
+            m_brandLabel->setStyleSheet(QStringLiteral("font-size: 19px; font-weight: 700; color: %1; padding-left: 2px;").arg(brandColor));
+        }
+        if (m_sectionTitle) {
+            m_sectionTitle->setStyleSheet(QStringLiteral("font-size: 22px; font-weight: 700; color: %1; padding-left: 24px;").arg(fg));
+        }
         setStyleSheet(QStringLiteral(
-            "QWidget#Root { background: %1; color: %5; }"
-            "QListWidget#Nav { background: %2; color: %5; border: 1px solid %7; border-radius: 14px; padding: 6px; outline: 0; }"
-            "QListWidget#Nav::item { padding: 5px 10px; border-radius: 8px; margin: 1px 0; }"
-            "QListWidget#Nav::item:hover { background: rgba(56,189,248,26); }"
-            "QListWidget#Nav::item:selected { background: rgba(37,99,235,220); color: #FFFFFF; font-weight: 600; }"
+            "QWidget#Root { background: %1; color: %5; font-family: Inter, 'Noto Sans', sans-serif; font-size: 13px; }"
+            "QListWidget#Nav { background: %2; color: %5; border: 1px solid %7; border-radius: 14px; padding: 8px 6px; outline: 0; }"
+            "QListWidget#Nav::item { padding: 6px 10px; border-radius: 8px; margin: 1px 2px; }"
+            "QListWidget#Nav::item:disabled { color: %6; font-size: 10px; font-weight: 700; padding: 10px 10px 3px 10px; background: transparent; }"
+            "QListWidget#Nav::item:enabled:hover { background: rgba(56,189,248,22); }"
+            "QListWidget#Nav::item:enabled:selected { background: #2563EB; color: #FFFFFF; font-weight: 600; }"
             "QWidget#Page, QScrollArea { background: transparent; color: %5; }"
             "QWidget#Card { background: %3; border: 1px solid %7; border-radius: 14px; }"
-            "QListWidget#Card { background: %3; color: %5; border: 1px solid %7; border-radius: 14px; padding: 6px; outline: 0; }"
+            "QListWidget#Card { background: %3; color: %5; border: 1px solid %7; border-radius: 12px; padding: 6px; outline: 0; }"
             "QListWidget#Card::item { color: %5; padding: 6px 10px; border-radius: 7px; }"
-            "QListWidget#Card::item:hover { background: rgba(56,189,248,26); }"
-            "QListWidget#Card::item:selected { background: rgba(37,99,235,220); color: #FFFFFF; }"
+            "QListWidget#Card::item:hover { background: rgba(56,189,248,20); }"
+            "QListWidget#Card::item:selected { background: #2563EB; color: #FFFFFF; }"
             "QTreeWidget#Card { background: %3; color: %5; border: 1px solid %7; border-radius: 12px; outline: 0; alternate-background-color: %4; }"
-            "QTreeWidget#Card::item { color: %5; background: %3; padding: 4px 6px; border-bottom: 1px solid rgba(148,163,184,26); }"
-            "QTreeWidget#Card::item:hover { background: rgba(56,189,248,26); color: %5; }"
-            "QTreeWidget#Card::item:selected { background: rgba(37,99,235,220); color: #FFFFFF; }"
+            "QTreeWidget#Card::item { color: %5; background: %3; padding: 5px 6px; border-bottom: 1px solid rgba(148,163,184,22); }"
+            "QTreeWidget#Card::item:hover { background: rgba(56,189,248,20); color: %5; }"
+            "QTreeWidget#Card::item:selected { background: #2563EB; color: #FFFFFF; }"
             "QTreeWidget#Card::branch { background: %3; }"
             "QHeaderView { background: %2; border: none; }"
-            "QHeaderView::section { background: %2; color: %5; border: none; border-bottom: 1px solid %7; border-right: 1px solid rgba(148,163,184,28); padding: 5px 7px; font-weight: 600; font-size: 11px; }"
+            "QHeaderView::section { background: %2; color: %5; border: none; border-bottom: 1px solid %7; padding: 6px 8px; font-weight: 600; font-size: 11px; }"
             "QAbstractScrollArea::corner { background: %2; }"
             "QLineEdit, QComboBox, QSpinBox { background: %4; color: %5; border: 1px solid %7; border-radius: 9px; padding: 6px 12px; min-height: 20px; }"
-            "QComboBox, QSpinBox { min-width: 180px; }"
-            "QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: #38BDF8; }"
-            "QComboBox QAbstractItemView { background: %3; color: %5; selection-background-color: #2563EB; border: 1px solid %7; }"
+            "QComboBox, QSpinBox { min-width: 170px; }"
+            "QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: #2563EB; }"
+            "QComboBox QAbstractItemView { background: %3; color: %5; selection-background-color: #2563EB; selection-color: #FFFFFF; border: 1px solid %7; }"
             "QPushButton { background: %3; color: %5; border: 1px solid %7; border-radius: 9px; padding: 7px 14px; font-weight: 600; min-height: 22px; }"
-            "QPushButton#Primary { background: #2563EB; border-color: #38BDF8; color: #FFFFFF; }"
+            "QPushButton#Primary { background: #2563EB; border-color: #2563EB; color: #FFFFFF; }"
             "QPushButton:hover { background: #1D4ED8; border-color: #38BDF8; color: #FFFFFF; }"
-            "QPushButton:disabled { color: %6; border-color: rgba(148,163,184,35); }"
+            "QPushButton:disabled { color: %6; border-color: rgba(148,163,184,30); }"
             "QLabel { color: %5; background: transparent; border: none; }"
             "QLabel#Muted { color: %6; font-size: 12px; }"
             "QCheckBox { color: %5; background: transparent; spacing: 8px; }"
             "QCheckBox::indicator { width: 17px; height: 17px; border: 1px solid %7; border-radius: 5px; background: %4; }"
             "QCheckBox::indicator:checked { background: #2563EB; border-color: #38BDF8; }"
-            "QSlider::groove:horizontal { height: 6px; border-radius: 3px; background: rgba(148,163,184,65); }"
-            "QSlider::sub-page:horizontal { height: 6px; border-radius: 3px; background: #0EA5E9; }"
-            "QSlider::handle:horizontal { width: 16px; height: 16px; margin: -5px 0; border-radius: 8px; background: #E2EEFF; border: 2px solid #38BDF8; }"
-            "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }"
-            "QScrollBar::handle:vertical { background: rgba(148,163,184,85); border-radius: 4px; min-height: 24px; }"
+            "QSlider::groove:horizontal { height: 5px; border-radius: 2px; background: rgba(148,163,184,60); }"
+            "QSlider::sub-page:horizontal { height: 5px; border-radius: 2px; background: #2563EB; }"
+            "QSlider::handle:horizontal { width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; background: #FFFFFF; border: 2px solid #2563EB; }"
+            "QScrollBar:vertical { background: transparent; width: 7px; margin: 2px; }"
+            "QScrollBar::handle:vertical { background: rgba(148,163,184,75); border-radius: 3px; min-height: 24px; }"
             "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
-            "QScrollBar:horizontal { background: transparent; height: 8px; margin: 2px; }"
-            "QScrollBar::handle:horizontal { background: rgba(148,163,184,85); border-radius: 4px; min-width: 24px; }"
+            "QScrollBar:horizontal { background: transparent; height: 7px; margin: 2px; }"
+            "QScrollBar::handle:horizontal { background: rgba(148,163,184,75); border-radius: 3px; min-width: 24px; }"
             "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }"
         ).arg(bg, side, card, field, fg, muted, border));
     }
@@ -515,36 +583,61 @@ private:
         // Sidebar
         auto* leftCol = new QVBoxLayout;
         leftCol->setSpacing(10);
-        auto* brand = new QLabel(QStringLiteral("Giri Settings"));
-        brand->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: 700; color: #38BDF8; padding-left: 2px;"));
+        auto* brandRow = new QHBoxLayout;
+        brandRow->setSpacing(8);
+        auto* brandMark = new QLabel;
+        const QPixmap markPm = giri::glass::GiriBranding::loadLogoPixmap(giri::glass::BrandAssetVariant::SquareMarkIcon, 24, 1.0);
+        if (!markPm.isNull()) brandMark->setPixmap(markPm);
+        m_brandLabel = new QLabel(QStringLiteral("Giri Settings"));
+        m_brandLabel->setStyleSheet(QStringLiteral("font-size: 19px; font-weight: 700; color: #38BDF8; padding-left: 2px;"));
+        brandRow->addWidget(brandMark);
+        brandRow->addWidget(m_brandLabel, 1);
         m_navSearch = new QLineEdit;
         m_navSearch->setPlaceholderText(QStringLiteral("Search settings..."));
+        m_navSearch->setAccessibleName(QStringLiteral("Search settings"));
         m_navList = new QListWidget;
         m_navList->setObjectName(QStringLiteral("Nav"));
-        m_navList->setFixedWidth(232);
+        m_navList->setAccessibleName(QStringLiteral("Settings categories"));
+        m_navList->setFixedWidth(242);
         m_navList->setIconSize(QSize(18, 18));
 
-        const std::vector<std::pair<QString, QString>> sections = {
-            {QStringLiteral("Appearance"), QStringLiteral("appearance")},
-            {QStringLiteral("Wallpaper"), QStringLiteral("wallpaper")},
-            {QStringLiteral("Desktop & Dock"), QStringLiteral("dock")},
-            {QStringLiteral("Display"), QStringLiteral("display")},
-            {QStringLiteral("Sound"), QStringLiteral("sound")},
-            {QStringLiteral("Network"), QStringLiteral("network")},
-            {QStringLiteral("Bluetooth"), QStringLiteral("bluetooth")},
-            {QStringLiteral("Notifications"), QStringLiteral("notifications")},
-            {QStringLiteral("Power"), QStringLiteral("power")},
-            {QStringLiteral("Users & Accounts"), QStringLiteral("users")},
-            {QStringLiteral("Privacy & Security"), QStringLiteral("security")},
-            {QStringLiteral("Applications"), QStringLiteral("apps")},
-            {QStringLiteral("Accessibility"), QStringLiteral("accessibility")},
-            {QStringLiteral("System"), QStringLiteral("system")},
-            {QStringLiteral("Hardware & Drivers"), QStringLiteral("drivers")}
+        struct NavEntry { int pageIdx; const char* label; const char* icon; };
+        const NavEntry entries[] = {
+            {-1, "PERSONALIZATION", ""},
+            {0,  "Appearance", "appearance"},
+            {1,  "Wallpaper", "wallpaper"},
+            {2,  "Desktop & Dock", "dock"},
+            {-1, "NETWORK & DEVICES", ""},
+            {5,  "Network & Internet", "network"},
+            {6,  "Bluetooth", "bluetooth"},
+            {14, "Printers & Input", "drivers"},
+            {-1, "SYSTEM & DISPLAYS", ""},
+            {3,  "Display", "display"},
+            {4,  "Sound", "sound"},
+            {8,  "Power & Battery", "power"},
+            {7,  "Notifications", "notifications"},
+            {16, "Date, Time & Language", "system"},
+            {-1, "ACCOUNTS & PRIVACY", ""},
+            {9,  "Users & Accounts", "users"},
+            {10, "Privacy & Security", "security"},
+            {12, "Accessibility", "accessibility"},
+            {-1, "APPS & HARDWARE", ""},
+            {11, "Applications", "apps"},
+            {15, "Hardware & Drivers", "drivers"},
+            {13, "System & Updates", "system"},
         };
-        for (const auto& [label, key] : sections) {
-            m_navList->addItem(new QListWidgetItem(renderSectionIcon(key, 18), label));
+        for (const auto& e : entries) {
+            if (e.pageIdx < 0) {
+                auto* hdr = new QListWidgetItem(QString::fromLatin1(e.label));
+                hdr->setFlags(Qt::NoItemFlags);
+                m_navList->addItem(hdr);
+            } else {
+                auto* item = new QListWidgetItem(renderSectionIcon(QString::fromLatin1(e.icon), 18), QString::fromLatin1(e.label));
+                item->setData(Qt::UserRole, e.pageIdx);
+                m_navList->addItem(item);
+            }
         }
-        leftCol->addWidget(brand);
+        leftCol->addLayout(brandRow);
         leftCol->addWidget(m_navSearch);
         leftCol->addWidget(m_navList, 1);
         outer->addLayout(leftCol);
@@ -571,7 +664,9 @@ private:
         m_stack->addWidget(wrapScrollable(buildApplicationsPage()));
         m_stack->addWidget(wrapScrollable(buildAccessibilityPage()));
         m_stack->addWidget(wrapScrollable(buildSystemPage()));
+        m_stack->addWidget(wrapScrollable(buildDevicesPage()));
         m_stack->addWidget(wrapScrollable(buildDriversPage()));
+        m_stack->addWidget(wrapScrollable(buildDateTimePage()));
         rightCol->addWidget(m_stack, 1);
 
         // Persistent action bar (two rows prevent button clipping at 820px netbook width)
@@ -602,16 +697,36 @@ private:
         outer->addLayout(rightCol, 1);
 
         connect(m_navList, &QListWidget::currentRowChanged, this, [this](int row) {
-            if (row >= 0 && row < m_stack->count()) {
-                m_stack->setCurrentIndex(row);
-                m_sectionTitle->setText(m_navList->item(row)->text());
+            if (row < 0 || row >= m_navList->count()) return;
+            QListWidgetItem* item = m_navList->item(row);
+            const QVariant role = item->data(Qt::UserRole);
+            if (!role.isValid()) return;
+            const int pageIdx = role.toInt();
+            if (pageIdx >= 0 && pageIdx < m_stack->count()) {
+                m_stack->setCurrentIndex(pageIdx);
+                m_sectionTitle->setText(item->text());
             }
         });
         connect(m_navSearch, &QLineEdit::textChanged, this, [this](const QString& q) {
             const QString needle = q.trimmed().toLower();
+            int lastHdrIdx = -1;
+            bool groupHasVisible = false;
             for (int i = 0; i < m_navList->count(); ++i) {
                 QListWidgetItem* item = m_navList->item(i);
-                item->setHidden(!needle.isEmpty() && !item->text().toLower().contains(needle));
+                if (!item->data(Qt::UserRole).isValid()) {
+                    if (lastHdrIdx >= 0) {
+                        m_navList->item(lastHdrIdx)->setHidden(!needle.isEmpty() && !groupHasVisible);
+                    }
+                    lastHdrIdx = i;
+                    groupHasVisible = false;
+                } else {
+                    const bool show = needle.isEmpty() || item->text().toLower().contains(needle);
+                    item->setHidden(!show);
+                    if (show) groupHasVisible = true;
+                }
+            }
+            if (lastHdrIdx >= 0) {
+                m_navList->item(lastHdrIdx)->setHidden(!needle.isEmpty() && !groupHasVisible);
             }
         });
         connect(btnApply, &QPushButton::clicked, this, &GiriSettingsWindow::applyAndSave);
@@ -643,7 +758,7 @@ private:
             m_statusMsg->setText(QStringLiteral("Defaults restored and saved."));
         });
 
-        m_navList->setCurrentRow(0);
+        selectSection(0);
     }
 
     QWidget* buildAppearancePage() {
@@ -800,11 +915,15 @@ private:
         m_wallpaperPreview = new QLabel;
         m_wallpaperPreview->setAlignment(Qt::AlignCenter);
         m_wallpaperPreview->setMinimumHeight(190);
-        m_wallpaperPreview->setStyleSheet(QStringLiteral("background: #060B17; border: 1px solid rgba(56,189,248,46); border-radius: 12px; padding: 8px;"));
+        const bool wpLight = (m_cfg.appearance().themeMode == giri::shell::ThemeMode::Light);
+        m_wallpaperPreview->setStyleSheet(wpLight
+            ? QStringLiteral("background: #E2E8F0; border: 1px solid rgba(2,132,199,60); border-radius: 12px; padding: 8px;")
+            : QStringLiteral("background: #060B17; border: 1px solid rgba(56,189,248,46); border-radius: 12px; padding: 8px;"));
         body->addWidget(m_wallpaperPreview);
 
         m_wallpaperMeta = new QLabel;
-        m_wallpaperMeta->setStyleSheet(QStringLiteral("color: #94A3B8; font-size: 12px; padding: 2px 0;"));
+        m_wallpaperMeta->setStyleSheet(QStringLiteral("color: %1; font-size: 12px; padding: 2px 0;")
+            .arg(wpLight ? QStringLiteral("#475569") : QStringLiteral("#94A3B8")));
         body->addWidget(m_wallpaperMeta);
 
         m_wallpaperGallery = new QListWidget;
@@ -816,10 +935,15 @@ private:
         m_wallpaperGallery->setGridSize(QSize(188, 138));
         m_wallpaperGallery->setSpacing(10);
         m_wallpaperGallery->setMinimumHeight(310);
-        m_wallpaperGallery->setStyleSheet(QStringLiteral(
-            "QListWidget { background: #060B17; border: 1px solid rgba(56,189,248,36); border-radius: 12px; padding: 10px; }"
-            "QListWidget::item { color: #CBD5E1; border: 2px solid transparent; border-radius: 10px; padding: 6px; }"
-            "QListWidget::item:selected { background: rgba(14,165,233,52); border: 2px solid #38BDF8; color: #FFFFFF; }"));
+        m_wallpaperGallery->setStyleSheet(wpLight
+            ? QStringLiteral(
+                "QListWidget { background: #F1F5F9; border: 1px solid rgba(2,132,199,50); border-radius: 12px; padding: 10px; }"
+                "QListWidget::item { color: #0F172A; border: 2px solid transparent; border-radius: 10px; padding: 6px; }"
+                "QListWidget::item:selected { background: rgba(2,132,199,36); border: 2px solid #0284C7; color: #0F172A; }")
+            : QStringLiteral(
+                "QListWidget { background: #060B17; border: 1px solid rgba(56,189,248,36); border-radius: 12px; padding: 10px; }"
+                "QListWidget::item { color: #CBD5E1; border: 2px solid transparent; border-radius: 10px; padding: 6px; }"
+                "QListWidget::item:selected { background: rgba(14,165,233,52); border: 2px solid #38BDF8; color: #FFFFFF; }"));
 
         const QStringList wpDirs = {
             QStringLiteral("/usr/share/backgrounds/giri-os"),
@@ -979,7 +1103,46 @@ private:
             syncControlsFromConfig();
             m_statusMsg->setText(QStringLiteral("Default Topbar layout & pins restored."));
         });
-        form->addRow(QStringLiteral("Topbar Pins (%1):").arg(m_topbarModel.pins().size()), resetTopbarBtn);
+        m_tbPinsCountLbl = new QLabel(QStringLiteral("Topbar Pins (%1):").arg(m_topbarModel.pins().size()));
+        form->addRow(m_tbPinsCountLbl, resetTopbarBtn);
+
+        QFormLayout* pinForm = nullptr;
+        body->addWidget(makeCard(
+            QStringLiteral("Customizable Topbar Pins"),
+            QStringLiteral("Updates the Topbar immediately and persists across logout/reboot independently of Dock pins (~/.config/giri/topbar-pins.json)."),
+            pinForm));
+        const std::vector<giri::shell::TopbarPinEntry> pinCatalog = {
+            {"giri-control", "Control Center", "system", true, true},
+            {"brave-browser", "Brave Browser", "app", false, true},
+            {"giri-store", "Giri Store", "app", false, true},
+            {"giri-files", "Giri Files", "app", false, true},
+            {"giri-terminal", "Terminal", "app", false, true},
+            {"giri-editor", "Editor", "app", false, true},
+            {"giri-monitor", "Monitor", "system", true, true},
+            {"giri-osk", "On-Screen Keyboard", "system", true, true},
+        };
+        m_tbPinChecks.clear();
+        for (const auto& entry : pinCatalog) {
+            auto* chk = new QCheckBox(QStringLiteral("Show %1 pin on Topbar").arg(QString::fromStdString(entry.label)));
+            chk->setAccessibleName(QStringLiteral("Topbar pin: %1").arg(QString::fromStdString(entry.label)));
+            chk->setChecked(m_topbarModel.isPinned(entry.id));
+            const auto capEntry = entry;
+            connect(chk, &QCheckBox::toggled, this, [this, capEntry](bool on) {
+                if (m_suppressTbPinSignal) return;
+                if (on) {
+                    (void)m_topbarModel.pinApp(capEntry);
+                } else {
+                    (void)m_topbarModel.unpinApp(capEntry.id);
+                }
+                const bool saved = m_topbarModel.saveToFile(giri::shell::TopbarModel::defaultConfigPath(m_store.configDir()));
+                if (m_tbPinsCountLbl) m_tbPinsCountLbl->setText(QStringLiteral("Topbar Pins (%1):").arg(m_topbarModel.pins().size()));
+                m_statusMsg->setText(saved
+                    ? QStringLiteral("Topbar pin '%1' %2 immediately.").arg(QString::fromStdString(capEntry.label), on ? QStringLiteral("enabled") : QStringLiteral("hidden"))
+                    : QStringLiteral("Failed to save ~/.config/giri/topbar-pins.json"));
+            });
+            pinForm->addRow(QString::fromStdString(entry.label) + QLatin1Char(':'), chk);
+            m_tbPinChecks.emplace_back(entry.id, chk);
+        }
 
         auto* resetDockBtn = new QPushButton(QStringLiteral("Restore Default Dock Pins"));
         resetDockBtn->setMinimumHeight(32);
@@ -1016,33 +1179,70 @@ private:
         const QString nlBin = findFirstExecutable({QStringLiteral("giri-nightlight-native")});
         auto* nlBtn = new QPushButton(nlBin.isEmpty() ? QStringLiteral("Night Light (Unavailable)") : QStringLiteral("Open Night Light"));
         nlBtn->setMinimumHeight(32);
+        nlBtn->setAccessibleName(QStringLiteral("Open Night Light"));
         nlBtn->setEnabled(!nlBin.isEmpty());
         connect(nlBtn, &QPushButton::clicked, this, [nlBin]() { (void)QProcess::startDetached(nlBin, {}); });
         form->addRow(QStringLiteral("Color Temperature:"), nlBtn);
+
+        auto* brightSlider = new QSlider(Qt::Horizontal);
+        brightSlider->setRange(20, 100);
+        brightSlider->setValue(100);
+        brightSlider->setMinimumWidth(240);
+        brightSlider->setAccessibleName(QStringLiteral("Software display brightness"));
+        connect(brightSlider, &QSlider::sliderReleased, this, [this, brightSlider]() {
+            const double factor = static_cast<double>(brightSlider->value()) / 100.0;
+            const bool ok = (giri_sys_set_xrandr_brightness(factor) == GIRI_SYS_OK);
+            m_statusMsg->setText(ok ? QStringLiteral("Display brightness set to %1% (XRandR gamma).").arg(brightSlider->value())
+                                    : QStringLiteral("XRandR brightness adjustment unavailable."));
+        });
+        form->addRow(QStringLiteral("Software Brightness:"), brightSlider);
         body->addStretch();
         return page;
     }
 
     QWidget* buildSoundPage() {
         QVBoxLayout* body = nullptr;
-        QWidget* page = makePageShell(QStringLiteral("Live audio output control via libgirisys (PipeWire / PulseAudio)."), body);
+        QWidget* page = makePageShell(QStringLiteral("Live audio output & input controls via libgirisys (PipeWire / PulseAudio)."), body);
 
         QFormLayout* form = nullptr;
-        body->addWidget(makeCard(QStringLiteral("Output Device"), QString(), form));
+        body->addWidget(makeCard(QStringLiteral("Output Device & Volume"), QString(), form));
         giri_sys_audio_t aud{};
         if (giri_sys_query_audio(&aud) == GIRI_SYS_OK && aud.available) {
-            form->addRow(QStringLiteral("Default Sink:"), new QLabel(QString::fromUtf8(aud.sink_name)));
+            auto* sinkCombo = new QComboBox;
+            sinkCombo->setAccessibleName(QStringLiteral("Default output device"));
+            giri_sys_audio_dev_t sinks[16]{};
+            size_t sinkCnt = 0;
+            if (giri_sys_list_audio_sinks(sinks, 16U, &sinkCnt) == GIRI_SYS_OK) {
+                int defIdx = 0;
+                for (size_t i = 0; i < sinkCnt; ++i) {
+                    const QString lbl = sinks[i].description[0] ? QString::fromUtf8(sinks[i].description) : QString::fromUtf8(sinks[i].name);
+                    sinkCombo->addItem(lbl, QString::fromUtf8(sinks[i].name));
+                    if (sinks[i].is_default) defIdx = static_cast<int>(i);
+                }
+                if (sinkCnt > 0) sinkCombo->setCurrentIndex(defIdx);
+            } else {
+                sinkCombo->addItem(QString::fromUtf8(aud.sink_name), QString::fromUtf8(aud.sink_name));
+            }
+            connect(sinkCombo, &QComboBox::activated, this, [this, sinkCombo](int idx) {
+                const QString nm = sinkCombo->itemData(idx).toString();
+                if (!nm.isEmpty()) {
+                    const bool ok = (giri_sys_set_default_sink(nm.toUtf8().constData()) == GIRI_SYS_OK);
+                    m_statusMsg->setText(ok ? QStringLiteral("Default audio output switched.") : QStringLiteral("Failed to switch output device."));
+                }
+            });
+            form->addRow(QStringLiteral("Output Device:"), sinkCombo);
+
             auto* volWrap = new QHBoxLayout;
             auto* volSlider = new QSlider(Qt::Horizontal);
             volSlider->setRange(0, 100);
             volSlider->setMinimumWidth(260);
+            volSlider->setAccessibleName(QStringLiteral("Output volume"));
             volSlider->setValue(static_cast<int>(aud.volume_pct));
             auto* volVal = new QLabel(QStringLiteral("%1%").arg(aud.volume_pct));
             volVal->setFixedWidth(44);
-            connect(volSlider, &QSlider::valueChanged, volVal, [volVal](int v) { volVal->setText(QStringLiteral("%1%").arg(v)); });
-            connect(volSlider, &QSlider::sliderReleased, this, [this, volSlider]() {
-                const bool ok = (giri_sys_set_audio_volume(static_cast<uint32_t>(volSlider->value())) == GIRI_SYS_OK);
-                m_statusMsg->setText(ok ? QStringLiteral("Audio volume updated.") : QStringLiteral("Failed to update audio volume."));
+            connect(volSlider, &QSlider::valueChanged, this, [this, volVal](int v) {
+                volVal->setText(QStringLiteral("%1%").arg(v));
+                (void)giri_sys_set_audio_volume(static_cast<uint32_t>(v));
             });
             volWrap->addWidget(volSlider, 1);
             volWrap->addWidget(volVal);
@@ -1050,6 +1250,7 @@ private:
             vw->setLayout(volWrap);
             form->addRow(QStringLiteral("Output Volume:"), vw);
             auto* muteChk = new QCheckBox(QStringLiteral("Mute output"));
+            muteChk->setAccessibleName(QStringLiteral("Mute audio output"));
             muteChk->setChecked(aud.muted);
             connect(muteChk, &QCheckBox::toggled, this, [this](bool m) {
                 const bool ok = (giri_sys_set_audio_mute(m) == GIRI_SYS_OK);
@@ -1061,70 +1262,333 @@ private:
             form->addRow(QStringLiteral("Audio Status:"),
                          new QLabel(QStringLiteral("Audio daemon (PipeWire/PulseAudio) is unavailable in this environment.")));
         }
+
+        QFormLayout* inForm = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Microphone & Input"), QString(), inForm));
+        giri_sys_mic_t mic{};
+        if (giri_sys_query_mic(&mic) == GIRI_SYS_OK && mic.available) {
+            auto* srcCombo = new QComboBox;
+            srcCombo->setAccessibleName(QStringLiteral("Default input microphone"));
+            giri_sys_audio_dev_t srcs[16]{};
+            size_t srcCnt = 0;
+            if (giri_sys_list_audio_sources(srcs, 16U, &srcCnt) == GIRI_SYS_OK) {
+                int defIdx = 0;
+                for (size_t i = 0; i < srcCnt; ++i) {
+                    const QString lbl = srcs[i].description[0] ? QString::fromUtf8(srcs[i].description) : QString::fromUtf8(srcs[i].name);
+                    srcCombo->addItem(lbl, QString::fromUtf8(srcs[i].name));
+                    if (srcs[i].is_default) defIdx = static_cast<int>(i);
+                }
+                if (srcCnt > 0) srcCombo->setCurrentIndex(defIdx);
+            }
+            connect(srcCombo, &QComboBox::activated, this, [this, srcCombo](int idx) {
+                const QString nm = srcCombo->itemData(idx).toString();
+                if (!nm.isEmpty()) {
+                    const bool ok = (giri_sys_set_default_source(nm.toUtf8().constData()) == GIRI_SYS_OK);
+                    m_statusMsg->setText(ok ? QStringLiteral("Default microphone switched.") : QStringLiteral("Failed to switch input device."));
+                }
+            });
+            inForm->addRow(QStringLiteral("Input Device:"), srcCombo);
+            auto* micSlider = new QSlider(Qt::Horizontal);
+            micSlider->setRange(0, 100);
+            micSlider->setValue(static_cast<int>(mic.volume_pct));
+            micSlider->setAccessibleName(QStringLiteral("Microphone volume"));
+            connect(micSlider, &QSlider::sliderReleased, this, [this, micSlider]() {
+                const bool ok = (giri_sys_set_mic_volume(static_cast<uint32_t>(micSlider->value())) == GIRI_SYS_OK);
+                m_statusMsg->setText(ok ? QStringLiteral("Microphone volume updated.") : QStringLiteral("Failed to update microphone volume."));
+            });
+            inForm->addRow(QStringLiteral("Input Volume:"), micSlider);
+            auto* micMuteChk = new QCheckBox(QStringLiteral("Mute microphone"));
+            micMuteChk->setAccessibleName(QStringLiteral("Mute microphone"));
+            micMuteChk->setChecked(mic.muted);
+            connect(micMuteChk, &QCheckBox::toggled, this, [this](bool m) {
+                const bool ok = (giri_sys_set_mic_mute(m) == GIRI_SYS_OK);
+                m_statusMsg->setText(ok ? (m ? QStringLiteral("Microphone muted.") : QStringLiteral("Microphone unmuted."))
+                                        : QStringLiteral("Failed to change microphone mute."));
+            });
+            inForm->addRow(QStringLiteral("Mic Mute:"), micMuteChk);
+        } else {
+            inForm->addRow(QStringLiteral("Microphone:"), new QLabel(QStringLiteral("No physical microphone input device detected.")));
+        }
         body->addStretch();
         return page;
     }
 
     QWidget* buildNetworkPage() {
         QVBoxLayout* body = nullptr;
-        QWidget* page = makePageShell(QStringLiteral("Live connectivity status reported by NetworkManager / libgirisys."), body);
+        QWidget* page = makePageShell(QStringLiteral("Real NetworkManager status, Wi-Fi radio controls, Ethernet devices, and saved connections."), body);
 
         QFormLayout* form = nullptr;
-        body->addWidget(makeCard(QStringLiteral("Network Status"), QString(), form));
-        giri_sys_network_t net{};
-        if (giri_sys_query_network(&net) == GIRI_SYS_OK && net.available) {
-            form->addRow(QStringLiteral("Connectivity:"), new QLabel(net.connected ? QStringLiteral("Connected") : QStringLiteral("Disconnected")));
-        } else {
-            form->addRow(QStringLiteral("Connectivity:"), new QLabel(QStringLiteral("NetworkManager unavailable in this environment.")));
-        }
+        body->addWidget(makeCard(QStringLiteral("Network Status & Radios"), QString(), form));
+        auto* connLbl = new QLabel;
+        auto* detailsLbl = new QLabel;
+        detailsLbl->setWordWrap(true);
+        detailsLbl->setMinimumWidth(360);
+        detailsLbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+        auto* msgLbl = new QLabel;
+        msgLbl->setWordWrap(true);
+        msgLbl->setMinimumWidth(360);
+        auto* wifiBtn = new QPushButton;
+        auto* airBtn = new QPushButton;
+        const bool isLight = (m_cfg.appearance().themeMode == giri::shell::ThemeMode::Light);
+        const QString listCss = isLight
+            ? QStringLiteral("QListWidget { background: #FFFFFF; color: #0F172A; border: 1px solid #CBD5E1; border-radius: 8px; padding: 4px; } QListWidget::item { padding: 6px 8px; border-radius: 6px; } QListWidget::item:selected { background: #2563EB; color: #FFFFFF; }")
+            : QStringLiteral("QListWidget { background: #080D1A; color: #F1F5F9; border: 1px solid #1E293B; border-radius: 8px; padding: 4px; } QListWidget::item { padding: 6px 8px; border-radius: 6px; } QListWidget::item:selected { background: #2563EB; color: #FFFFFF; }");
+        auto* devList = new QListWidget;
+        devList->setMinimumHeight(140);
+        devList->setStyleSheet(listCss);
+        auto* savedList = new QListWidget;
+        savedList->setMinimumHeight(120);
+        savedList->setStyleSheet(listCss);
+
+        auto refreshNet = [connLbl, detailsLbl, wifiBtn, airBtn, devList, savedList]() {
+            giri_sys_network_t net{};
+            devList->clear();
+            savedList->clear();
+            if (giri_sys_query_network(&net) != GIRI_SYS_OK || !net.available) {
+                connLbl->setText(QStringLiteral("NetworkManager unavailable in this environment."));
+                detailsLbl->setText(QStringLiteral("Start NetworkManager to manage Wi-Fi and Ethernet."));
+                wifiBtn->setEnabled(false);
+                wifiBtn->setText(QStringLiteral("Wi-Fi Unavailable"));
+                airBtn->setEnabled(false);
+                airBtn->setText(QStringLiteral("Airplane Mode Unavailable"));
+                return;
+            }
+            connLbl->setText(net.connected ? QStringLiteral("Connected")
+                : (net.connecting ? QStringLiteral("Connecting...") : QStringLiteral("Disconnected")));
+            const QString typeStr = (net.type == GIRI_NET_WIFI) ? QStringLiteral("Wi-Fi")
+                : (net.type == GIRI_NET_ETHERNET ? QStringLiteral("Ethernet") : QStringLiteral("Network"));
+            detailsLbl->setText(QStringLiteral("Type: %1  •  IP: %2%3")
+                .arg(typeStr, net.ip_addr[0] ? QString::fromUtf8(net.ip_addr) : QStringLiteral("N/A"),
+                     net.ssid[0] ? QStringLiteral("  •  SSID: %1 (%2%)").arg(QString::fromUtf8(net.ssid)).arg(net.signal_pct) : QString()));
+            wifiBtn->setEnabled(net.wifi_hw_enabled);
+            wifiBtn->setText(!net.wifi_hw_enabled ? QStringLiteral("No Wi-Fi Hardware")
+                : (net.wifi_enabled ? QStringLiteral("Disable Wi-Fi") : QStringLiteral("Enable Wi-Fi")));
+            wifiBtn->setProperty("nextState", !net.wifi_enabled);
+            airBtn->setEnabled(true);
+            airBtn->setText(net.airplane_mode ? QStringLiteral("Turn Airplane Mode Off") : QStringLiteral("Turn Airplane Mode On"));
+            airBtn->setProperty("nextState", !net.airplane_mode);
+
+            giri_sys_net_device_t devs[16]{};
+            size_t dcnt = 0;
+            if (giri_sys_list_net_devices(devs, 16U, &dcnt) == GIRI_SYS_OK) {
+                for (size_t i = 0; i < dcnt; ++i) {
+                    const QString t = (devs[i].type == GIRI_NET_WIFI) ? QStringLiteral("Wi-Fi") : QStringLiteral("Ethernet");
+                    devList->addItem(QStringLiteral("%1 (%2) — %3%4")
+                        .arg(t, QString::fromUtf8(devs[i].iface),
+                             devs[i].connected ? QStringLiteral("Connected") : QStringLiteral("Disconnected"),
+                             devs[i].ip_addr[0] ? QStringLiteral(" • %1").arg(QString::fromUtf8(devs[i].ip_addr)) : QString()));
+                }
+            }
+            giri_sys_saved_conn_t sc[32]{};
+            size_t scnt = 0;
+            if (giri_sys_list_saved_connections(sc, 32U, &scnt) == GIRI_SYS_OK) {
+                for (size_t i = 0; i < scnt; ++i) {
+                    auto* it = new QListWidgetItem(QStringLiteral("%1 (%2)")
+                        .arg(QString::fromUtf8(sc[i].name), QString::fromUtf8(sc[i].type)));
+                    it->setData(Qt::UserRole, QString::fromUtf8(sc[i].conn_path));
+                    savedList->addItem(it);
+                }
+            }
+        };
+        connect(wifiBtn, &QPushButton::clicked, this, [wifiBtn, msgLbl, refreshNet]() {
+            char err[256] = {0};
+            const bool next = wifiBtn->property("nextState").toBool();
+            const auto rc = giri_sys_set_wifi_enabled(next, err, sizeof(err));
+            msgLbl->setText(rc == GIRI_SYS_OK ? (next ? QStringLiteral("Wi-Fi enabled.") : QStringLiteral("Wi-Fi disabled.")) : QString::fromUtf8(err));
+            refreshNet();
+        });
+        connect(airBtn, &QPushButton::clicked, this, [airBtn, msgLbl, refreshNet]() {
+            char err[256] = {0};
+            const bool next = airBtn->property("nextState").toBool();
+            const auto rc = giri_sys_set_airplane_mode(next, err, sizeof(err));
+            msgLbl->setText(rc == GIRI_SYS_OK ? (next ? QStringLiteral("Airplane Mode enabled.") : QStringLiteral("Airplane Mode disabled.")) : QString::fromUtf8(err));
+            refreshNet();
+        });
+        form->addRow(QStringLiteral("Connectivity:"), connLbl);
+        form->addRow(QStringLiteral("Details:"), detailsLbl);
+        auto* btnRow = new QHBoxLayout;
+        btnRow->addWidget(wifiBtn);
+        btnRow->addWidget(airBtn);
+        auto* btnRowWrap = new QWidget;
+        btnRowWrap->setLayout(btnRow);
+        form->addRow(QStringLiteral("Radios:"), btnRowWrap);
+        form->addRow(QStringLiteral("Status:"), msgLbl);
+
+        QFormLayout* devForm = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Devices"), QStringLiteral("Active Ethernet and Wi-Fi adapters reported by NetworkManager."), devForm));
+        devForm->addRow(devList);
+
+        QFormLayout* savedForm = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Saved Connections"), QStringLiteral("Manage saved profiles or launch Advanced Connections for VPN/802.1X."), savedForm));
+        savedForm->addRow(savedList);
+        auto* forgetBtn = new QPushButton(QStringLiteral("Forget Selected"));
+        connect(forgetBtn, &QPushButton::clicked, this, [savedList, msgLbl, refreshNet]() {
+            auto* cur = savedList->currentItem();
+            if (!cur) return;
+            const QString cp = cur->data(Qt::UserRole).toString();
+            char err[256] = {0};
+            const auto rc = giri_sys_delete_connection(cp.toUtf8().constData(), err, sizeof(err));
+            msgLbl->setText(rc == GIRI_SYS_OK ? QStringLiteral("Saved connection removed.") : QString::fromUtf8(err));
+            refreshNet();
+        });
         const QString nmBin = findFirstExecutable({QStringLiteral("nm-connection-editor")});
-        auto* nmBtn = new QPushButton(nmBin.isEmpty() ? QStringLiteral("Connection Editor (Not Installed)") : QStringLiteral("Open Network Connections"));
-        nmBtn->setMinimumHeight(32);
+        auto* nmBtn = new QPushButton(nmBin.isEmpty() ? QStringLiteral("Advanced Connections (Not Installed)") : QStringLiteral("Advanced Connections..."));
         nmBtn->setEnabled(!nmBin.isEmpty());
         connect(nmBtn, &QPushButton::clicked, this, [nmBin]() { (void)QProcess::startDetached(nmBin, {}); });
-        form->addRow(QStringLiteral("Configuration:"), nmBtn);
+        auto* actRow = new QHBoxLayout;
+        actRow->addWidget(forgetBtn);
+        actRow->addWidget(nmBtn);
+        auto* actWrap = new QWidget;
+        actWrap->setLayout(actRow);
+        savedForm->addRow(actWrap);
+
+        refreshNet();
         body->addStretch();
         return page;
     }
 
     QWidget* buildBluetoothPage() {
         QVBoxLayout* body = nullptr;
-        QWidget* page = makePageShell(QStringLiteral("Hardware Bluetooth adapter state via BlueZ / libgirisys."), body);
+        QWidget* page = makePageShell(QStringLiteral("Live BlueZ Bluetooth adapter, discovery, pairing, and device controls."), body);
 
         QFormLayout* form = nullptr;
         body->addWidget(makeCard(QStringLiteral("Bluetooth Adapter"), QString(), form));
-        giri_sys_bluetooth_t bt{};
-        if (giri_sys_query_bluetooth(&bt) == GIRI_SYS_OK && bt.available) {
-            form->addRow(QStringLiteral("Status:"), new QLabel(bt.powered ? QStringLiteral("Enabled") : QStringLiteral("Disabled")));
-        } else {
-            form->addRow(QStringLiteral("Status:"), new QLabel(QStringLiteral("No Bluetooth adapter or BlueZ service available.")));
+        auto* statusLbl = new QLabel;
+        auto* pwrBtn = new QPushButton;
+        auto* scanBtn = new QPushButton(QStringLiteral("Start Discovery"));
+        auto* devList = new QListWidget;
+        devList->setObjectName(QStringLiteral("Card"));
+        devList->setMinimumHeight(160);
+        devList->setAccessibleName(QStringLiteral("Bluetooth devices"));
+        auto* msgLbl = new QLabel;
+        msgLbl->setWordWrap(true);
+
+        auto refreshBt = [statusLbl, pwrBtn, scanBtn, devList]() {
+            devList->clear();
+            giri_sys_bluetooth_t bt{};
+            if (giri_sys_query_bluetooth(&bt) != GIRI_SYS_OK || !bt.available) {
+                statusLbl->setText(QStringLiteral("No Bluetooth adapter or BlueZ service available."));
+                pwrBtn->setEnabled(false);
+                pwrBtn->setText(QStringLiteral("Bluetooth Unavailable"));
+                scanBtn->setEnabled(false);
+                return;
+            }
+            statusLbl->setText(bt.powered ? QStringLiteral("Enabled (%1 connected)").arg(bt.connected_count) : QStringLiteral("Disabled"));
+            pwrBtn->setEnabled(true);
+            pwrBtn->setText(bt.powered ? QStringLiteral("Turn Bluetooth Off") : QStringLiteral("Turn Bluetooth On"));
+            pwrBtn->setProperty("nextPwr", !bt.powered);
+            scanBtn->setEnabled(bt.powered);
+            giri_sys_bt_device_t devs[32]{};
+            size_t cnt = 0;
+            if (giri_sys_list_bt_devices(devs, 32U, &cnt) == GIRI_SYS_OK) {
+                for (size_t i = 0; i < cnt; ++i) {
+                    const QString tag = devs[i].connected ? QStringLiteral("Connected")
+                        : (devs[i].paired ? QStringLiteral("Paired") : QStringLiteral("Available"));
+                    auto* it = new QListWidgetItem(QStringLiteral("%1 (%2) — %3")
+                        .arg(QString::fromUtf8(devs[i].name), QString::fromUtf8(devs[i].address), tag));
+                    it->setData(Qt::UserRole, QString::fromUtf8(devs[i].obj_path));
+                    devList->addItem(it);
+                }
+            }
+        };
+        connect(pwrBtn, &QPushButton::clicked, this, [pwrBtn, msgLbl, refreshBt]() {
+            char err[256] = {0};
+            const bool next = pwrBtn->property("nextPwr").toBool();
+            const auto rc = giri_sys_set_bt_powered(next, err, sizeof(err));
+            msgLbl->setText(rc == GIRI_SYS_OK ? (next ? QStringLiteral("Bluetooth enabled.") : QStringLiteral("Bluetooth disabled.")) : QString::fromUtf8(err));
+            refreshBt();
+        });
+        connect(scanBtn, &QPushButton::clicked, this, [msgLbl, refreshBt]() {
+            char err[256] = {0};
+            const auto rc = giri_sys_bt_start_scan(true, err, sizeof(err));
+            msgLbl->setText(rc == GIRI_SYS_OK ? QStringLiteral("Bluetooth discovery started.") : QString::fromUtf8(err));
+            refreshBt();
+        });
+        form->addRow(QStringLiteral("Status:"), statusLbl);
+        auto* btBtns = new QHBoxLayout;
+        btBtns->addWidget(pwrBtn);
+        btBtns->addWidget(scanBtn);
+        auto* btWrap = new QWidget;
+        btWrap->setLayout(btBtns);
+        form->addRow(QStringLiteral("Controls:"), btWrap);
+        form->addRow(QStringLiteral("Feedback:"), msgLbl);
+
+        QFormLayout* devForm = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Devices"), QStringLiteral("Select a device to pair, connect, disconnect, or remove."), devForm));
+        devForm->addRow(devList);
+        auto* actRow = new QHBoxLayout;
+        for (const auto& [label, act] : std::vector<std::pair<QString, QString>>{
+                 {QStringLiteral("Pair"), QStringLiteral("pair")},
+                 {QStringLiteral("Connect"), QStringLiteral("connect")},
+                 {QStringLiteral("Disconnect"), QStringLiteral("disconnect")},
+                 {QStringLiteral("Remove"), QStringLiteral("remove")}}) {
+            auto* b = new QPushButton(label);
+            b->setAccessibleName(label + QStringLiteral(" Bluetooth device"));
+            connect(b, &QPushButton::clicked, this, [devList, msgLbl, refreshBt, act]() {
+                auto* cur = devList->currentItem();
+                if (!cur) return;
+                char err[256] = {0};
+                const auto rc = giri_sys_bt_device_action(cur->data(Qt::UserRole).toString().toUtf8().constData(), act.toUtf8().constData(), err, sizeof(err));
+                msgLbl->setText(rc == GIRI_SYS_OK ? QStringLiteral("Bluetooth '%1' succeeded.").arg(act) : QString::fromUtf8(err));
+                refreshBt();
+            });
+            actRow->addWidget(b);
         }
+        auto* actWrap = new QWidget;
+        actWrap->setLayout(actRow);
+        devForm->addRow(actWrap);
+        refreshBt();
         body->addStretch();
         return page;
     }
 
     QWidget* buildNotificationsPage() {
         QVBoxLayout* body = nullptr;
-        QWidget* page = makePageShell(QStringLiteral("Per-user notification preference and live Dunst daemon status."), body);
+        QWidget* page = makePageShell(QStringLiteral("Per-user notification preference, live Do Not Disturb, and Dunst daemon control."), body);
 
         QFormLayout* form = nullptr;
         body->addWidget(makeCard(QStringLiteral("Notification Delivery"), QString(), form));
         m_notifChk = new QCheckBox(QStringLiteral("Enable desktop notifications"));
+        m_notifChk->setAccessibleName(QStringLiteral("Enable desktop notifications"));
+        auto* dndBtn = new QPushButton(QStringLiteral("Toggle Do Not Disturb"));
+        auto* clrBtn = new QPushButton(QStringLiteral("Clear History"));
+        auto* daemonLbl = new QLabel(queryDunstStatus());
+        connect(dndBtn, &QPushButton::clicked, this, [daemonLbl]() {
+            const QString dunstctl = findFirstExecutable({QStringLiteral("dunstctl")});
+            if (!dunstctl.isEmpty()) {
+                QProcess::execute(dunstctl, {QStringLiteral("set-paused"), QStringLiteral("toggle")});
+            }
+            daemonLbl->setText(queryDunstStatus());
+        });
+        connect(clrBtn, &QPushButton::clicked, this, [this]() {
+            const QString dunstctl = findFirstExecutable({QStringLiteral("dunstctl")});
+            if (!dunstctl.isEmpty()) {
+                QProcess::execute(dunstctl, {QStringLiteral("history-clear")});
+                m_statusMsg->setText(QStringLiteral("Notification history cleared."));
+            }
+        });
         form->addRow(QStringLiteral("Notifications:"), m_notifChk);
-        form->addRow(QStringLiteral("Daemon Status:"), new QLabel(queryDunstStatus()));
+        form->addRow(QStringLiteral("Daemon Status:"), daemonLbl);
+        auto* nBtns = new QHBoxLayout;
+        nBtns->addWidget(dndBtn);
+        nBtns->addWidget(clrBtn);
+        auto* nWrap = new QWidget;
+        nWrap->setLayout(nBtns);
+        form->addRow(QStringLiteral("Quick Actions:"), nWrap);
         body->addStretch();
         return page;
     }
 
     QWidget* buildPowerPage() {
         QVBoxLayout* body = nullptr;
-        QWidget* page = makePageShell(QStringLiteral("Live battery, panel backlight, power capabilities, and screen lock timeout."), body);
+        QWidget* page = makePageShell(QStringLiteral("Live battery, backlight, logind power actions, and screen lock timeout."), body);
 
         QFormLayout* form = nullptr;
         body->addWidget(makeCard(QStringLiteral("Power & Idle Lock"), QString(), form));
         giri_sys_battery_t bat{};
         if (giri_sys_query_battery(nullptr, &bat) == GIRI_SYS_OK && bat.available && bat.present) {
-            form->addRow(QStringLiteral("Battery:"), new QLabel(QStringLiteral("%1%").arg(bat.percent)));
+            form->addRow(QStringLiteral("Battery:"), new QLabel(QStringLiteral("%1%  (%2)")
+                .arg(bat.percent).arg(QString::fromUtf8(bat.status[0] ? bat.status : (bat.charging ? "Charging" : "Discharging")))));
         } else {
             form->addRow(QStringLiteral("Battery:"), new QLabel(QStringLiteral("No battery detected (AC / desktop power).")));
         }
@@ -1132,14 +1596,24 @@ private:
         if (giri_sys_query_backlight(nullptr, &bl) == GIRI_SYS_OK && bl.available) {
             form->addRow(QStringLiteral("Panel Backlight:"), new QLabel(QStringLiteral("%1%").arg(bl.percent)));
         } else {
-            form->addRow(QStringLiteral("Panel Backlight:"), new QLabel(QStringLiteral("Hardware backlight control unavailable.")));
+            form->addRow(QStringLiteral("Panel Backlight:"), new QLabel(QStringLiteral("Hardware backlight unavailable (use Display software brightness).")));
         }
         giri_sys_power_caps_t caps{};
         if (giri_sys_query_power_caps(&caps) == GIRI_SYS_OK && caps.available) {
-            form->addRow(QStringLiteral("Can Suspend:"), new QLabel(caps.can_suspend ? QStringLiteral("Yes") : QStringLiteral("No")));
-            form->addRow(QStringLiteral("Can Reboot:"), new QLabel(caps.can_reboot ? QStringLiteral("Yes") : QStringLiteral("No")));
+            form->addRow(QStringLiteral("Capabilities:"), new QLabel(QStringLiteral("Suspend: %1 • Reboot: %2 • PowerOff: %3")
+                .arg(caps.can_suspend ? "Yes" : "No", caps.can_reboot ? "Yes" : "No", caps.can_poweroff ? "Yes" : "No")));
+            auto* susBtn = new QPushButton(QStringLiteral("Suspend Now"));
+            susBtn->setEnabled(caps.can_suspend);
+            connect(susBtn, &QPushButton::clicked, this, [this]() {
+                char err[256] = {0};
+                if (giri_sys_power_action("suspend", err, sizeof(err)) != GIRI_SYS_OK) {
+                    m_statusMsg->setText(QString::fromUtf8(err));
+                }
+            });
+            form->addRow(QStringLiteral("Sleep:"), susBtn);
         }
         m_lockTimeoutBox = new QComboBox;
+        m_lockTimeoutBox->setAccessibleName(QStringLiteral("Idle lock timeout in seconds"));
         m_lockTimeoutBox->addItems({QStringLiteral("0"), QStringLiteral("300"), QStringLiteral("600"), QStringLiteral("900"), QStringLiteral("1800")});
         form->addRow(QStringLiteral("Idle Lock Timeout (s):"), m_lockTimeoutBox);
         body->addStretch();
@@ -1200,8 +1674,41 @@ private:
             (void)girishell::FirstBootModel::loadFromFile(std::string(home) + "/.config/giri/user-setup.json", fb);
         }
         form->addRow(QStringLiteral("Usage Telemetry:"), new QLabel(fb.privacyTelemetry ? QStringLiteral("Opted in") : QStringLiteral("Disabled (default)")));
-        form->addRow(QStringLiteral("APT Signature Policy:"), new QLabel(QStringLiteral("Enforced (unauthenticated installs blocked)")));
-        form->addRow(QStringLiteral("Lock Authentication:"), new QLabel(QStringLiteral("PAM via i3lock / giri-lock (fail-closed wrapper)")));
+        giri_sys_privacy_activity_t priv{};
+        (void)giri_sys_query_privacy_activity(&priv);
+        form->addRow(QStringLiteral("Microphone Capture:"), new QLabel(priv.mic_in_use
+            ? QStringLiteral("ACTIVE (%1)").arg(QString::fromUtf8(priv.mic_proc[0] ? priv.mic_proc : "process"))
+            : QStringLiteral("Idle")));
+        form->addRow(QStringLiteral("Camera Capture:"), new QLabel(priv.cam_in_use
+            ? QStringLiteral("ACTIVE (%1)").arg(QString::fromUtf8(priv.cam_proc[0] ? priv.cam_proc : "process"))
+            : QStringLiteral("Idle")));
+        form->addRow(QStringLiteral("Screen Recording:"), new QLabel(priv.recording_active ? QStringLiteral("ACTIVE") : QStringLiteral("Idle")));
+        const bool portalFound = QFileInfo::exists(QStringLiteral("/usr/libexec/xdg-desktop-portal")) ||
+                                 QFileInfo::exists(QStringLiteral("/usr/lib/xdg-desktop-portal"));
+        const bool sharingFlag = QFileInfo::exists(qEnvironmentVariable("XDG_RUNTIME_DIR") + QStringLiteral("/giri-sharing.state"));
+        form->addRow(QStringLiteral("Screen Sharing (Portal):"), new QLabel(sharingFlag
+            ? QStringLiteral("ACTIVE (stop from Topbar)")
+            : (portalFound ? QStringLiteral("Idle (portal available)")
+                           : QStringLiteral("Portal unavailable"))));
+        auto* portalNoteLbl = new QLabel(sharingFlag
+            ? QStringLiteral("Separate from screen recording — stop active share from the Topbar.")
+            : (portalFound ? QStringLiteral("xdg-desktop-portal is available for Flatpak/portal-aware apps. Note: X11 does not isolate screen or input capture between native apps.")
+                           : QStringLiteral("Install xdg-desktop-portal & xdg-desktop-portal-gtk for portal-based screen sharing.")));
+        portalNoteLbl->setWordWrap(true);
+        portalNoteLbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+        form->addRow(portalNoteLbl);
+        const QString ufwBin = findFirstExecutable({QStringLiteral("ufw")});
+        form->addRow(QStringLiteral("Firewall (UFW):"), new QLabel(ufwBin.isEmpty() ? QStringLiteral("UFW not installed (install via Giri Store)") : QStringLiteral("Installed (configure with sudo ufw status/enable)")));
+        girishell::UpdateClient uc;
+        const auto aptAudit = uc.inspectAptSources();
+        auto* aptLbl = new QLabel(QString::fromStdString(aptAudit.summary));
+        aptLbl->setWordWrap(true);
+        aptLbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        form->addRow(QStringLiteral("APT Repository Audit:"), new QLabel(aptAudit.officialDebianActive
+            ? QStringLiteral("Official Debian 12 sources active (details below)")
+            : QStringLiteral("Custom or unverified APT sources (details below)")));
+        form->addRow(aptLbl);
+        form->addRow(QStringLiteral("Lock Authentication:"), new QLabel(QStringLiteral("PAM via i3lock / light-locker / giri-lock (fail-closed wrapper)")));
         body->addStretch();
         return page;
     }
@@ -1234,19 +1741,257 @@ private:
 
     QWidget* buildAccessibilityPage() {
         QVBoxLayout* body = nullptr;
-        QWidget* page = makePageShell(QStringLiteral("Motion and readability options persisted in ~/.config/giri/appearance.json."), body);
+        QWidget* page = makePageShell(QStringLiteral("Integrated Linux accessibility (Orca/AT-SPI2, OSK, TTS, STT, Magnifier, XKB). Saved to ~/.config/giri/accessibility.json."), body);
 
-        QFormLayout* form = nullptr;
-        body->addWidget(makeCard(QStringLiteral("Visual Comfort & Motion"), QString(), form));
-        m_a11yReducedChk = new QCheckBox(QStringLiteral("Prefer reduced motion across desktop and native apps"));
-        connect(m_a11yReducedChk, &QCheckBox::toggled, this, [this](bool c) {
-            if (m_reducedChk && m_reducedChk->isChecked() != c) {
-                m_reducedChk->setChecked(c);
+        // 1. Screen Reader & On-Screen Keyboard
+        QFormLayout* srForm = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Screen Reader & On-Screen Keyboard"), QString(), srForm));
+        m_a11yOrcaChk = new QCheckBox(QStringLiteral("Enable Orca screen reader (AT-SPI2)"));
+        m_a11yOrcaChk->setAccessibleName(QStringLiteral("Enable Orca screen reader"));
+        m_a11yOskChk = new QCheckBox(QStringLiteral("Enable Giri On-Screen Keyboard (non-focus-stealing)"));
+        m_a11yOskChk->setAccessibleName(QStringLiteral("Enable on-screen keyboard"));
+        m_a11yOskLayoutBox = new QComboBox;
+        m_a11yOskLayoutBox->setAccessibleName(QStringLiteral("On-screen keyboard layout"));
+        m_a11yOskLayoutBox->addItem(QStringLiteral("EN-US (QWERTY)"), QStringLiteral("en"));
+        m_a11yOskLayoutBox->addItem(QStringLiteral("FR (AZERTY)"), QStringLiteral("fr"));
+        m_a11yOskLayoutBox->addItem(QStringLiteral("Symbols"), QStringLiteral("sym"));
+        srForm->addRow(QStringLiteral("Screen Reader:"), m_a11yOrcaChk);
+        srForm->addRow(QStringLiteral("On-Screen Keyboard:"), m_a11yOskChk);
+        srForm->addRow(QStringLiteral("OSK Layout:"), m_a11yOskLayoutBox);
+
+        // 2. Text-to-Speech (Speech Dispatcher / espeak-ng)
+        QFormLayout* ttsForm = nullptr;
+        const QString spdBin = findFirstExecutable({QStringLiteral("spd-say")});
+        const QString espeakBin = findFirstExecutable({QStringLiteral("espeak-ng"), QStringLiteral("espeak")});
+        body->addWidget(makeCard(QStringLiteral("Text-to-Speech (TTS)"),
+            (!spdBin.isEmpty() || !espeakBin.isEmpty())
+                ? QStringLiteral("Offline speech engine detected: %1").arg(!spdBin.isEmpty() ? spdBin : espeakBin)
+                : QStringLiteral("No speech engine found (install speech-dispatcher / espeak-ng)."), ttsForm));
+        m_a11yTtsChk = new QCheckBox(QStringLiteral("Enable Text-to-Speech"));
+        m_a11yTtsRateSlider = new QSlider(Qt::Horizontal);
+        m_a11yTtsRateSlider->setRange(-100, 100);
+        m_a11yTtsRateSlider->setAccessibleName(QStringLiteral("Speech rate"));
+        m_a11yTtsVoiceEdit = new QLineEdit;
+        m_a11yTtsVoiceEdit->setMinimumWidth(240);
+        m_a11yTtsVoiceEdit->setPlaceholderText(QStringLiteral("Default engine voice (e.g. en)"));
+        m_a11yTtsNotifChk = new QCheckBox(QStringLiteral("Speak incoming notifications"));
+        auto* ttsRow = new QHBoxLayout;
+        auto* ttsTestBtn = new QPushButton(QStringLiteral("Test Speech"));
+        auto* ttsStopBtn = new QPushButton(QStringLiteral("Stop Speech"));
+        ttsTestBtn->setEnabled(!spdBin.isEmpty() || !espeakBin.isEmpty());
+        ttsStopBtn->setEnabled(!spdBin.isEmpty() || !espeakBin.isEmpty());
+        connect(ttsTestBtn, &QPushButton::clicked, this, [this, spdBin, espeakBin]() {
+            const QString msg = QStringLiteral("Giri OS text to speech is working.");
+            if (!spdBin.isEmpty()) {
+                QStringList args{QStringLiteral("-r"), QString::number(m_a11yTtsRateSlider->value())};
+                const QString v = m_a11yTtsVoiceEdit->text().trimmed();
+                if (!v.isEmpty()) args << QStringLiteral("-l") << v;
+                args << msg;
+                (void)QProcess::startDetached(spdBin, args);
+            } else if (!espeakBin.isEmpty()) {
+                (void)QProcess::startDetached(espeakBin, {msg});
             }
         });
-        form->addRow(QStringLiteral("Reduced Motion:"), m_a11yReducedChk);
-        form->addRow(QStringLiteral("Keyboard Navigation:"), new QLabel(QStringLiteral("Tab, Arrow keys, Enter, and Escape supported across shell overlays.")));
-        form->addRow(QStringLiteral("High Contrast Surfaces:"), new QLabel(QStringLiteral("Select \"solid\" Surface Style in Appearance for zero translucency.")));
+        connect(ttsStopBtn, &QPushButton::clicked, this, [spdBin]() {
+            if (!spdBin.isEmpty()) (void)QProcess::startDetached(spdBin, {QStringLiteral("-C")});
+            else (void)QProcess::execute(QStringLiteral("pkill"), {QStringLiteral("-x"), QStringLiteral("espeak-ng")});
+        });
+        ttsRow->addWidget(ttsTestBtn);
+        ttsRow->addWidget(ttsStopBtn);
+        auto* ttsWrap = new QWidget;
+        ttsWrap->setLayout(ttsRow);
+        ttsForm->addRow(QStringLiteral("Enable TTS:"), m_a11yTtsChk);
+        ttsForm->addRow(QStringLiteral("Speech Rate:"), m_a11yTtsRateSlider);
+        ttsForm->addRow(QStringLiteral("Voice / Language:"), m_a11yTtsVoiceEdit);
+        ttsForm->addRow(QStringLiteral("Notifications:"), m_a11yTtsNotifChk);
+        ttsForm->addRow(QStringLiteral("Controls:"), ttsWrap);
+
+        // 3. Speech-to-Text (SEPARATE from TTS — explicit consent + engine honesty)
+        QFormLayout* sttForm = nullptr;
+        const QString sttBin = findFirstExecutable({QStringLiteral("vosk-transcriber"), QStringLiteral("whisper-cli"), QStringLiteral("pocketsphinx_continuous")});
+        body->addWidget(makeCard(QStringLiteral("Speech-to-Text (Voice Input)"),
+            sttBin.isEmpty()
+                ? QStringLiteral("No offline STT engine installed (vosk-transcriber / whisper-cli / pocketsphinx). Microphone is never recorded silently.")
+                : QStringLiteral("Offline STT engine detected: %1").arg(sttBin), sttForm));
+        m_a11ySttConsentChk = new QCheckBox(QStringLiteral("I explicitly consent to microphone capture when I start voice input"));
+        m_a11ySttChk = new QCheckBox(QStringLiteral("Enable Speech-to-Text (requires explicit consent & engine)"));
+        m_a11ySttChk->setEnabled(!sttBin.isEmpty());
+        connect(m_a11ySttConsentChk, &QCheckBox::toggled, m_a11ySttChk, [this, sttBin](bool on) {
+            if (!on) m_a11ySttChk->setChecked(false);
+            m_a11ySttChk->setEnabled(on && !sttBin.isEmpty());
+        });
+        sttForm->addRow(QStringLiteral("Privacy Consent:"), m_a11ySttConsentChk);
+        sttForm->addRow(QStringLiteral("Enable STT:"), m_a11ySttChk);
+
+        // 4. Visual Accessibility & Magnifier
+        QFormLayout* visForm = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Visual Accessibility & Magnifier"), QString(), visForm));
+        m_a11yHighContrastChk = new QCheckBox(QStringLiteral("High contrast mode (solid surfaces & strong borders)"));
+        m_a11yReducedChk = new QCheckBox(QStringLiteral("Prefer reduced motion across desktop and native apps"));
+        connect(m_a11yReducedChk, &QCheckBox::toggled, this, [this](bool c) {
+            if (m_reducedChk && m_reducedChk->isChecked() != c) m_reducedChk->setChecked(c);
+        });
+        m_a11yTextScaleSpin = new QSpinBox;
+        m_a11yTextScaleSpin->setRange(100, 200);
+        m_a11yTextScaleSpin->setSingleStep(10);
+        m_a11yTextScaleSpin->setSuffix(QStringLiteral("%"));
+        m_a11yCursorSizeBox = new QComboBox;
+        m_a11yCursorSizeBox->addItems({QStringLiteral("24"), QStringLiteral("32"), QStringLiteral("48")});
+        m_a11yMagChk = new QCheckBox(QStringLiteral("Enable live screen magnifier lens"));
+        m_a11yMagZoomSlider = new QSlider(Qt::Horizontal);
+        m_a11yMagZoomSlider->setRange(150, 400);
+        visForm->addRow(QStringLiteral("High Contrast:"), m_a11yHighContrastChk);
+        visForm->addRow(QStringLiteral("Reduced Motion:"), m_a11yReducedChk);
+        visForm->addRow(QStringLiteral("Text Scaling:"), m_a11yTextScaleSpin);
+        visForm->addRow(QStringLiteral("Cursor Size (px):"), m_a11yCursorSizeBox);
+        visForm->addRow(QStringLiteral("Magnifier:"), m_a11yMagChk);
+        visForm->addRow(QStringLiteral("Magnifier Zoom:"), m_a11yMagZoomSlider);
+
+        // 5. Keyboard & Input Accessibility (real XKB)
+        QFormLayout* kbForm = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Keyboard & Hearing Accessibility (XKB)"), QString(), kbForm));
+        m_a11yStickyChk = new QCheckBox(QStringLiteral("Sticky Keys (sequential modifier keys)"));
+        m_a11ySlowChk = new QCheckBox(QStringLiteral("Slow Keys"));
+        m_a11yBounceChk = new QCheckBox(QStringLiteral("Bounce Keys"));
+        m_a11yMouseKeysChk = new QCheckBox(QStringLiteral("Mouse Keys (numeric keypad moves pointer)"));
+        m_a11yVisualBellChk = new QCheckBox(QStringLiteral("Visual Bell (disable audible X11 beep)"));
+        m_a11yMonoAudioChk = new QCheckBox(QStringLiteral("Prefer Mono Audio"));
+        m_a11yCaptionsChk = new QCheckBox(QStringLiteral("Enable live system caption overlay styling"));
+        m_a11yCaptionSizeSpin = new QSpinBox;
+        m_a11yCaptionSizeSpin->setRange(14, 32);
+        m_a11yCaptionSizeSpin->setSuffix(QStringLiteral(" px"));
+        kbForm->addRow(QStringLiteral("Sticky Keys:"), m_a11yStickyChk);
+        kbForm->addRow(QStringLiteral("Slow Keys:"), m_a11ySlowChk);
+        kbForm->addRow(QStringLiteral("Bounce Keys:"), m_a11yBounceChk);
+        kbForm->addRow(QStringLiteral("Mouse Keys:"), m_a11yMouseKeysChk);
+        kbForm->addRow(QStringLiteral("Visual Bell:"), m_a11yVisualBellChk);
+        kbForm->addRow(QStringLiteral("Mono Audio:"), m_a11yMonoAudioChk);
+        kbForm->addRow(QStringLiteral("Captions:"), m_a11yCaptionsChk);
+        kbForm->addRow(QStringLiteral("Caption Font Size:"), m_a11yCaptionSizeSpin);
+
+        body->addStretch();
+        return page;
+    }
+
+    QWidget* buildDevicesPage() {
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(QStringLiteral("Mouse, touchpad, keyboard layout, printers (CUPS), and removable storage."), body);
+
+        QFormLayout* kbForm = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Keyboard Layout & Repeat"), QString(), kbForm));
+        auto* layoutBox = new QComboBox;
+        layoutBox->setAccessibleName(QStringLiteral("Keyboard layout"));
+        layoutBox->addItems({QStringLiteral("us"), QStringLiteral("gb"), QStringLiteral("in"), QStringLiteral("fr"), QStringLiteral("de"), QStringLiteral("es")});
+        auto* applyKbBtn = new QPushButton(QStringLiteral("Apply Layout"));
+        connect(applyKbBtn, &QPushButton::clicked, this, [this, layoutBox]() {
+            const QString bin = findFirstExecutable({QStringLiteral("setxkbmap")});
+            if (bin.isEmpty()) { m_statusMsg->setText(QStringLiteral("setxkbmap not installed.")); return; }
+            const int rc = QProcess::execute(bin, {layoutBox->currentText()});
+            m_statusMsg->setText(rc == 0 ? QStringLiteral("Keyboard layout set to '%1'.").arg(layoutBox->currentText()) : QStringLiteral("Failed to set keyboard layout."));
+        });
+        kbForm->addRow(QStringLiteral("Layout:"), layoutBox);
+        kbForm->addRow(QStringLiteral("Apply:"), applyKbBtn);
+
+        auto* delaySpin = new QSpinBox;
+        delaySpin->setRange(150, 1000);
+        delaySpin->setSingleStep(50);
+        delaySpin->setValue(350);
+        delaySpin->setSuffix(QStringLiteral(" ms"));
+        auto* rateSpin = new QSpinBox;
+        rateSpin->setRange(10, 80);
+        rateSpin->setValue(30);
+        rateSpin->setSuffix(QStringLiteral(" /s"));
+        auto* applyRateBtn = new QPushButton(QStringLiteral("Apply Repeat Rate"));
+        connect(applyRateBtn, &QPushButton::clicked, this, [this, delaySpin, rateSpin]() {
+            const QString bin = findFirstExecutable({QStringLiteral("xset")});
+            if (bin.isEmpty()) { m_statusMsg->setText(QStringLiteral("xset not installed.")); return; }
+            const int rc = QProcess::execute(bin, {QStringLiteral("r"), QStringLiteral("rate"), QString::number(delaySpin->value()), QString::number(rateSpin->value())});
+            m_statusMsg->setText(rc == 0 ? QStringLiteral("Keyboard repeat rate updated.") : QStringLiteral("Failed to update keyboard repeat rate."));
+        });
+        kbForm->addRow(QStringLiteral("Repeat Delay:"), delaySpin);
+        kbForm->addRow(QStringLiteral("Repeat Rate:"), rateSpin);
+        kbForm->addRow(QString(), applyRateBtn);
+
+        QFormLayout* mouseForm = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Mouse & Touchpad"), QStringLiteral("Uses X11 pointer acceleration via xset."), mouseForm));
+        auto* ptrSpeed = new QSlider(Qt::Horizontal);
+        ptrSpeed->setRange(5, 30);
+        ptrSpeed->setValue(10);
+        ptrSpeed->setAccessibleName(QStringLiteral("Pointer speed"));
+        auto* applyMouseBtn = new QPushButton(QStringLiteral("Apply Pointer Speed"));
+        connect(applyMouseBtn, &QPushButton::clicked, this, [this, ptrSpeed]() {
+            const QString bin = findFirstExecutable({QStringLiteral("xset")});
+            if (bin.isEmpty()) { m_statusMsg->setText(QStringLiteral("xset not installed.")); return; }
+            const int rc = QProcess::execute(bin, {QStringLiteral("m"), QStringLiteral("%1/10").arg(ptrSpeed->value()), QStringLiteral("4")});
+            m_statusMsg->setText(rc == 0 ? QStringLiteral("Pointer speed updated.") : QStringLiteral("Failed to update pointer speed."));
+        });
+        mouseForm->addRow(QStringLiteral("Pointer Speed:"), ptrSpeed);
+        mouseForm->addRow(QString(), applyMouseBtn);
+
+        QFormLayout* ptrForm = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Input Devices & Printers"), QString(), ptrForm));
+        QString inputSummary = QStringLiteral("xinput not installed.");
+        const QString xinputBin = findFirstExecutable({QStringLiteral("xinput")});
+        if (!xinputBin.isEmpty()) {
+            QProcess p; p.start(xinputBin, {QStringLiteral("list"), QStringLiteral("--name-only")});
+            if (p.waitForFinished(1000)) inputSummary = QString::fromUtf8(p.readAllStandardOutput()).trimmed().left(300);
+            else { p.kill(); (void)p.waitForFinished(100); }
+        }
+        auto* inpLbl = new QLabel(inputSummary);
+        inpLbl->setWordWrap(true);
+        ptrForm->addRow(QStringLiteral("Input Devices:"), inpLbl);
+
+        QString ptrSummary = QStringLiteral("CUPS (lpstat) not installed.");
+        bool hasCupsPrinter = false;
+        const QString lpBin = findFirstExecutable({QStringLiteral("lpstat")});
+        if (!lpBin.isEmpty()) {
+            QProcess p; p.start(lpBin, {QStringLiteral("-p"), QStringLiteral("-d")});
+            if (p.waitForFinished(1200)) {
+                const QString out = QString::fromUtf8(p.readAllStandardOutput()).trimmed();
+                hasCupsPrinter = out.contains(QStringLiteral("printer "));
+                ptrSummary = out.isEmpty() ? QStringLiteral("No printers configured.") : out.left(320);
+            } else { p.kill(); (void)p.waitForFinished(100); }
+        }
+        auto* ptrLbl = new QLabel(ptrSummary);
+        ptrLbl->setWordWrap(true);
+        ptrForm->addRow(QStringLiteral("Printers (CUPS):"), ptrLbl);
+
+        if (hasCupsPrinter) {
+            auto* testPrintBtn = new QPushButton(QStringLiteral("Send Test Page (Default Printer)"));
+            connect(testPrintBtn, &QPushButton::clicked, this, [this]() {
+                const QString lp = findFirstExecutable({QStringLiteral("lp")});
+                if (lp.isEmpty()) { m_statusMsg->setText(QStringLiteral("lp command unavailable.")); return; }
+                m_statusMsg->setText(QStringLiteral("Ready: print a test file from Giri Files or run `lp /usr/share/cups/data/testprint`."));
+            });
+            ptrForm->addRow(QStringLiteral("Printer Queue:"), testPrintBtn);
+        }
+
+        QString scanSummary = QStringLiteral("SANE (scanimage) not installed (package: sane-utils / simple-scan).");
+        const QString scanBin = findFirstExecutable({QStringLiteral("scanimage")});
+        if (!scanBin.isEmpty()) {
+            QProcess sp; sp.start(scanBin, {QStringLiteral("-L")});
+            if (sp.waitForFinished(1800)) {
+                const QString out = QString::fromUtf8(sp.readAllStandardOutput()).trimmed();
+                scanSummary = out.isEmpty() ? QStringLiteral("No scanners detected.") : out.left(320);
+            } else { sp.kill(); (void)sp.waitForFinished(100); }
+        }
+        auto* scanLbl = new QLabel(scanSummary);
+        scanLbl->setWordWrap(true);
+        ptrForm->addRow(QStringLiteral("Scanners (SANE):"), scanLbl);
+
+        QFormLayout* usbForm = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Removable Storage"), QString(), usbForm));
+        int volCount = 0;
+        for (const QStorageInfo& v : QStorageInfo::mountedVolumes()) {
+            if (!v.isValid() || !v.isReady()) continue;
+            const QString mp = v.rootPath();
+            if (mp == QStringLiteral("/") || mp.startsWith(QStringLiteral("/proc")) || mp.startsWith(QStringLiteral("/sys")) || mp.startsWith(QStringLiteral("/dev")) || mp.startsWith(QStringLiteral("/run"))) continue;
+            usbForm->addRow(v.name().isEmpty() ? QStringLiteral("Volume:") : v.name(), new QLabel(mp));
+            ++volCount;
+        }
+        if (volCount == 0) {
+            usbForm->addRow(QStringLiteral("Volumes:"), new QLabel(QStringLiteral("No removable external media mounted.")));
+        }
         body->addStretch();
         return page;
     }
@@ -1260,6 +2005,8 @@ private:
         girishell::UpdateClient upd;
         const auto os = upd.readOsRelease();
         form->addRow(QStringLiteral("OS:"), new QLabel(QString::fromStdString(os.name + " " + os.version)));
+        form->addRow(QStringLiteral("Tagline:"), new QLabel(giri::glass::GiriBranding::officialTagline()));
+        form->addRow(QStringLiteral("Website:"), new QLabel(giri::glass::GiriBranding::websiteUrl()));
         form->addRow(QStringLiteral("Base Codename:"), new QLabel(QString::fromStdString(os.debianCodename)));
 
         struct utsname uts {};
@@ -1348,11 +2095,11 @@ private:
         m_driversTree->setMinimumHeight(200);
         m_driversTree->header()->setStretchLastSection(true);
         m_driversTree->header()->setSectionResizeMode(QHeaderView::Interactive);
-        m_driversTree->setColumnWidth(0, 84);
-        m_driversTree->setColumnWidth(1, 140);
-        m_driversTree->setColumnWidth(2, 78);
-        m_driversTree->setColumnWidth(3, 98);
-        m_driversTree->setColumnWidth(4, 160);
+        m_driversTree->setColumnWidth(0, 76);
+        m_driversTree->setColumnWidth(1, 165);
+        m_driversTree->setColumnWidth(2, 82);
+        m_driversTree->setColumnWidth(3, 118);
+        m_driversTree->header()->setStretchLastSection(true);
         body->addWidget(m_driversTree, 1);
 
         auto* actRow = new QHBoxLayout;
@@ -1394,6 +2141,44 @@ private:
         m_driverSafetyLbl->setObjectName(QStringLiteral("Muted"));
         m_driverSafetyLbl->setWordWrap(true);
         body->addWidget(m_driverSafetyLbl);
+
+        // GPU / NVIDIA / Secure Boot / Safe Fallback Advisor (read-only)
+        QFormLayout* gpuAdvForm = nullptr;
+        body->addWidget(makeCard(
+            QStringLiteral("Graphics Fallback & Secure Boot Advisor"),
+            QStringLiteral("Existing working drivers are always kept. Proprietary NVIDIA drivers are never auto-installed."),
+            gpuAdvForm));
+        QString sbState = QStringLiteral("Not queried (mokutil absent or non-UEFI)");
+        const QString mokBin = findFirstExecutable({QStringLiteral("mokutil")});
+        if (!mokBin.isEmpty()) {
+            QProcess mp; mp.start(mokBin, {QStringLiteral("--sb-state")});
+            if (mp.waitForFinished(1000)) {
+                const QString out = QString::fromUtf8(mp.readAllStandardOutput()).trimmed();
+                if (!out.isEmpty()) sbState = out;
+            } else { mp.kill(); (void)mp.waitForFinished(100); }
+        }
+        gpuAdvForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        auto* sbLbl = new QLabel(sbState);
+        sbLbl->setWordWrap(true);
+        gpuAdvForm->addRow(QStringLiteral("Secure Boot:"), sbLbl);
+        auto* nvLbl = new QLabel(QStringLiteral(
+            "nouveau stays default for safety. Proprietary nvidia-driver (Debian non-free) requires manual review, MOK/Secure Boot check, and fbdev/vesa fallback."));
+        nvLbl->setWordWrap(true);
+        gpuAdvForm->addRow(QStringLiteral("NVIDIA Guidance:"), nvLbl);
+        const auto cams = giri::shell::DriverCatalogModel::discoverVideoDevices("/");
+        auto* camBox = new QComboBox;
+        camBox->setAccessibleName(QStringLiteral("Webcam device selector"));
+        if (cams.empty()) {
+            camBox->addItem(QStringLiteral("No V4L2 webcam detected (not tested)"));
+            camBox->setEnabled(false);
+        } else {
+            for (const auto& c : cams) camBox->addItem(QString::fromStdString(c.name));
+        }
+        gpuAdvForm->addRow(QStringLiteral("Webcam (No Auto-Open):"), camBox);
+        auto* tierLbl = new QLabel(QStringLiteral(
+            "Detected • Configured • Functional • Partially Supported • Unsupported • Not Tested"));
+        tierLbl->setWordWrap(true);
+        gpuAdvForm->addRow(QStringLiteral("Compat Tiers:"), tierLbl);
 
         populateDriversTree();
         return page;
@@ -1523,6 +2308,132 @@ private:
         }
     }
 
+    QWidget* buildDateTimePage() {
+        QVBoxLayout* body = nullptr;
+        QWidget* page = makePageShell(QStringLiteral("System time zone, NTP synchronization, locale, and regional formatting."), body);
+
+        QFormLayout* form = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Date, Time & Time Zone"), QString(), form));
+        const QTimeZone sysTz = QTimeZone::systemTimeZone();
+        const QString tzId = QString::fromUtf8(sysTz.id());
+        form->addRow(QStringLiteral("System Time Zone:"), new QLabel(tzId.isEmpty() ? QStringLiteral("System default") : tzId));
+
+        QString tdSummary = QStringLiteral("timedatectl not available.");
+        const QString tdBin = findFirstExecutable({QStringLiteral("timedatectl")});
+        if (!tdBin.isEmpty()) {
+            QProcess p;
+            p.start(tdBin, {QStringLiteral("status")});
+            if (p.waitForFinished(1000)) {
+                tdSummary = QString::fromUtf8(p.readAllStandardOutput()).trimmed().left(450);
+            } else {
+                p.kill();
+                (void)p.waitForFinished(100);
+            }
+        }
+        auto* tdLbl = new QLabel(tdSummary);
+        tdLbl->setWordWrap(true);
+        tdLbl->setMinimumWidth(360);
+        tdLbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+        form->addRow(QStringLiteral("Clock && NTP Status:"), new QLabel(QStringLiteral("Live timedatectl readout below")));
+        form->addRow(tdLbl);
+
+        auto* tzEdit = new QComboBox;
+        tzEdit->setAccessibleName(QStringLiteral("Preferred Topbar time zone"));
+        tzEdit->addItem(QStringLiteral("System Local"), QString());
+        for (const char* tz : {"UTC", "Asia/Kolkata", "America/New_York", "America/Los_Angeles", "Europe/London", "Europe/Berlin", "Asia/Tokyo"}) {
+            tzEdit->addItem(QString::fromLatin1(tz), QString::fromLatin1(tz));
+        }
+        const int curTzIdx = tzEdit->findData(QString::fromStdString(m_topbarModel.config().timezone));
+        if (curTzIdx >= 0) tzEdit->setCurrentIndex(curTzIdx);
+        auto* applyTzBtn = new QPushButton(QStringLiteral("Apply Topbar Time Zone"));
+        connect(applyTzBtn, &QPushButton::clicked, this, [this, tzEdit]() {
+            const std::string tzVal = tzEdit->currentData().toString().toStdString();
+            if (!giri::shell::TopbarModel::isValidTimezoneId(tzVal)) {
+                m_statusMsg->setText(QStringLiteral("Invalid timezone identifier."));
+                return;
+            }
+            m_topbarModel.config().timezone = tzVal;
+            const bool ok = m_topbarModel.saveToFile(giri::shell::TopbarModel::defaultConfigPath(m_store.configDir()));
+            m_statusMsg->setText(ok ? QStringLiteral("Topbar timezone updated.") : QStringLiteral("Failed to save timezone."));
+        });
+        form->addRow(QStringLiteral("Display Time Zone:"), tzEdit);
+        form->addRow(QString(), applyTzBtn);
+
+        QFormLayout* langForm = nullptr;
+        body->addWidget(makeCard(QStringLiteral("Language & Regional (English + 22 Indian Languages)"), QString(), langForm));
+        const QString langEnv = qEnvironmentVariable("LANG");
+        langForm->addRow(QStringLiteral("Active Locale (LANG):"), new QLabel(langEnv.isEmpty() ? QStringLiteral("C.UTF-8 (default)") : langEnv));
+
+        const std::string localeFile = girishell::GiriLocale::defaultConfigPath(m_store.configDir());
+        const std::string activeBcp = girishell::GiriLocale::loadActiveLocale(localeFile);
+        auto* langBox = new QComboBox;
+        langBox->setAccessibleName(QStringLiteral("Giri OS display language"));
+        for (const auto& loc : girishell::GiriLocale::allLocales()) {
+            langBox->addItem(QString::fromStdString(girishell::GiriLocale::displayLabel(loc)), QString::fromUtf8(loc.bcp47));
+        }
+        const int curLangIdx = langBox->findData(QString::fromStdString(activeBcp));
+        if (curLangIdx >= 0) langBox->setCurrentIndex(curLangIdx);
+        auto* langMetaLbl = new QLabel;
+        langMetaLbl->setWordWrap(true);
+        auto updateLangMeta = [langBox, langMetaLbl]() {
+            const auto& e = girishell::GiriLocale::findByBcp47(langBox->currentData().toString().toStdString());
+            langMetaLbl->setText(QStringLiteral("Script: %1 • %2 • Fonts: %3 • Core keys: %4% (%5)")
+                .arg(QString::fromUtf8(e.script),
+                     e.rtl ? QStringLiteral("RTL") : QStringLiteral("LTR"),
+                     QString::fromUtf8(e.preferredFonts))
+                .arg(girishell::GiriLocale::coreCoveragePercent(e), 0, 'f', 0)
+                .arg(QString::fromUtf8(e.reviewStatus)));
+        };
+        updateLangMeta();
+        connect(langBox, &QComboBox::currentIndexChanged, this, [updateLangMeta](int) { updateLangMeta(); });
+        auto* saveLangBtn = new QPushButton(QStringLiteral("Save Display Language"));
+        connect(saveLangBtn, &QPushButton::clicked, this, [this, langBox, localeFile]() {
+            const std::string code = langBox->currentData().toString().toStdString();
+            const bool ok = girishell::GiriLocale::saveActiveLocale(localeFile, code);
+            m_statusMsg->setText(ok
+                ? QStringLiteral("Saved language '%1' to ~/.config/giri/locale.json (applies on next app launch/sign-in).").arg(QString::fromStdString(code))
+                : QStringLiteral("Failed to save language preference."));
+        });
+        langForm->addRow(QStringLiteral("Display Language:"), langBox);
+        langForm->addRow(QStringLiteral("Script / Review:"), langMetaLbl);
+        langForm->addRow(QString(), saveLangBtn);
+        QString lcOut = QStringLiteral("localectl not available.");
+        const QString lcBin = findFirstExecutable({QStringLiteral("localectl")});
+        if (!lcBin.isEmpty()) {
+            QProcess p;
+            p.start(lcBin, {QStringLiteral("status")});
+            if (p.waitForFinished(1000)) {
+                lcOut = QString::fromUtf8(p.readAllStandardOutput()).trimmed().left(300);
+            } else {
+                p.kill();
+                (void)p.waitForFinished(100);
+            }
+        }
+        auto* lcLbl = new QLabel(lcOut);
+        lcLbl->setWordWrap(true);
+        lcLbl->setMinimumWidth(360);
+        lcLbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+        langForm->addRow(lcLbl);
+        body->addStretch();
+        return page;
+    }
+
+    void reloadTopbarPinsFromDisk() {
+        giri::shell::TopbarModel nextTb;
+        if (!nextTb.loadFromFile(giri::shell::TopbarModel::defaultConfigPath(m_store.configDir()))) {
+            return;
+        }
+        m_topbarModel = std::move(nextTb);
+        m_suppressTbPinSignal = true;
+        for (auto& [id, chk] : m_tbPinChecks) {
+            if (chk) chk->setChecked(m_topbarModel.isPinned(id));
+        }
+        m_suppressTbPinSignal = false;
+        if (m_tbPinsCountLbl) {
+            m_tbPinsCountLbl->setText(QStringLiteral("Topbar Pins (%1):").arg(m_topbarModel.pins().size()));
+        }
+    }
+
     void syncControlsFromConfig() {
         m_themeBox->setCurrentIndex(static_cast<int>(m_cfg.appearance().themeMode));
         m_surfaceBox->setCurrentIndex(static_cast<int>(m_cfg.appearance().surfaceStyle));
@@ -1547,7 +2458,40 @@ private:
         if (m_tbBtChk) m_tbBtChk->setChecked(m_topbarModel.config().showBluetoothIndicator);
         if (m_tbBrightChk) m_tbBrightChk->setChecked(m_topbarModel.config().showBrightnessIndicator);
         if (m_tbRecChk) m_tbRecChk->setChecked(m_topbarModel.config().showRecordingIndicator);
+        m_suppressTbPinSignal = true;
+        for (auto& [id, chk] : m_tbPinChecks) {
+            if (chk) chk->setChecked(m_topbarModel.isPinned(id));
+        }
+        m_suppressTbPinSignal = false;
+        if (m_tbPinsCountLbl) {
+            m_tbPinsCountLbl->setText(QStringLiteral("Topbar Pins (%1):").arg(m_topbarModel.pins().size()));
+        }
         if (m_notifChk) m_notifChk->setChecked(m_cfg.desktop().notificationsEnabled);
+        if (m_a11yOrcaChk) m_a11yOrcaChk->setChecked(m_a11yCfg.screenReaderEnabled);
+        if (m_a11yOskChk) m_a11yOskChk->setChecked(m_a11yCfg.oskEnabled);
+        if (m_a11yOskLayoutBox) {
+            const int li = m_a11yOskLayoutBox->findData(QString::fromStdString(m_a11yCfg.oskLayout));
+            if (li >= 0) m_a11yOskLayoutBox->setCurrentIndex(li);
+        }
+        if (m_a11yTtsChk) m_a11yTtsChk->setChecked(m_a11yCfg.ttsEnabled);
+        if (m_a11yTtsRateSlider) m_a11yTtsRateSlider->setValue(m_a11yCfg.ttsRate);
+        if (m_a11yTtsVoiceEdit) m_a11yTtsVoiceEdit->setText(QString::fromStdString(m_a11yCfg.ttsVoice));
+        if (m_a11yTtsNotifChk) m_a11yTtsNotifChk->setChecked(m_a11yCfg.ttsSpeakNotifications);
+        if (m_a11ySttConsentChk) m_a11ySttConsentChk->setChecked(m_a11yCfg.sttConsentGranted);
+        if (m_a11ySttChk) m_a11ySttChk->setChecked(m_a11yCfg.sttEnabled);
+        if (m_a11yHighContrastChk) m_a11yHighContrastChk->setChecked(m_a11yCfg.highContrast);
+        if (m_a11yTextScaleSpin) m_a11yTextScaleSpin->setValue(m_a11yCfg.textScalePct);
+        if (m_a11yCursorSizeBox) m_a11yCursorSizeBox->setCurrentText(QString::number(m_a11yCfg.cursorSize));
+        if (m_a11yMagChk) m_a11yMagChk->setChecked(m_a11yCfg.magnifierEnabled);
+        if (m_a11yMagZoomSlider) m_a11yMagZoomSlider->setValue(m_a11yCfg.magnifierZoomPct);
+        if (m_a11yStickyChk) m_a11yStickyChk->setChecked(m_a11yCfg.stickyKeys);
+        if (m_a11ySlowChk) m_a11ySlowChk->setChecked(m_a11yCfg.slowKeys);
+        if (m_a11yBounceChk) m_a11yBounceChk->setChecked(m_a11yCfg.bounceKeys);
+        if (m_a11yMouseKeysChk) m_a11yMouseKeysChk->setChecked(m_a11yCfg.mouseKeys);
+        if (m_a11yVisualBellChk) m_a11yVisualBellChk->setChecked(m_a11yCfg.visualBell);
+        if (m_a11yMonoAudioChk) m_a11yMonoAudioChk->setChecked(m_a11yCfg.monoAudio);
+        if (m_a11yCaptionsChk) m_a11yCaptionsChk->setChecked(m_a11yCfg.captionsEnabled);
+        if (m_a11yCaptionSizeSpin) m_a11yCaptionSizeSpin->setValue(m_a11yCfg.captionFontSize);
         m_lockTimeoutBox->setCurrentText(QString::number(m_cfg.desktop().lockTimeoutSeconds));
         if (m_wallpaperModeBox) {
             m_wallpaperModeBox->setCurrentText(normalizeWallpaperMode(m_selectedWallpaperMode));
@@ -1595,9 +2539,112 @@ private:
         if (m_tbRecChk) m_topbarModel.config().showRecordingIndicator = m_tbRecChk->isChecked();
         if (m_notifChk) m_cfg.desktop().notificationsEnabled = m_notifChk->isChecked();
         m_cfg.desktop().lockTimeoutSeconds = m_lockTimeoutBox->currentText().toInt();
+        if (m_a11yOrcaChk) m_a11yCfg.screenReaderEnabled = m_a11yOrcaChk->isChecked();
+        if (m_a11yOskChk) m_a11yCfg.oskEnabled = m_a11yOskChk->isChecked();
+        if (m_a11yOskLayoutBox) m_a11yCfg.oskLayout = m_a11yOskLayoutBox->currentData().toString().toStdString();
+        if (m_a11yTtsChk) m_a11yCfg.ttsEnabled = m_a11yTtsChk->isChecked();
+        if (m_a11yTtsRateSlider) m_a11yCfg.ttsRate = m_a11yTtsRateSlider->value();
+        if (m_a11yTtsVoiceEdit) m_a11yCfg.ttsVoice = m_a11yTtsVoiceEdit->text().trimmed().toStdString();
+        if (m_a11yTtsNotifChk) m_a11yCfg.ttsSpeakNotifications = m_a11yTtsNotifChk->isChecked();
+        if (m_a11ySttConsentChk) m_a11yCfg.sttConsentGranted = m_a11ySttConsentChk->isChecked();
+        if (m_a11ySttChk) m_a11yCfg.sttEnabled = m_a11ySttChk->isChecked();
+        if (m_a11yHighContrastChk) m_a11yCfg.highContrast = m_a11yHighContrastChk->isChecked();
+        if (m_a11yTextScaleSpin) m_a11yCfg.textScalePct = m_a11yTextScaleSpin->value();
+        if (m_a11yCursorSizeBox) m_a11yCfg.cursorSize = m_a11yCursorSizeBox->currentText().toInt();
+        if (m_a11yMagChk) m_a11yCfg.magnifierEnabled = m_a11yMagChk->isChecked();
+        if (m_a11yMagZoomSlider) m_a11yCfg.magnifierZoomPct = m_a11yMagZoomSlider->value();
+        m_a11yCfg.reducedMotion = m_reducedChk->isChecked();
+        if (m_a11yStickyChk) m_a11yCfg.stickyKeys = m_a11yStickyChk->isChecked();
+        if (m_a11ySlowChk) m_a11yCfg.slowKeys = m_a11ySlowChk->isChecked();
+        if (m_a11yBounceChk) m_a11yCfg.bounceKeys = m_a11yBounceChk->isChecked();
+        if (m_a11yMouseKeysChk) m_a11yCfg.mouseKeys = m_a11yMouseKeysChk->isChecked();
+        if (m_a11yVisualBellChk) m_a11yCfg.visualBell = m_a11yVisualBellChk->isChecked();
+        if (m_a11yMonoAudioChk) m_a11yCfg.monoAudio = m_a11yMonoAudioChk->isChecked();
+        if (m_a11yCaptionsChk) m_a11yCfg.captionsEnabled = m_a11yCaptionsChk->isChecked();
+        if (m_a11yCaptionSizeSpin) m_a11yCfg.captionFontSize = m_a11yCaptionSizeSpin->value();
         m_cfg.commitPreview();
         bool ok = m_store.save(m_cfg, m_dock);
         ok = m_topbarModel.saveToFile(giri::shell::TopbarModel::defaultConfigPath(m_store.configDir())) && ok;
+        ok = giri::shell::AccessibilityConfig::save(
+            giri::shell::AccessibilityConfig::defaultPath(m_store.configDir()), m_a11yCfg) && ok;
+        // Apply live system backends (XKB, Dunst pause/unpause, Orca, OSK, Magnifier, xset idle timeout)
+        if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM") || qEnvironmentVariable("QT_QPA_PLATFORM") != QStringLiteral("offscreen")) {
+            giri_sys_a11y_xkb_t xkb{};
+            xkb.sticky_keys = m_a11yCfg.stickyKeys;
+            xkb.slow_keys = m_a11yCfg.slowKeys;
+            xkb.bounce_keys = m_a11yCfg.bounceKeys;
+            xkb.mouse_keys = m_a11yCfg.mouseKeys;
+            xkb.visual_bell = m_a11yCfg.visualBell;
+            (void)giri_sys_apply_a11y_xkb(&xkb);
+            const QString dunstctl = findFirstExecutable({QStringLiteral("dunstctl")});
+            if (!dunstctl.isEmpty()) {
+                (void)QProcess::startDetached(dunstctl, {QStringLiteral("set-paused"), m_cfg.desktop().notificationsEnabled ? QStringLiteral("false") : QStringLiteral("true")});
+            }
+            const QString xset = findFirstExecutable({QStringLiteral("xset")});
+            if (!xset.isEmpty()) {
+                (void)QProcess::startDetached(xset, {QStringLiteral("s"), QString::number(m_cfg.desktop().lockTimeoutSeconds)});
+            }
+            if (m_a11yCfg.screenReaderEnabled) {
+                if (QProcess::execute(QStringLiteral("pgrep"), {QStringLiteral("-x"), QStringLiteral("orca")}) != 0) {
+                    const QString orca = findFirstExecutable({QStringLiteral("orca")});
+                    if (!orca.isEmpty()) (void)QProcess::startDetached(orca, {QStringLiteral("--replace")});
+                }
+            } else {
+                (void)QProcess::execute(QStringLiteral("pkill"), {QStringLiteral("-x"), QStringLiteral("orca")});
+            }
+            if (m_a11yCfg.oskEnabled) {
+                if (QProcess::execute(QStringLiteral("pgrep"), {QStringLiteral("-x"), QStringLiteral("giri-osk-native")}) != 0) {
+                    const QString osk = findFirstExecutable({QStringLiteral("giri-osk-native")});
+                    if (!osk.isEmpty()) {
+                        QStringList args{QStringLiteral("--layout"), QString::fromStdString(m_a11yCfg.oskLayout)};
+                        if (m_a11yCfg.highContrast) args << QStringLiteral("--high-contrast");
+                        (void)QProcess::startDetached(osk, args);
+                    }
+                }
+            }
+            if (m_a11yCfg.magnifierEnabled) {
+                const QString osk = findFirstExecutable({QStringLiteral("giri-osk-native")});
+                if (!osk.isEmpty()) {
+                    (void)QProcess::startDetached(osk, {QStringLiteral("--magnifier"), QStringLiteral("--zoom"), QString::number(m_a11yCfg.magnifierZoomPct)});
+                }
+            }
+            // Synchronize Openbox window-manager decorations with Light/Dark mode
+            const bool isLight = (m_cfg.appearance().themeMode == giri::shell::ThemeMode::Light);
+            const QString targetObTheme = isLight ? QStringLiteral("Giri-Elegance-Light") : QStringLiteral("Giri-Elegance");
+            const bool themeExists =
+                QFileInfo::exists(QStringLiteral("/usr/share/themes/") + targetObTheme + QStringLiteral("/openbox-3/themerc")) ||
+                QFileInfo::exists(QDir::homePath() + QStringLiteral("/.themes/") + targetObTheme + QStringLiteral("/openbox-3/themerc"));
+            if (themeExists) {
+                const QString xdgCfg = qEnvironmentVariable("XDG_CONFIG_HOME");
+                const QString rcPath = (xdgCfg.isEmpty() ? (QDir::homePath() + QStringLiteral("/.config")) : xdgCfg) + QStringLiteral("/openbox/rc.xml");
+                if (!QFileInfo::exists(rcPath) && QFileInfo::exists(QStringLiteral("/etc/skel/.config/openbox/rc.xml"))) {
+                    QDir().mkpath(QFileInfo(rcPath).absolutePath());
+                    (void)QFile::copy(QStringLiteral("/etc/skel/.config/openbox/rc.xml"), rcPath);
+                }
+                QFileInfo rcInfo(rcPath);
+                if (rcInfo.exists() && !rcInfo.isSymLink()) {
+                    QFile rf(rcPath);
+                    if (rf.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                        QString xml = QString::fromUtf8(rf.readAll());
+                        rf.close();
+                        const int tStart = xml.indexOf(QStringLiteral("<theme>"));
+                        const int tEnd = (tStart >= 0) ? xml.indexOf(QStringLiteral("</theme>"), tStart) : -1;
+                        if (tStart >= 0 && tEnd > tStart) {
+                            const int nStart = xml.indexOf(QStringLiteral("<name>"), tStart);
+                            const int nEnd = (nStart >= 0 && nStart < tEnd) ? xml.indexOf(QStringLiteral("</name>"), nStart) : -1;
+                            if (nStart >= 0 && nEnd > nStart) {
+                                xml.replace(nStart + 6, nEnd - (nStart + 6), targetObTheme);
+                                (void)giri::shell::ConfigStore::atomicWriteFile(rcPath.toStdString(), xml.toStdString());
+                                const QString obBin = findFirstExecutable({QStringLiteral("openbox")});
+                                if (!obBin.isEmpty()) {
+                                    (void)QProcess::startDetached(obBin, {QStringLiteral("--reconfigure")});
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if (!m_selectedWallpaper.isEmpty() && QFileInfo::exists(m_selectedWallpaper)) {
             ok = saveCurrentWallpaper(m_selectedWallpaper, m_selectedWallpaperMode, m_wallpaperUserSelected) && ok;
         }
@@ -1632,6 +2679,19 @@ int main(int argc, char* argv[]) {
         }
     }
     QApplication app(argc, argv);
+    const QString sockName = QStringLiteral("giri-settings-%1").arg(qEnvironmentVariable("USER", QStringLiteral("user")));
+    if (!verify && previewOut.empty()) {
+        QLocalSocket probe;
+        probe.connectToServer(sockName);
+        if (probe.waitForConnected(150)) {
+            const QByteArray payload = QStringLiteral("ACTIVATE:%1\n").arg(sectionIdx).toUtf8();
+            probe.write(payload);
+            probe.flush();
+            probe.waitForBytesWritten(150);
+            probe.disconnectFromServer();
+            return 0;
+        }
+    }
     GiriSettingsWindow win(verify);
     if (sectionIdx > 0) {
         win.selectSection(sectionIdx);
@@ -1651,6 +2711,46 @@ int main(int argc, char* argv[]) {
         }
         std::cout << "GIRI_CONTROL_NATIVE_PREVIEW_OK " << previewOut << "\n";
         return 0;
+    }
+    QLocalServer server;
+    server.setSocketOptions(QLocalServer::UserAccessOption);
+    QLocalServer::removeServer(sockName);
+    if (server.listen(sockName)) {
+        QObject::connect(&server, &QLocalServer::newConnection, &win, [&server, &win]() {
+            while (QLocalSocket* client = server.nextPendingConnection()) {
+                auto buf = std::make_shared<QByteArray>();
+                auto handled = std::make_shared<bool>(false);
+                auto process = [client, &win, buf, handled]() {
+                    if (*handled) return;
+                    buf->append(client->readAll());
+                    const int nl = buf->indexOf('\n');
+                    if (nl < 0 && client->state() == QLocalSocket::ConnectedState) {
+                        return;
+                    }
+                    *handled = true;
+                    const QString msg = QString::fromUtf8(nl >= 0 ? buf->left(nl) : *buf).trimmed();
+                    if (msg.startsWith(QStringLiteral("ACTIVATE:"))) {
+                        bool ok = false;
+                        const int sec = msg.mid(9).toInt(&ok);
+                        if (ok && sec >= 0 && sec < kTotalSections) {
+                            win.selectSection(sec);
+                        }
+                    }
+                    win.showNormal();
+                    win.raise();
+                    win.activateWindow();
+                    client->deleteLater();
+                };
+                QObject::connect(client, &QLocalSocket::readyRead, &win, process);
+                QObject::connect(client, &QLocalSocket::disconnected, &win, [client, process]() {
+                    process();
+                    client->deleteLater();
+                });
+                if (client->bytesAvailable() > 0) {
+                    process();
+                }
+            }
+        });
     }
     win.show();
     return app.exec();

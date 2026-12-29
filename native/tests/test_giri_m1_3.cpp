@@ -24,13 +24,13 @@ fs::path makeTempDir(const std::string& name) {
 
 TEST(FirstBootModelTest, StepsAndDuplicateAccountSkip) {
     girishell::FirstBootConfig cfg;
-    EXPECT_EQ(girishell::FirstBootModel::stepCount(), 11u);
+    EXPECT_EQ(girishell::FirstBootModel::stepCount(), 12u);
     auto all = girishell::FirstBootModel::activeSteps(cfg);
-    EXPECT_EQ(all.size(), 11u);
+    EXPECT_EQ(all.size(), 12u);
 
     cfg.accountAlreadyProvisioned = true;
     auto skipped = girishell::FirstBootModel::activeSteps(cfg);
-    EXPECT_EQ(skipped.size(), 10u);
+    EXPECT_EQ(skipped.size(), 11u);
     for (auto s : skipped) {
         EXPECT_NE(s, girishell::FirstBootStep::UserSetup);
     }
@@ -281,6 +281,52 @@ TEST(FileOpsModelTest, RealFilesystemLifecycleAndSafety) {
     // Delete
     ASSERT_TRUE(girishell::FileOpsModel::removeEntryRecursive((dir / "archive").string()).ok);
     EXPECT_FALSE(fs::exists(dir / "archive"));
+
+    // Move folder into itself refused
+    ASSERT_TRUE(girishell::FileOpsModel::createDirectory((dir / "docs").string(), "sub").ok);
+    EXPECT_FALSE(girishell::FileOpsModel::moveEntry((dir / "docs").string(), (dir / "docs" / "sub").string()).ok);
+    EXPECT_TRUE(fs::exists(dir / "docs" / "sub"));
+
+    fs::remove_all(dir);
+}
+
+TEST(FileOpsModelTest, FreeDesktopTrashMoveListRestoreCollisionAndEmpty) {
+    fs::path dir = makeTempDir("trash_test");
+    fs::path trashBase = dir / "Trash";
+    fs::path docs = dir / "docs";
+    ASSERT_TRUE(fs::create_directories(docs));
+
+    ASSERT_TRUE(girishell::FileOpsModel::createEmptyFile(docs.string(), "note.txt").ok);
+    const fs::path origFile = docs / "note.txt";
+    ASSERT_TRUE(girishell::FileOpsModel::moveToTrash(origFile.string(), trashBase.string()).ok);
+    EXPECT_FALSE(fs::exists(origFile));
+    EXPECT_EQ(girishell::FileOpsModel::trashItemCount(trashBase.string()), 1u);
+
+    auto items = girishell::FileOpsModel::listTrash(trashBase.string());
+    ASSERT_EQ(items.size(), 1u);
+    EXPECT_EQ(items[0].id, "note.txt");
+    EXPECT_EQ(items[0].originalPath, fs::absolute(origFile).string());
+    EXPECT_FALSE(items[0].deletionDate.empty());
+
+    // Create a file with the same name before restoring -> collision-safe restore
+    ASSERT_TRUE(girishell::FileOpsModel::createEmptyFile(docs.string(), "note.txt").ok);
+    ASSERT_TRUE(girishell::FileOpsModel::restoreFromTrash("note.txt", trashBase.string()).ok);
+    EXPECT_TRUE(fs::exists(docs / "note.txt"));
+    EXPECT_TRUE(fs::exists(docs / "note (1).txt"));
+    EXPECT_EQ(girishell::FileOpsModel::trashItemCount(trashBase.string()), 0u);
+
+    // Unsafe traversal / symlink Trash dir refused (never silently deletes source)
+    EXPECT_FALSE(girishell::FileOpsModel::restoreFromTrash("../escape", trashBase.string()).ok);
+    EXPECT_FALSE(girishell::FileOpsModel::moveToTrash("/", trashBase.string()).ok);
+
+    // Move two items and empty Trash explicitly
+    ASSERT_TRUE(girishell::FileOpsModel::createEmptyFile(docs.string(), "bye1.txt").ok);
+    ASSERT_TRUE(girishell::FileOpsModel::createEmptyFile(docs.string(), "bye2.txt").ok);
+    ASSERT_TRUE(girishell::FileOpsModel::moveToTrash((docs / "bye1.txt").string(), trashBase.string()).ok);
+    ASSERT_TRUE(girishell::FileOpsModel::moveToTrash((docs / "bye2.txt").string(), trashBase.string()).ok);
+    EXPECT_EQ(girishell::FileOpsModel::trashItemCount(trashBase.string()), 2u);
+    ASSERT_TRUE(girishell::FileOpsModel::emptyTrash(trashBase.string()).ok);
+    EXPECT_EQ(girishell::FileOpsModel::trashItemCount(trashBase.string()), 0u);
 
     fs::remove_all(dir);
 }

@@ -1,0 +1,720 @@
+#!/bin/sh
+set -eu
+umask 077
+PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+LC_ALL="C.UTF-8"
+export PATH LC_ALL
+
+# ====================================================================
+# Giri OS — Privileged Universal Release Migration & Rollback Helper
+# Invoked ONLY via pkexec / Polkit (com.girios.updater.migrate / rollback)
+# or boot-time giri-upgrade-recovery.service.
+#
+# SECURITY CONTRACT:
+# - Fixed action allowlist: status | preflight | snapshot | verify-snapshot |
+#   migrate | health-check | rollback | recover
+# - Zero arbitrary package names, shell eval, trusted=yes, or allow-unauthenticated.
+# - Exclusive flock shared with giri-update-helper (/run/lock/giri-update.lock).
+# - Refuses migrate without a SHA-256 verified OS-only recovery snapshot.
+# - Strictly excludes /home, /root, /etc/{passwd,shadow,group,gshadow,subuid,subgid}.
+# - Zero network dependency during rollback or recovery.
+# ====================================================================
+
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+    echo "ERROR: Usage: giri-migrate-helper <status|preflight|snapshot|verify-snapshot|migrate|snapshot-and-migrate|health-check|rollback|recover> [target_codename]" >&2
+    exit 64
+fi
+
+ACTION="$1"
+TARGET="${2:-trixie}"
+
+case "$ACTION" in
+    status|preflight|snapshot|verify-snapshot|migrate|snapshot-and-migrate|health-check|rollback|recover) ;;
+    *)
+        echo "ERROR: Unsupported migration action: $ACTION" >&2
+        exit 64
+        ;;
+esac
+
+case "$TARGET" in
+    trixie|bookworm) ;;
+    *)
+        echo "ERROR: Unsupported or unvalidated Debian target codename: $TARGET" >&2
+        exit 64
+        ;;
+esac
+
+STATE_DIR="/var/lib/giri-update"
+STATE_FILE="${STATE_DIR}/recovery-state.json"
+SNAP_ROOT="${STATE_DIR}/snapshots"
+LOG_DIR="/var/log/giri-update"
+LOG_FILE="${LOG_DIR}/migrate.log"
+LOCK_PATH="/run/lock/giri-update.lock"
+
+# Read-only status allowed unprivileged (no modification or secret exposure)
+if [ "$ACTION" = "status" ]; then
+    if [ -f "$STATE_FILE" ] && [ ! -L "$STATE_FILE" ]; then
+        cat "$STATE_FILE"
+    else
+        echo "state=IDLE"
+    fi
+    exit 0
+fi
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "ERROR: giri-migrate-helper '$ACTION' must run as root via pkexec/Polkit or systemd." >&2
+    exit 77
+fi
+
+# Refuse symlinks on state, snapshot, log, and lock paths
+for _p in "$STATE_DIR" "$STATE_FILE" "$SNAP_ROOT" "$LOG_DIR" "$LOG_FILE" "$LOCK_PATH"; do
+    if [ -L "$_p" ]; then
+        echo "ERROR: Refusing symlink path: $_p" >&2
+        exit 73
+    fi
+done
+
+mkdir -p /run/lock "$STATE_DIR" "$SNAP_ROOT" "$LOG_DIR"
+chmod 0700 "$STATE_DIR" "$SNAP_ROOT" "$LOG_DIR"
+
+if [ -L "$LOG_FILE" ] || { [ -e "$LOG_FILE" ] && [ ! -f "$LOG_FILE" ]; }; then
+    echo "ERROR: Unsafe log path: $LOG_FILE" >&2
+    exit 73
+fi
+
+exec 9>"$LOCK_PATH"
+if ! command -v flock >/dev/null 2>&1; then
+    echo "ERROR: flock is required for safe migration locking." >&2
+    exit 69
+fi
+if ! flock -n 9; then
+    echo "ERROR: Another Giri update or migration operation is already running." >&2
+    exit 75
+fi
+
+log_msg() {
+    printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1" >> "$LOG_FILE"
+    chmod 0600 "$LOG_FILE" 2>/dev/null || true
+}
+
+get_state_val() {
+    _key="$1"
+    if [ -f "$STATE_FILE" ] && [ ! -L "$STATE_FILE" ]; then
+        awk -F= -v k="$_key" '$1==k { sub(/^[^=]*=/, ""); print; exit }' "$STATE_FILE"
+    fi
+}
+
+write_state() {
+    _st="$1"
+    _src="$2"
+    _tgt="$3"
+    _snap_id="$4"
+    _snap_backend="$5"
+    _snap_path="$6"
+    _snap_hash="$7"
+    _boot_att="$8"
+    _err="$9"
+    _now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    _tmp="${STATE_DIR}/recovery-state.tmp.$$"
+    _body="schema_version=1
+state=${_st}
+source_codename=${_src}
+target_codename=${_tgt}
+source_giri_version=0.1
+snapshot_id=${_snap_id}
+snapshot_backend=${_snap_backend}
+snapshot_path=${_snap_path}
+snapshot_manifest_sha256=${_snap_hash}
+created_utc=${_now}
+updated_utc=${_now}
+boot_attempts=${_boot_att}
+max_boot_attempts=3
+last_error=${_err}
+rollback_reason=
+user_data_protected=true"
+    _ihash="$(printf '%s\n' "$_body" | sha256sum | awk '{print $1}')"
+    printf '%s\nintegrity_sha256=%s\n' "$_body" "$_ihash" > "$_tmp"
+    chmod 0600 "$_tmp"
+    mv -f "$_tmp" "$STATE_FILE"
+}
+
+verify_state_integrity() {
+    if [ ! -f "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
+        return 1
+    fi
+    _stored="$(get_state_val integrity_sha256)"
+    _calc="$(grep -v '^integrity_sha256=' "$STATE_FILE" | sha256sum | awk '{print $1}')"
+    [ -n "$_stored" ] && [ "$_stored" = "$_calc" ]
+}
+
+detect_src_codename() {
+    _dc="$(awk -F= '/^DEBIAN_CODENAME=/ { gsub(/"/, "", $2); print tolower($2); exit }' /etc/os-release 2>/dev/null || true)"
+    if [ -n "$_dc" ]; then
+        printf '%s\n' "$_dc"
+        return 0
+    fi
+    _vc="$(awk -F= '/^VERSION_CODENAME=/ { gsub(/"/, "", $2); print tolower($2); exit }' /etc/os-release 2>/dev/null || true)"
+    case "$_vc" in
+        bullseye|bookworm|trixie|forky|sid)
+            printf '%s\n' "$_vc"
+            return 0
+            ;;
+    esac
+    if [ -f /etc/debian_version ]; then
+        _dv="$(head -n 1 /etc/debian_version | tr '[:upper:]' '[:lower:]' | tr -d ' \t\r')"
+        case "$_dv" in
+            11|11.*) printf 'bullseye\n'; return 0 ;;
+            12|12.*) printf 'bookworm\n'; return 0 ;;
+            13|13.*) printf 'trixie\n'; return 0 ;;
+            14|14.*) printf 'forky\n'; return 0 ;;
+            bullseye|bookworm|trixie|forky|sid) printf '%s\n' "$_dv"; return 0 ;;
+        esac
+    fi
+    printf '%s\n' "$_vc"
+}
+
+check_dpkg_and_locks() {
+    for _l in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock; do
+        if [ -e "$_l" ] && [ ! -L "$_l" ]; then
+            if ! flock -n "$_l" true 2>/dev/null; then
+                echo "ERROR: Package lock held: $_l" >&2
+                return 75
+            fi
+        fi
+    done
+    if [ -n "$(dpkg --audit 2>&1)" ]; then
+        echo "ERROR: dpkg --audit reports incomplete or broken packages." >&2
+        return 70
+    fi
+    return 0
+}
+
+check_pause_flag() {
+    if [ -e /etc/giri-update/paused ]; then
+        echo "ERROR: Giri OS updates/migrations are paused by emergency administrator flag (/etc/giri-update/paused)." >&2
+        return 75
+    fi
+    return 0
+}
+
+check_apt_trust() {
+    if grep -rE '^[[:space:]]*deb[[:space:]].*(trusted=yes|allow-insecure|allow-unauthenticated|check-valid-until=false)' /etc/apt/sources.list /etc/apt/sources.list.d/*.list 2>/dev/null; then
+        echo "ERROR: Insecure APT option detected in .list source; refusing unauthenticated migration." >&2
+        return 65
+    fi
+    if grep -riE '^[[:space:]]*Trusted:[[:space:]]*yes' /etc/apt/sources.list.d/*.sources 2>/dev/null; then
+        echo "ERROR: Insecure Trusted: yes option detected in deb822 .sources file; refusing migration." >&2
+        return 65
+    fi
+    _has_key=0
+    if [ -s /usr/share/keyrings/debian-archive-keyring.gpg ]; then
+        _has_key=1
+    else
+        for _kf in /etc/apt/trusted.gpg.d/*.gpg /etc/apt/trusted.gpg.d/*.asc; do
+            if [ -s "$_kf" ]; then
+                _has_key=1
+                break
+            fi
+        done
+    fi
+    if [ "$_has_key" -ne 1 ]; then
+        echo "ERROR: Debian archive signing keyring missing." >&2
+        return 65
+    fi
+    return 0
+}
+
+probe_fs_backend() {
+    _fstype="$(findmnt -n -o FSTYPE / 2>/dev/null || df -PT / | awk 'NR==2{print $2}')"
+    case "$_fstype" in
+        ext4) echo "ext4-os-archive" ;;
+        btrfs) echo "btrfs-unsupported" ;;
+        *) echo "unsupported" ;;
+    esac
+}
+
+transition_apt_list_file() {
+    _in="$1"
+    _out="$2"
+    awk '
+      /^[[:space:]]*(#|$)/ { print; next }
+      /^deb(-src)?[[:space:]].*(deb\.debian\.org|security\.debian\.org|ftp\.debian\.org)(\/| )/ {
+        for (i = 1; i <= NF; i++) {
+          if ($i ~ /^http:\/\/deb\.debian\.org\//) sub(/^http:/, "https:", $i)
+          if ($i ~ /^http:\/\/security\.debian\.org\//) sub(/^http:/, "https:", $i)
+          if ($i ~ /^http:\/\/ftp\.debian\.org\//) sub(/^http:/, "https:", $i)
+          if ($i == "bookworm-updates") $i = "trixie-updates"
+          else if ($i == "bookworm-security") $i = "trixie-security"
+          else if ($i == "bookworm-backports") $i = "trixie-backports"
+          else if ($i == "bookworm") $i = "trixie"
+        }
+        out = $1
+        for (i = 2; i <= NF; i++) out = out " " $i
+        print out
+        next
+      }
+      { print "# [GIRI-MIGRATE-DISABLED-3RD-PARTY] " $0 }
+    ' "$_in" > "$_out"
+}
+
+transition_deb822_file() {
+    _in="$1"
+    _out="$2"
+    # Determine whether file contains ONLY official Debian URIs; otherwise back up & disable cleanly.
+    _uris="$(awk 'tolower($1)=="uris:" { $1=""; print tolower($0) }' "$_in")"
+    _all_official=1
+    if [ -z "$_uris" ]; then
+        _all_official=0
+    else
+        for _u in $_uris; do
+            case "$_u" in
+                http://deb.debian.org/*|https://deb.debian.org/*|http://security.debian.org/*|https://security.debian.org/*|http://ftp.debian.org/*|https://ftp.debian.org/*) ;;
+                *) _all_official=0 ;;
+            esac
+        done
+    fi
+    if [ "$_all_official" -eq 1 ]; then
+        awk '
+          tolower($1)=="uris:" {
+            gsub("http://deb.debian.org/", "https://deb.debian.org/")
+            gsub("http://security.debian.org/", "https://security.debian.org/")
+            gsub("http://ftp.debian.org/", "https://ftp.debian.org/")
+            print; next
+          }
+          tolower($1)=="suites:" {
+            for (i = 2; i <= NF; i++) {
+              if ($i == "bookworm-updates") $i = "trixie-updates"
+              else if ($i == "bookworm-security") $i = "trixie-security"
+              else if ($i == "bookworm-backports") $i = "trixie-backports"
+              else if ($i == "bookworm") $i = "trixie"
+            }
+            out = $1
+            for (i = 2; i <= NF; i++) out = out " " $i
+            print out
+            next
+          }
+          { print }
+        ' "$_in" > "$_out"
+    else
+        {
+            printf '# [GIRI-MIGRATE-DISABLED-3RD-PARTY] Backed up before Debian 12->13 migration; re-enable after verifying trixie compatibility.\n'
+            awk '
+              BEGIN { wrote_en = 0 }
+              tolower($1)=="enabled:" { print "Enabled: no"; wrote_en = 1; next }
+              /^$/ { if (!wrote_en) { print "Enabled: no"; wrote_en = 0 } print; next }
+              { print }
+              END { if (!wrote_en) print "Enabled: no" }
+            ' "$_in"
+        } > "$_out"
+    fi
+}
+
+backup_and_transition_apt_sources() {
+    _bkdir="$1"
+    mkdir -p "$_bkdir/sources.list.d"
+    chmod 0700 "$_bkdir" "$_bkdir/sources.list.d"
+    if [ -f /etc/apt/sources.list ]; then
+        cp -a /etc/apt/sources.list "$_bkdir/sources.list"
+        _tmp="${STATE_DIR}/sources.list.tmp.$$"
+        transition_apt_list_file /etc/apt/sources.list "$_tmp"
+        chmod 0644 "$_tmp"
+        mv -f "$_tmp" /etc/apt/sources.list
+    fi
+    for _sf in /etc/apt/sources.list.d/*.list; do
+        [ -f "$_sf" ] && [ ! -L "$_sf" ] || continue
+        _bn="$(basename "$_sf")"
+        cp -a "$_sf" "$_bkdir/sources.list.d/$_bn"
+        _tmp="${STATE_DIR}/${_bn}.tmp.$$"
+        transition_apt_list_file "$_sf" "$_tmp"
+        chmod 0644 "$_tmp"
+        mv -f "$_tmp" "$_sf"
+    done
+    for _df in /etc/apt/sources.list.d/*.sources; do
+        [ -f "$_df" ] && [ ! -L "$_df" ] || continue
+        _bn="$(basename "$_df")"
+        cp -a "$_df" "$_bkdir/sources.list.d/$_bn"
+        _tmp="${STATE_DIR}/${_bn}.tmp.$$"
+        transition_deb822_file "$_df" "$_tmp"
+        chmod 0644 "$_tmp"
+        mv -f "$_tmp" "$_df"
+    done
+}
+
+run_verify_snapshot() {
+    _dir="$1"
+    _expected="$2"
+    if [ -z "$_dir" ] || [ -z "$_expected" ] || [ ! -d "$_dir" ] || [ -L "$_dir" ]; then
+        echo "ERROR: Snapshot directory missing or unsafe." >&2
+        return 1
+    fi
+    _mf="${_dir}/manifest.sha256"
+    if [ ! -f "$_mf" ] || [ -L "$_mf" ]; then
+        echo "ERROR: Snapshot manifest missing." >&2
+        return 1
+    fi
+    _got="$(sha256sum "$_mf" | awk '{print $1}')"
+    if [ "$_got" != "$_expected" ]; then
+        echo "ERROR: Snapshot manifest SHA-256 mismatch." >&2
+        return 1
+    fi
+    if [ -f "${_dir}/os-archive.tar" ]; then
+        _af="${_dir}/os-archive.tar"
+        _exp_a="$(awk '{print $1; exit}' "$_mf")"
+        _got_a="$(sha256sum "$_af" | awk '{print $1}')"
+        [ "$_exp_a" = "$_got_a" ]
+        return $?
+    fi
+    return 0
+}
+
+reinstall_bootloader() {
+    if ! command -v grub-install >/dev/null 2>&1; then
+        return 0
+    fi
+    if [ -d /sys/firmware/efi ] && [ -d /boot/efi/EFI ]; then
+        _efi_id=""
+        for _cand in Giri_OS giri debian; do
+            if [ -d "/boot/efi/EFI/${_cand}" ]; then
+                _efi_id="$_cand"
+                break
+            fi
+        done
+        if [ -n "$_efi_id" ]; then
+            if ! grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id="$_efi_id" --recheck; then
+                return 1
+            fi
+        fi
+        if ! grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --recheck; then
+            return 1
+        fi
+    else
+        if command -v lsblk >/dev/null 2>&1 && command -v findmnt >/dev/null 2>&1; then
+            _root_dev="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
+            _pk="$(lsblk -no PKNAME "$_root_dev" 2>/dev/null | head -n 1 || true)"
+            if [ -n "$_pk" ] && [ -b "/dev/${_pk}" ]; then
+                if ! grub-install --recheck "/dev/${_pk}"; then
+                    return 1
+                fi
+            fi
+        fi
+    fi
+    return 0
+}
+
+preserve_giri_os_release() {
+    _tgt="$1"
+    _was_giri="$2"
+    if [ "$_was_giri" -ne 1 ]; then
+        return 0
+    fi
+    _tmp_os="${STATE_DIR}/os-release.tmp.$$"
+    _tgt_cap="$(printf '%s' "$_tgt" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')"
+    cat > "$_tmp_os" <<EOF
+NAME="Giri OS"
+VERSION="0.1 (Genesis)"
+ID=giri
+ID_LIKE=debian
+PRETTY_NAME="Giri OS 0.1 Genesis (Debian ${_tgt_cap} Based)"
+VERSION_ID="0.1"
+VERSION_CODENAME=genesis
+DEBIAN_CODENAME=${_tgt}
+HOME_URL="https://giri-os.pages.dev"
+SUPPORT_URL="https://github.com/abhinavgiri45/giri-os/issues"
+BUG_REPORT_URL="https://github.com/abhinavgiri45/giri-os/issues"
+PRIVACY_POLICY_URL="https://giri-os.pages.dev"
+LOGO=giri-os-icon
+EOF
+    chmod 0644 "$_tmp_os"
+    rm -f /etc/os-release
+    mv -f "$_tmp_os" /etc/os-release
+}
+
+run_health_check() {
+    _ok=0
+    if [ -n "$(dpkg --audit 2>&1)" ]; then
+        echo "HEALTH_FAIL: dpkg --audit non-empty" >&2
+        _ok=1
+    fi
+    if ! ls /boot/vmlinuz-* >/dev/null 2>&1 || ! ls /boot/initrd.img-* >/dev/null 2>&1; then
+        echo "HEALTH_FAIL: missing kernel or initramfs in /boot" >&2
+        _ok=1
+    fi
+    if [ ! -s /boot/grub/grub.cfg ]; then
+        echo "HEALTH_FAIL: /boot/grub/grub.cfg missing or empty" >&2
+        _ok=1
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        if ! systemctl is-active --quiet dbus && ! systemctl is-active --quiet systemd-journald; then
+            echo "HEALTH_FAIL: core system services inactive" >&2
+            _ok=1
+        fi
+    fi
+    return "$_ok"
+}
+
+do_snapshot() {
+    _src="$(detect_src_codename)"
+    _bk="$(probe_fs_backend)"
+    if [ "$_bk" = "btrfs-unsupported" ]; then
+        echo "ERROR: Btrfs native atomic subvolume rollback is not yet implemented; refusing to advertise unsupported rollback protection." >&2
+        exit 70
+    fi
+    if [ "$_bk" != "ext4-os-archive" ]; then
+        echo "ERROR: Root filesystem (${_bk}) does not have a supported rollback backend (only ext4 OS-archive is validated)." >&2
+        exit 70
+    fi
+    _free_mib="$(df -Pm / | awk 'NR==2{print $4}')"
+    if [ -z "$_free_mib" ] || [ "$_free_mib" -lt 12288 ]; then
+        echo "ERROR: Insufficient free space for migration snapshot (${_free_mib:-unknown} MiB; minimum 12288 MiB required)." >&2
+        exit 70
+    fi
+    _sid="pre-${_src}-to-${TARGET}-$(date -u '+%Y%m%dT%H%M%SZ')"
+    _sdir="${SNAP_ROOT}/${_sid}"
+    mkdir -p "$_sdir"
+    chmod 0700 "$_sdir"
+    log_msg "snapshot start id=${_sid} backend=${_bk} free_mib=${_free_mib}"
+    # Strictly exclude /home, /root, and account databases from OS snapshot!
+    tar -cf "${_sdir}/os-archive.tar" \
+        --numeric-owner --xattrs --acls \
+        --exclude='etc/passwd' \
+        --exclude='etc/shadow' \
+        --exclude='etc/group' \
+        --exclude='etc/gshadow' \
+        --exclude='etc/subuid' \
+        --exclude='etc/subgid' \
+        -C / etc usr boot var/lib/dpkg var/lib/apt
+    sha256sum "${_sdir}/os-archive.tar" | awk '{print $1 " os-archive.tar"}' > "${_sdir}/manifest.sha256"
+    chmod 0600 "${_sdir}/os-archive.tar" "${_sdir}/manifest.sha256"
+    _mhash="$(sha256sum "${_sdir}/manifest.sha256" | awk '{print $1}')"
+    run_verify_snapshot "$_sdir" "$_mhash"
+    write_state "SNAPSHOT_VERIFIED" "$_src" "$TARGET" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" ""
+    log_msg "snapshot verified id=${_sid} manifest_sha256=${_mhash}"
+    echo "SNAPSHOT_VERIFIED id=${_sid} backend=${_bk}"
+}
+
+do_rollback() {
+    if ! verify_state_integrity; then
+        echo "ERROR: Recovery metadata corrupted or missing; entering RECOVERY_REQUIRED." >&2
+        log_msg "rollback aborted: corrupt metadata"
+        exit 73
+    fi
+    _src="$(get_state_val source_codename)"
+    _tgt="$(get_state_val target_codename)"
+    _sid="$(get_state_val snapshot_id)"
+    _bk="$(get_state_val snapshot_backend)"
+    _sdir="$(get_state_val snapshot_path)"
+    _mhash="$(get_state_val snapshot_manifest_sha256)"
+    if ! run_verify_snapshot "$_sdir" "$_mhash"; then
+        write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "Snapshot verification failed during rollback"
+        log_msg "rollback failed: snapshot verification failed id=${_sid}"
+        exit 74
+    fi
+    write_state "ROLLBACK_IN_PROGRESS" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "Automatic rollback executing"
+    log_msg "rollback start id=${_sid}"
+    # Keep /boot bootable throughout rollback: extract boot/ first to staging dir, then sync & prune only foreign kernels.
+    _boot_stage="${STATE_DIR}/boot-restore.$$"
+    rm -rf "$_boot_stage"
+    mkdir -p "$_boot_stage"
+    chmod 0700 "$_boot_stage"
+    if ! tar -xf "${_sdir}/os-archive.tar" --numeric-owner --xattrs --acls -C "$_boot_stage" boot; then
+        rm -rf "$_boot_stage"
+        write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "boot staging extract failed"
+        log_msg "rollback FAILED: boot staging extract error"
+        exit 74
+    fi
+    rm -rf /etc/apt/sources.list.d/* /var/lib/dpkg/info
+    # Standard GNU tar extraction unlinks existing regular files cleanly (no ETXTBSY) and preserves existing directories.
+    # Do NOT pass --unlink-first (it fails with "Cannot unlink: Directory not empty" on populated dirs).
+    if ! tar -xf "${_sdir}/os-archive.tar" \
+        --numeric-owner --keep-directory-symlink --xattrs --acls \
+        --exclude='etc/passwd' \
+        --exclude='etc/shadow' \
+        --exclude='etc/group' \
+        --exclude='etc/gshadow' \
+        --exclude='etc/subuid' \
+        --exclude='etc/subgid' \
+        --exclude='boot' \
+        --exclude='boot/*' \
+        -C /; then
+        rm -rf "$_boot_stage"
+        write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "tar restore failed"
+        log_msg "rollback FAILED: tar restore error"
+        exit 74
+    fi
+    # Atomically replace kernel/initramfs artifacts after /etc & /usr are restored, then remove only non-snapshot kernels
+    if [ -d "${_boot_stage}/boot" ]; then
+        cp -a "${_boot_stage}/boot/." /boot/
+        for _bf in /boot/vmlinuz-* /boot/initrd.img-* /boot/System.map-* /boot/config-*; do
+            [ -e "$_bf" ] || continue
+            _bn="$(basename "$_bf")"
+            if [ ! -e "${_boot_stage}/boot/${_bn}" ]; then
+                rm -f "$_bf"
+            fi
+        done
+    fi
+    rm -rf "$_boot_stage"
+    write_state "ROLLBACK_VERIFICATION" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" ""
+    if command -v ldconfig >/dev/null 2>&1; then
+        ldconfig || true
+    fi
+    if command -v update-initramfs >/dev/null 2>&1; then
+        update-initramfs -u -k all || true
+    fi
+    reinstall_bootloader || true
+    if command -v update-grub >/dev/null 2>&1; then
+        update-grub || true
+    fi
+    if ! run_health_check; then
+        write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "Post-rollback health check failed"
+        log_msg "rollback FAILED: post-rollback health check"
+        exit 74
+    fi
+    write_state "ROLLBACK_COMPLETE" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "OS restored cleanly; /home and accounts preserved"
+    log_msg "rollback complete id=${_sid}"
+    echo "ROLLBACK_COMPLETE id=${_sid}"
+}
+
+case "$ACTION" in
+    preflight)
+        check_pause_flag
+        _src="$(detect_src_codename)"
+        check_dpkg_and_locks
+        check_apt_trust
+        _bk="$(probe_fs_backend)"
+        _free_mib="$(df -Pm / | awk 'NR==2{print $4}')"
+        echo "source=${_src} target=${TARGET} backend=${_bk} free_mib=${_free_mib}"
+        [ "$_src" = "bookworm" ] && [ "$TARGET" = "trixie" ] && [ "$_bk" = "ext4-os-archive" ] && [ "$_free_mib" -ge 12288 ]
+        ;;
+    snapshot)
+        check_pause_flag
+        check_dpkg_and_locks
+        check_apt_trust
+        do_snapshot
+        ;;
+    verify-snapshot)
+        verify_state_integrity
+        run_verify_snapshot "$(get_state_val snapshot_path)" "$(get_state_val snapshot_manifest_sha256)"
+        echo "SNAPSHOT_VERIFY_OK"
+        ;;
+    health-check)
+        run_health_check
+        echo "HEALTH_CHECK_OK"
+        ;;
+    snapshot-and-migrate)
+        check_pause_flag
+        _src="$(detect_src_codename)"
+        if [ "$_src" != "bookworm" ] || [ "$TARGET" != "trixie" ]; then
+            echo "ERROR: Unsupported migration pair ${_src} -> ${TARGET}." >&2
+            exit 64
+        fi
+        check_dpkg_and_locks
+        check_apt_trust
+        do_snapshot
+        exec /usr/bin/giri-migrate-helper migrate "$TARGET"
+        ;;
+    migrate)
+        check_pause_flag
+        _src="$(detect_src_codename)"
+        if [ "$_src" != "bookworm" ] || [ "$TARGET" != "trixie" ]; then
+            echo "ERROR: Unsupported migration pair ${_src} -> ${TARGET}." >&2
+            exit 64
+        fi
+        check_dpkg_and_locks
+        check_apt_trust
+        if ! verify_state_integrity || [ "$(get_state_val state)" != "SNAPSHOT_VERIFIED" ]; then
+            echo "ERROR: Verified recovery snapshot required before starting migration." >&2
+            exit 70
+        fi
+        _sid="$(get_state_val snapshot_id)"
+        _bk="$(get_state_val snapshot_backend)"
+        _sdir="$(get_state_val snapshot_path)"
+        _mhash="$(get_state_val snapshot_manifest_sha256)"
+        run_verify_snapshot "$_sdir" "$_mhash"
+        _was_giri=0
+        if grep -q '^ID=giri$' /etc/os-release 2>/dev/null; then
+            _was_giri=1
+        fi
+        write_state "UPGRADE_STARTED" "$_src" "$TARGET" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" ""
+        log_msg "migrate start ${_src}->${TARGET} id=${_sid}"
+        # Back up & transition ALL APT sources (.list + deb822 .sources): official HTTP->HTTPS/trixie; disable 3rd-party safely
+        backup_and_transition_apt_sources "${_sdir}/apt-sources-backup"
+        log_msg "apt sources backed up to ${_sdir}/apt-sources-backup and transitioned"
+        export DEBIAN_FRONTEND=noninteractive
+        write_state "PACKAGE_CONFIGURATION" "$_src" "$TARGET" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" ""
+        if ! apt-get -o APT::Update::Error-Mode=any update || \
+           ! apt-get -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" upgrade --without-new-pkgs || \
+           ! apt-get -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" full-upgrade; then
+            write_state "FAILURE" "$_src" "$TARGET" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "APT migration stage failed"
+            log_msg "migrate FAILED during apt stage -> triggering automatic rollback"
+            do_rollback
+            exit 1
+        fi
+        if command -v update-initramfs >/dev/null 2>&1; then
+            if ! update-initramfs -u -k all; then
+                write_state "FAILURE" "$_src" "$TARGET" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "initramfs rebuild failed"
+                do_rollback
+                exit 1
+            fi
+        fi
+        write_state "INITRAMFS_REBUILT" "$_src" "$TARGET" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" ""
+        # Reinstall EFI/BIOS bootloader so GRUB binaries match upgraded GRUB modules (e.g., 2.06 -> 2.12).
+        if ! reinstall_bootloader; then
+            write_state "FAILURE" "$_src" "$TARGET" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "GRUB bootloader reinstall failed"
+            do_rollback
+            exit 1
+        fi
+        if command -v update-grub >/dev/null 2>&1; then
+            if ! update-grub; then
+                write_state "FAILURE" "$_src" "$TARGET" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "GRUB update failed"
+                do_rollback
+                exit 1
+            fi
+        fi
+        preserve_giri_os_release "$TARGET" "$_was_giri"
+        write_state "FIRST_BOOT_PENDING" "$_src" "$TARGET" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" ""
+        log_msg "migrate staged FIRST_BOOT_PENDING id=${_sid}"
+        echo "MIGRATION_REBOOT_REQUIRED"
+        ;;
+    rollback)
+        do_rollback
+        ;;
+    recover)
+        if [ ! -f "$STATE_FILE" ]; then
+            exit 0
+        fi
+        if ! verify_state_integrity; then
+            log_msg "recover: corrupt recovery metadata detected"
+            exit 73
+        fi
+        _cur="$(get_state_val state)"
+        _src="$(get_state_val source_codename)"
+        _tgt="$(get_state_val target_codename)"
+        _sid="$(get_state_val snapshot_id)"
+        _bk="$(get_state_val snapshot_backend)"
+        _sdir="$(get_state_val snapshot_path)"
+        _mhash="$(get_state_val snapshot_manifest_sha256)"
+        _att="$(get_state_val boot_attempts)"
+        _max="$(get_state_val max_boot_attempts)"
+        _att="${_att:-0}"; _max="${_max:-3}"
+        case "$_cur" in
+            IDLE|PREPARED|SNAPSHOT_VERIFIED|SUCCESS|ROLLBACK_COMPLETE|RECOVERY_REQUIRED)
+                exit 0
+                ;;
+            UPGRADE_STARTED|PACKAGE_CONFIGURATION|INITRAMFS_REBUILT|BOOTLOADER_UPDATED|FAILURE|ROLLBACK_PENDING|ROLLBACK_IN_PROGRESS|ROLLBACK_VERIFICATION)
+                log_msg "recover: interrupted state=${_cur} -> automatic rollback"
+                do_rollback
+                ;;
+            FIRST_BOOT_PENDING|HEALTH_CHECK)
+                _next_att=$((_att + 1))
+                write_state "HEALTH_CHECK" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "$_next_att" ""
+                if [ "$_next_att" -ge "$_max" ] || ! run_health_check; then
+                    log_msg "recover: health check failed or max attempts reached (${_next_att}/${_max}) -> automatic rollback"
+                    do_rollback
+                else
+                    write_state "SUCCESS" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "$_next_att" ""
+                    log_msg "recover: post-upgrade health check PASSED; finalized SUCCESS"
+                fi
+                ;;
+        esac
+        ;;
+esac

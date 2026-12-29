@@ -107,10 +107,8 @@ bool extractBool(const std::string& json, const std::string& key, bool fallback)
 }
 
 std::vector<TopbarPinEntry> defaultPins() {
-    return {
-        {"giri-files", "Files", "app", false, true},
-        {"giri-terminal", "Terminal", "app", false, true},
-    };
+    // Keep Files and Terminal in Launcher/Dock rather than cluttering the Topbar by default.
+    return {};
 }
 
 }  // namespace

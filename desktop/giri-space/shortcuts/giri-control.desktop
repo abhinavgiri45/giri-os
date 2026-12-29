@@ -1,9 +1,10 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Giri Control Center
-Comment=Giri OS Settings, Display Profiles, and Wallpaper Manager
-Exec=sh -c 'if command -v giri-control-native >/dev/null 2>&1; then exec giri-control-native; else exec python3 /usr/share/giri-space/control-center/control_center.py; fi'
+Name=Giri Settings
+Comment=Giri OS Appearance, Display, Sound, Network, and System Settings
+Exec=giri-control-native
+TryExec=giri-control-native
 Icon=preferences-system
 Terminal=false
 Categories=Settings;DesktopSettings;

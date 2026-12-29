@@ -122,6 +122,48 @@ target_link_libraries(giri_test_giri_multiuser
 giri_configure_cxx_target(giri_test_giri_multiuser)
 add_test(NAME giri_test_giri_multiuser COMMAND giri_test_giri_multiuser)
 
+# 2h. C++20 M1.10 i18n, Store/Updater lock, Calamares safety & Hardware Advisor tests
+add_executable(giri_test_giri_m1_10
+    test_giri_m1_10.cpp
+)
+target_link_libraries(giri_test_giri_m1_10
+    PRIVATE
+        GiriOS::shell_core
+        GiriOS::girisys
+        GTest::gtest
+        GTest::gtest_main
+)
+giri_configure_cxx_target(giri_test_giri_m1_10)
+add_test(NAME giri_test_giri_m1_10 COMMAND giri_test_giri_m1_10)
+
+# 2i. C++20 M1.10 Universal Debian Release Migration & Automatic OS Rollback tests
+add_executable(giri_test_giri_migration
+    test_giri_migration.cpp
+)
+target_link_libraries(giri_test_giri_migration
+    PRIVATE
+        GiriOS::shell_core
+        GiriOS::girisys
+        GTest::gtest
+        GTest::gtest_main
+)
+giri_configure_cxx_target(giri_test_giri_migration)
+add_test(NAME giri_test_giri_migration COMMAND giri_test_giri_migration)
+
+# 2j. C++20 M1.10 Cloudflare R2 backend mock loopback & security tests (NOT live R2)
+add_executable(giri_test_giri_r2_backend
+    test_giri_r2_backend.cpp
+)
+target_link_libraries(giri_test_giri_r2_backend
+    PRIVATE
+        GiriOS::shell_core
+        GiriOS::girisys
+        GTest::gtest
+        GTest::gtest_main
+)
+giri_configure_cxx_target(giri_test_giri_r2_backend)
+add_test(NAME giri_test_giri_r2_backend COMMAND giri_test_giri_r2_backend)
+
 # 3. C++20 GiriGlassKit tests (only when Qt6 target exists)
 if(TARGET GiriOS::giriglass)
     add_executable(giri_test_giriglass

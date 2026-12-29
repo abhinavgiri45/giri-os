@@ -194,3 +194,68 @@ giri_sys_status_t giri_sys_query_recording_state(
     }
     return GIRI_SYS_OK;
 }
+
+giri_sys_status_t giri_sys_query_privacy_activity(giri_sys_privacy_activity_t *out) {
+    giri_sys_recording_t rec;
+    if (!out) {
+        return GIRI_SYS_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    memset(&rec, 0, sizeof(rec));
+    if (giri_sys_query_recording_state(NULL, &rec) == GIRI_SYS_OK && rec.active) {
+        out->recording_active = true;
+    }
+#ifdef __linux__
+    {
+        DIR *proc_dir = opendir("/proc");
+        if (proc_dir) {
+            struct dirent *de;
+            while ((de = readdir(proc_dir)) != NULL && (!out->mic_in_use || !out->cam_in_use)) {
+                if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+                char fd_dir_path[280];
+                int fw = snprintf(fd_dir_path, sizeof(fd_dir_path), "/proc/%s/fd", de->d_name);
+                if (fw <= 0 || (size_t)fw >= sizeof(fd_dir_path)) continue;
+                DIR *fd_dir = opendir(fd_dir_path);
+                if (!fd_dir) continue;
+                struct dirent *fe;
+                while ((fe = readdir(fd_dir)) != NULL) {
+                    if (fe->d_name[0] == '.') continue;
+                    char link_path[544];
+                    char target[256];
+                    int lw = snprintf(link_path, sizeof(link_path), "%s/%s", fd_dir_path, fe->d_name);
+                    if (lw <= 0 || (size_t)lw >= sizeof(link_path)) continue;
+                    ssize_t n = readlink(link_path, target, sizeof(target) - 1U);
+                    if (n <= 0) continue;
+                    target[n] = '\0';
+                    if (!out->cam_in_use && strncmp(target, "/dev/video", 10U) == 0) {
+                        out->cam_in_use = true;
+                        char comm_path[280];
+                        int cw = snprintf(comm_path, sizeof(comm_path), "/proc/%s/comm", de->d_name);
+                        if (cw > 0 && (size_t)cw < sizeof(comm_path)) {
+                            FILE *cf = fopen(comm_path, "r");
+                            if (cf) {
+                                if (fgets(out->cam_proc, (int)sizeof(out->cam_proc), cf)) trim_line(out->cam_proc);
+                                fclose(cf);
+                            }
+                        }
+                    } else if (!out->mic_in_use && strncmp(target, "/dev/snd/pcm", 12U) == 0 && target[n - 1] == 'c') {
+                        out->mic_in_use = true;
+                        char comm_path[280];
+                        int cw = snprintf(comm_path, sizeof(comm_path), "/proc/%s/comm", de->d_name);
+                        if (cw > 0 && (size_t)cw < sizeof(comm_path)) {
+                            FILE *cf = fopen(comm_path, "r");
+                            if (cf) {
+                                if (fgets(out->mic_proc, (int)sizeof(out->mic_proc), cf)) trim_line(out->mic_proc);
+                                fclose(cf);
+                            }
+                        }
+                    }
+                }
+                closedir(fd_dir);
+            }
+            closedir(proc_dir);
+        }
+    }
+#endif
+    return GIRI_SYS_OK;
+}

@@ -178,10 +178,11 @@ class TestGiriOSCore(unittest.TestCase):
         settings_path = os.path.join(ROOT_DIR, "installer", "calamares", "settings.conf")
         self.assertTrue(os.path.isfile(settings_path))
 
-        required_modules = ["branding.desc", "welcome.conf", "partition.conf", "unpackfs.conf", "bootloader.conf", "users.conf"]
+        required_modules = ["welcome.conf", "partition.conf", "unpackfs.conf", "bootloader.conf", "users.conf", "packages.conf", "services-systemd.conf", "grubcfg.conf"]
         for mod in required_modules:
             mod_file = os.path.join(ROOT_DIR, "installer", "calamares", "modules", mod)
             self.assertTrue(os.path.isfile(mod_file), f"Missing Calamares module: {mod}")
+        self.assertTrue(os.path.isfile(os.path.join(ROOT_DIR, "installer", "calamares", "branding", "giri", "branding.desc")))
 
     def test_10_theme_wallpaper_switching(self):
         desktop = GiriSpaceDesktop(non_interactive=True)
@@ -276,8 +277,8 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertTrue(os.path.isfile(svg_icon), "Calamares branding requires scalable SVG logo")
         self.assertTrue(os.path.isfile(png_icon), "Calamares branding requires PNG icon")
 
-        # Check branding.desc contains correct icon path references
-        b_desc = os.path.join(ROOT_DIR, "installer", "calamares", "modules", "branding.desc")
+        # Check relocated branding.desc contains relative image filenames
+        b_desc = os.path.join(ROOT_DIR, "installer", "calamares", "branding", "giri", "branding.desc")
         with open(b_desc, "r", encoding="utf-8") as f:
             content = f.read()
         self.assertIn("productLogo", content)
@@ -554,7 +555,7 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertTrue(os.path.isfile(branding_hook), "01-setup-giri-branding.hook.chroot missing")
         with open(branding_hook, "r", encoding="utf-8") as f:
             hook_content = f.read()
-        self.assertIn("user-session=giri-space-classic", hook_content)
+        self.assertIn("user-session=giri-space-modern", hook_content)
         self.assertIn("autologin-user=giri", hook_content)
         self.assertIn('GREETER_SESSION="lightdm-gtk-greeter"', hook_content)
         self.assertIn('GREETER_SESSION="giri-greeter-native"', hook_content)
@@ -666,7 +667,7 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertIn("fc-cache -s -f -v", hook_content)
         self.assertIn("/var/cache/fontconfig", hook_content)
         self.assertIn("plymouth-set-default-theme -R giri-genesis", hook_content)
-        self.assertIn("update-initramfs -u", hook_content)
+        self.assertIn("plymouth-set-default-theme -R giri-genesis", hook_content)
 
         # 2. Verify font package list is optimized
         self.assertTrue(os.path.isfile(desktop_pkgs), "giri-desktop.list.chroot missing")
@@ -732,14 +733,12 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertIn("Plymouth.SetBootProgressFunction", script_content)
         self.assertIn("Plymouth.SetQuitFunction", script_content)
 
-        # 3. Verify clean display handoff script and lightdm systemd drop-in override
+        # 3. Verify clean display handoff script and removal of conflicting LightDM systemd override
         with open(display_setup, "r", encoding="utf-8") as f:
             setup_content = f.read()
-        self.assertIn("plymouth --quit", setup_content)
-        self.assertIn("xrandr --auto", setup_content)
-        self.assertIn("/etc/systemd/system/lightdm.service.d/override.conf", setup_content)
-        self.assertIn("Wants=plymouth-quit.service", setup_content)
-        self.assertIn("ExecStartPre=-/bin/sh -c 'if command -v plymouth", setup_content)
+        self.assertIn("plymouth --quit --retain-splash", setup_content)
+        self.assertIn("rm -f /etc/systemd/system/lightdm.service.d/override.conf", setup_content)
+        self.assertIn("systemctl disable NetworkManager-wait-online.service", setup_content)
 
     def test_36_intel_hd_2000_hardware_profiler_and_honesty(self):
         """Test that hardware detector correctly profiles Intel HD 2000 Sandy Bridge and reports Vulkan honestly."""

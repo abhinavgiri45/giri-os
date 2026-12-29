@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -258,12 +259,22 @@ bool ConfigStore::atomicWriteFile(const std::string& path, const std::string& co
     if (fd < 0) {
         return false;
     }
-    (void)::fchmod(fd, S_IRUSR | S_IWUSR);
+    if (::fchmod(fd, S_IRUSR | S_IWUSR) != 0) {
+        ::close(fd);
+        ::unlink(buf.c_str());
+        return false;
+    }
     const char* ptr = content.data();
     std::size_t rem = content.size();
     while (rem > 0) {
         const ssize_t wr = ::write(fd, ptr, rem);
-        if (wr <= 0) {
+        if (wr < 0) {
+            if (errno == EINTR) continue;
+            ::close(fd);
+            ::unlink(buf.c_str());
+            return false;
+        }
+        if (wr == 0) {
             ::close(fd);
             ::unlink(buf.c_str());
             return false;
@@ -271,7 +282,7 @@ bool ConfigStore::atomicWriteFile(const std::string& path, const std::string& co
         ptr += wr;
         rem -= static_cast<std::size_t>(wr);
     }
-    if (::close(fd) != 0) {
+    if (::fsync(fd) != 0 || ::close(fd) != 0) {
         ::unlink(buf.c_str());
         return false;
     }

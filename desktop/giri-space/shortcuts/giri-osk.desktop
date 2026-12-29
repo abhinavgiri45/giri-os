@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Giri On-Screen Keyboard
+Comment=Accessible non-focus-stealing keyboard for Giri OS
+Exec=giri-osk-native
+TryExec=giri-osk-native
+Icon=input-keyboard
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=keyboard;accessibility;osk;touch;

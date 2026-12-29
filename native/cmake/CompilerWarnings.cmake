@@ -18,6 +18,11 @@ function(giri_apply_hardening_and_sanitizers target)
             target_link_options(${target} PRIVATE
                 -fsanitize=address,undefined
             )
+        elseif(UNIX AND NOT APPLE)
+            target_link_options(${target} PRIVATE
+                -Wl,-z,relro,-z,now
+                -Wl,-z,noexecstack
+            )
         endif()
     endif()
 endfunction()

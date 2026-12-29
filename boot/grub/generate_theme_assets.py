@@ -62,39 +62,33 @@ def generate_assets(out_dir):
         
     create_png(1920, 1080, bg_pixel, bg_path)
     
-    # 2. Header Logo with 2x2 Geometric Window Pane (440x90)
+    # 2. Header Logo — preserve official geometric "G" mark (do NOT regenerate legacy 2x2 tile)
     logo_path = os.path.join(out_dir, "logo.png")
-    print(f"Generating {logo_path}...")
-    def logo_pixel(x, y):
-        # Left symbol: x from 20 to 88, y from 11 to 79 (68x68 total, 8px gap)
-        # Panes are 30x30 with 8px gap
-        if 20 <= x <= 88 and 11 <= y <= 79:
-            # Top-left pane: x in [20, 50], y in [11, 41]
-            if 20 <= x <= 50 and 11 <= y <= 41:
-                return (0, 210, 255, 255)  # #00D2FF
-            # Top-right pane: x in [58, 88], y in [11, 41]
-            elif 58 <= x <= 88 and 11 <= y <= 41:
-                return (0, 102, 255, 255)  # #0066FF
-            # Bottom-left pane: x in [20, 50], y in [49, 79]
-            elif 20 <= x <= 50 and 49 <= y <= 79:
-                return (121, 40, 202, 255) # #7928CA
-            # Bottom-right pane: x in [58, 88], y in [49, 79]
-            elif 58 <= x <= 88 and 49 <= y <= 79:
-                return (168, 85, 247, 255) # #A855F7
-            return (0, 0, 0, 0)
-            
-        return (0, 0, 0, 0)
-    create_png(440, 90, logo_pixel, logo_path)
-    
-    # 3. Selection Box Pixmaps
-    for part in ["c", "n", "s", "w", "e", "nw", "ne", "sw", "se"]:
-        p_path = os.path.join(out_dir, f"select_box_{part}.png")
-        create_png(32, 32, lambda x, y: (0, 102, 255, 180), p_path)
+    official_logo = os.path.join(out_dir, "themes", "giri", "logo.png")
+    if os.path.isfile(official_logo):
+        import shutil
+        shutil.copyfile(official_logo, logo_path)
+        print(f"Copied official 128x128 Giri G mark to {logo_path}.")
+    else:
+        print(f"Preserving existing {logo_path} (official Giri G mark source not found at {official_logo}).")
 
-    # 4. Menu Box Pixmaps
-    for part in ["c", "n", "s", "w", "e", "nw", "ne", "sw", "se"]:
-        m_path = os.path.join(out_dir, f"menu_box_{part}.png")
-        create_png(32, 32, lambda x, y: (12, 18, 36, 190), m_path)
+    # 3. Selection Box Pixmaps (thin 2px n/s, 4px w/e nine-slice so highlight hugs 1 row)
+    sel_color = lambda x, y: (0, 102, 255, 190)
+    sel_sizes = {
+        "c": (4, 4), "n": (4, 2), "s": (4, 2), "w": (4, 4), "e": (4, 4),
+        "nw": (4, 2), "ne": (4, 2), "sw": (4, 2), "se": (4, 2),
+    }
+    for part, (w, h) in sel_sizes.items():
+        create_png(w, h, sel_color, os.path.join(out_dir, f"select_box_{part}.png"))
+
+    # 4. Menu Box Pixmaps (thin 2px nine-slice frame)
+    menu_color = lambda x, y: (12, 18, 36, 190)
+    menu_sizes = {
+        "c": (4, 4), "n": (4, 2), "s": (4, 2), "w": (2, 4), "e": (2, 4),
+        "nw": (2, 2), "ne": (2, 2), "sw": (2, 2), "se": (2, 2),
+    }
+    for part, (w, h) in menu_sizes.items():
+        create_png(w, h, menu_color, os.path.join(out_dir, f"menu_box_{part}.png"))
 
     # 5. Progress Bar
     pbar_path = os.path.join(out_dir, "progress_bar_c.png")

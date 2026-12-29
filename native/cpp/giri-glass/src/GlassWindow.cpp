@@ -356,7 +356,7 @@ bool GlassWindow::shouldScheduleGlxPostMapSync() const noexcept {
         return false;
     }
     const auto& mgr = GlassThemeManager::instance();
-    if (!mgr.compositorActive()) {
+    if (!mgr.compositorActive() || mgr.compositorBackend() != CompositorBackend::Glx) {
         return false;
     }
     if (!isWindow() || isMaximized() || isFullScreen()) {
@@ -438,6 +438,10 @@ void GlassWindow::changeEvent(QEvent* event) {
 }
 
 void GlassWindow::showEvent(QShowEvent* event) {
+    // Sync Picom opt-out atoms prior to map notification when the native window exists.
+    if (testAttribute(Qt::WA_WState_Created)) {
+        syncCompositorProperties();
+    }
     QWidget::showEvent(event);
     const bool argbChanged = updateWindowArgbState();
     updateChromeColors();
@@ -516,7 +520,7 @@ void GlassWindow::paintEvent(QPaintEvent* event) {
             painter.drawRect(rect().adjusted(0, 0, -1, -1));
         }
     } else {
-        const qreal radius = roundedTranslucent ? 16.0 : 0.0;
+        const qreal radius = roundedTranslucent ? static_cast<qreal>(tok.cornerRadiusPx) : 0.0;
         const QRectF bounds = roundedTranslucent ? QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5) : QRectF(rect());
 
         QPainterPath path;

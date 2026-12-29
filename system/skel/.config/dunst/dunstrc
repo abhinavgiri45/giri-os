@@ -8,7 +8,7 @@
     follow = mouse
     width = 360
     height = 220
-    origin = top-right
+    origin = top-left
     offset = 18x50
     notification_limit = 5
     indicate_hidden = yes

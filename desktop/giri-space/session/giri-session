@@ -11,6 +11,14 @@
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
+# Export AT-SPI2 accessibility bridge flags so Orca and assistive tools can
+# inspect Qt6 and GTK3 Giri desktop surfaces without manual relaunching.
+export QT_LINUX_ACCESSIBILITY_ALWAYS_ON="${QT_LINUX_ACCESSIBILITY_ALWAYS_ON:-1}"
+export ACCESSIBILITY_ENABLED="${ACCESSIBILITY_ENABLED:-1}"
+if [ -z "${GTK_MODULES:-}" ]; then
+    export GTK_MODULES="gail:atk-bridge"
+fi
+
 PROFILE="classic"
 if [ "$1" = "--profile" ] && [ -n "$2" ]; then
     PROFILE="$2"
@@ -34,11 +42,20 @@ else
     fi
 fi
 
-# Ensure diagnostic log directory exists early so compositor decisions are recorded
+# Ensure diagnostic log directory exists early with strict permissions and symlink refusal (SEC-013)
+umask 077
 LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/giri/logs"
-mkdir -p "$LOG_DIR"
-SESSION_LOG="$LOG_DIR/session.log"
-PICOM_LOG="$LOG_DIR/picom.log"
+if [ -L "$LOG_DIR" ]; then
+    SESSION_LOG="/dev/null"
+    PICOM_LOG="/dev/null"
+else
+    mkdir -p "$LOG_DIR" 2>/dev/null || true
+    chmod 0700 "$LOG_DIR" 2>/dev/null || true
+    SESSION_LOG="$LOG_DIR/session.log"
+    PICOM_LOG="$LOG_DIR/picom.log"
+    [ -L "$SESSION_LOG" ] && SESSION_LOG="/dev/null"
+    [ -L "$PICOM_LOG" ] && PICOM_LOG="/dev/null"
+fi
 PICOM_PID=""
 PICOM_BACKEND="none"
 OB_PID=""
@@ -203,17 +220,15 @@ start_idle_locker() {
             LIGHTLOCKER_PID=$!
             log_session "light-locker started for LightDM seat locking/switch-user (pid=$LIGHTLOCKER_PID)."
         fi
-    else
-        log_session "INFO: light-locker inactive (outside LightDM seat or not installed); giri-lock uses i3lock fail-closed path."
-    fi
-    if command -v xss-lock >/dev/null 2>&1; then
+    elif command -v xss-lock >/dev/null 2>&1; then
+        # Single sleep/idle lock owner: only run xss-lock when light-locker is inactive.
         if ! pgrep -u "$(id -u)" -x xss-lock >/dev/null 2>&1; then
             xss-lock --transfer-sleep-lock -- "$lock_cmd" --from-xss >> "$SESSION_LOG" 2>&1 &
             XSSLOCK_PID=$!
             log_session "xss-lock idle/logind hook started (pid=$XSSLOCK_PID, lock=$lock_cmd)."
         fi
     else
-        log_session "WARNING: xss-lock not installed; logind/idle automatic locking unavailable."
+        log_session "WARNING: neither light-locker nor xss-lock available; automatic idle locking disabled."
     fi
     return 0
 }
@@ -221,7 +236,7 @@ start_idle_locker() {
 log_session() {
     msg="$1"
     printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$msg" >> "$SESSION_LOG"
-    if [ -w /dev/ttyS0 ]; then
+    if [ -w /dev/ttyS0 ] && grep -q 'console=ttyS0' /proc/cmdline 2>/dev/null; then
         printf '[giri-session] %s\n' "$msg" >> /dev/ttyS0 2>/dev/null || true
     fi
 }
@@ -245,6 +260,10 @@ resolve_picom_conf() {
 compositor_selection_owned() {
     if [ -z "${DISPLAY:-}" ]; then
         return 1
+    fi
+    if command -v giri-cm-check >/dev/null 2>&1; then
+        giri-cm-check >/dev/null 2>&1
+        return $?
     fi
     if command -v python3 >/dev/null 2>&1; then
         python3 - << 'PY' >/dev/null 2>&1
@@ -357,6 +376,11 @@ start_session_compositor() {
     fi
     if compositor_selection_owned; then
         log_session "Compositor selection already owned; skipping duplicate picom launch."
+        if [ -n "${DISPLAY:-}" ] && command -v xprop >/dev/null 2>&1; then
+            if ! xprop -root _GIRI_COMPOSITOR_BACKEND 2>/dev/null | grep -q '='; then
+                set_compositor_backend_prop "unknown"
+            fi
+        fi
         return 0
     fi
 
@@ -369,14 +393,30 @@ start_session_compositor() {
 
     case "$PROFILE" in
         modern)
-            modern_conf=$(resolve_picom_conf "picom-modern.conf" || true)
-            if [ -n "$modern_conf" ] && try_start_picom "glx-modern" "$modern_conf" "$exp_flag"; then
-                return 0
+            # Even when explicitly launched via giri-space-modern.desktop, honor
+            # hardware safety on VirtualBox/software-rendered GPUs and Intel HD 2000,
+            # where Picom 9.1 GLX can drop XDamage repaints or stall under llvmpipe.
+            AUTO_GFX_PROF=""
+            if command -v giri-hw-native >/dev/null 2>&1; then
+                AUTO_GFX_PROF=$(giri-hw-native --graphics-profile 2>/dev/null || true)
+            elif command -v giri-hw >/dev/null 2>&1; then
+                AUTO_GFX_PROF=$(giri-hw --graphics-profile 2>/dev/null || true)
             fi
-            safe_conf=$(resolve_picom_conf "picom.conf" || true)
-            if [ -n "$safe_conf" ] && try_start_picom "glx-safe" "$safe_conf" "$exp_flag"; then
-                return 0
-            fi
+            case "$AUTO_GFX_PROF" in
+                virtualbox|software_rendering|intel_legacy|classic)
+                    log_session "Hardware profile '$AUTO_GFX_PROF' detected under modern session: selecting XRender compositor for reliable repaints."
+                    ;;
+                *)
+                    modern_conf=$(resolve_picom_conf "picom-modern.conf" || true)
+                    if [ -n "$modern_conf" ] && try_start_picom "glx-modern" "$modern_conf" "$exp_flag"; then
+                        return 0
+                    fi
+                    safe_conf=$(resolve_picom_conf "picom.conf" || true)
+                    if [ -n "$safe_conf" ] && try_start_picom "glx-safe" "$safe_conf" "$exp_flag"; then
+                        return 0
+                    fi
+                    ;;
+            esac
             ;;
         intel_legacy)
             log_session "Intel legacy profile (HD 2000/3000): defaulting to XRender compositor (GLX/crocus unvalidated on physical hardware)."
@@ -397,6 +437,8 @@ start_session_compositor() {
 
 log_session "Giri Space session initializing (profile: $PROFILE)..."
 
+trap 'set_compositor_backend_prop "none"; cleanup_session_daemons; exit 0' TERM INT
+
 if [ "${GIRI_SESSION_COMPOSITOR_ONLY:-0}" = "1" ]; then
     start_session_compositor
     if [ -n "$PICOM_PID" ]; then
@@ -408,16 +450,23 @@ if [ "${GIRI_SESSION_COMPOSITOR_ONLY:-0}" = "1" ]; then
     exit 0
 fi
 
-# 0. Ensure Plymouth boot screen releases the display buffer
-if command -v plymouth >/dev/null 2>&1; then
-    plymouth --quit || true
+# 0. Ensure Plymouth releases display buffer only if still running
+if command -v plymouth >/dev/null 2>&1 && plymouth --ping >/dev/null 2>&1; then
+    plymouth --quit --retain-splash || true
 fi
 
 # 1. Start X11 Window Manager (Openbox) in background to manage window frames
 if command -v openbox >/dev/null 2>&1; then
     if ! pgrep -u "$(id -u)" -x openbox >/dev/null 2>&1; then
+        OB_CONF=""
         if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/openbox/rc.xml" ]; then
-            openbox --sm-disable --config-file "${XDG_CONFIG_HOME:-$HOME/.config}/openbox/rc.xml" &
+            OB_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/openbox/rc.xml"
+        elif [ -f "/etc/skel/.config/openbox/rc.xml" ]; then
+            OB_CONF="/etc/skel/.config/openbox/rc.xml"
+        fi
+        if [ -n "$OB_CONF" ]; then
+            log_session "Starting Openbox with config: $OB_CONF"
+            openbox --sm-disable --config-file "$OB_CONF" &
         else
             openbox --sm-disable &
         fi
@@ -453,31 +502,29 @@ start_polkit_agent
 start_network_applet
 start_idle_locker
 
-# 4. Set Default Background via feh synchronously using configured wallpaper
-# so _XROOTPMAP_ID settles before Hello/shell windows map under Picom XRender.
-if command -v feh >/dev/null 2>&1; then
+# 4. Only set root background via feh when falling back to Python shell (giri-space-native paints DesktopSurface directly)
+if { ! command -v giri-space-native >/dev/null 2>&1 || [ "${GIRI_FORCE_PYTHON_SHELL:-0}" = "1" ]; } && command -v feh >/dev/null 2>&1; then
     WALLPAPER_PATH=$(resolve_wallpaper_path || true)
     if [ -n "$WALLPAPER_PATH" ] && [ -f "$WALLPAPER_PATH" ]; then
         feh --bg-fill "$WALLPAPER_PATH" >> "$SESSION_LOG" 2>&1 || true
     fi
 fi
 
-# 4b. Giri Hello & First Boot Experience
-# Only runs on a freshly installed system when first-boot completion flag is absent.
-# Live ISO sessions and subsequent boots automatically bypass this.
-# Prefers native C++20/Qt6 giri-hello-native -> giri-firstboot-native with safe fallback.
-if [ ! -d /run/live ] && [ ! -f /var/lib/giri/first-boot-done ] && [ ! -f "$HOME/.config/giri/first-boot-done" ]; then
-    # Allow Openbox and Picom XRender to settle after root pixmap setup before fullscreen map.
-    sleep 0.5
+# 4b. First-boot guard (skipped on live ISO and Calamares-installed systems where /var/lib/giri/first-boot-done exists)
+FIRST_BOOT_USER_FLAG="${XDG_CONFIG_HOME:-$HOME/.config}/giri/first-boot-done"
+if [ ! -d /run/live ] && [ ! -f /var/lib/giri/first-boot-done ] && [ ! -f "$FIRST_BOOT_USER_FLAG" ]; then
     if command -v giri-hello-native >/dev/null 2>&1; then
         log_session "Launching first-boot greeting (giri-hello-native)..."
         giri-hello-native >> "$SESSION_LOG" 2>&1 || true
-    elif command -v giri-firstboot-native >/dev/null 2>&1; then
-        giri-firstboot-native || true
-    elif [ -f /usr/lib/giri/first-boot/giri_welcome.py ]; then
-        python3 /usr/lib/giri/first-boot/giri_welcome.py || true
-    elif [ -f /usr/lib/giri/first-boot/first_boot_wizard.py ]; then
-        python3 /usr/lib/giri/first-boot/first_boot_wizard.py || true
+    fi
+    if [ ! -f /var/lib/giri/first-boot-done ] && [ ! -f "$FIRST_BOOT_USER_FLAG" ]; then
+        if command -v giri-firstboot-native >/dev/null 2>&1; then
+            giri-firstboot-native || true
+        elif [ -f /usr/lib/giri/first-boot/giri_welcome.py ]; then
+            python3 /usr/lib/giri/first-boot/giri_welcome.py || true
+        elif [ -f /usr/lib/giri/first-boot/first_boot_wizard.py ]; then
+            python3 /usr/lib/giri/first-boot/first_boot_wizard.py || true
+        fi
     fi
 fi
 

@@ -72,8 +72,11 @@ class HardwareDetector:
                 pass
         elif self.os_type == "Windows":
             try:
-                cmd = "wmic cpu get name,NumberOfCores,NumberOfLogicalProcessors /format:list"
-                out = subprocess.check_output(cmd, shell=True, text=True, stderr=subprocess.DEVNULL)
+                out = subprocess.check_output(
+                    ["wmic", "cpu", "get", "name,NumberOfCores,NumberOfLogicalProcessors", "/format:list"],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                )
                 for line in out.splitlines():
                     if line.startswith("Name="):
                         cpu_info["model"] = line.split("=", 1)[1].strip()
@@ -102,8 +105,11 @@ class HardwareDetector:
                 pass
         elif self.os_type == "Windows":
             try:
-                cmd = "wmic computersystem get TotalPhysicalMemory /format:list"
-                out = subprocess.check_output(cmd, shell=True, text=True, stderr=subprocess.DEVNULL)
+                out = subprocess.check_output(
+                    ["wmic", "computersystem", "get", "TotalPhysicalMemory", "/format:list"],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                )
                 for line in out.splitlines():
                     if line.startswith("TotalPhysicalMemory="):
                         bytes_val = int(line.split("=", 1)[1].strip())
@@ -172,11 +178,14 @@ class HardwareDetector:
 
             # Inspect PCI devices via lspci
             try:
-                lspci_out = subprocess.check_output(
-                    "lspci -nn 2>/dev/null | grep -E 'VGA|3D|Display'",
-                    shell=True,
+                raw_lspci = subprocess.check_output(
+                    ["lspci", "-nn"],
                     text=True,
                     stderr=subprocess.DEVNULL,
+                )
+                lspci_out = "\n".join(
+                    line for line in raw_lspci.splitlines()
+                    if any(tok in line for tok in ("VGA", "3D", "Display"))
                 )
                 gpu_info["model"] = lspci_out.strip()
 
@@ -235,8 +244,11 @@ class HardwareDetector:
 
         elif self.os_type == "Windows":
             try:
-                cmd = "wmic path win32_VideoController get caption,DriverVersion,PNPDeviceID /format:list"
-                out = subprocess.check_output(cmd, shell=True, text=True, stderr=subprocess.DEVNULL)
+                out = subprocess.check_output(
+                    ["wmic", "path", "win32_VideoController", "get", "caption,DriverVersion,PNPDeviceID", "/format:list"],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                )
                 props = {}
                 for line in out.splitlines():
                     if "=" in line:

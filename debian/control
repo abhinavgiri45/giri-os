@@ -48,10 +48,17 @@ Recommends:
  brave-browser,
  network-manager,
  policykit-1-gnome,
- pkexec
+ pkexec,
+ flatpak,
+ orca,
+ speech-dispatcher,
+ sane-utils,
+ xdg-desktop-portal,
+ xdg-desktop-portal-gtk
 Description: Native C17/C++20 desktop shell and system components for Giri OS
  Provides Giri OS core native libraries (libgirihw, libgirisys,
  libgiriaccounts, libgiriglass) and native Qt6 desktop applications
  including Giri Space, Settings, Files, Hello, First Boot, Account
- Switcher, Lock UI, Quick Search, Night Light, Recovery, and Update
- Manager (read-only/dry-run foundation).
+ Switcher, Lock UI, On-Screen Keyboard, Store, Quick Search, Night
+ Light, Recovery, and Update Manager (unprivileged UI with Polkit
+ wrappers for signed APT refresh and upgrade).

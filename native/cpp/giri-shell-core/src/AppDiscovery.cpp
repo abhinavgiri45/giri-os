@@ -49,6 +49,68 @@ bool isFieldCode(const std::string& tok) {
     return tok.size() == 2 && tok[0] == '%' && std::isalpha(static_cast<unsigned char>(tok[1]));
 }
 
+bool desktopListMatchesCurrent(const std::string& rawList, const std::vector<std::string>& currentDesktops) {
+    std::stringstream ss(rawList);
+    std::string item;
+    while (std::getline(ss, item, ';')) {
+        const std::string val = lowerAscii(trimCopy(item));
+        if (val.empty()) {
+            continue;
+        }
+        for (const auto& cur : currentDesktops) {
+            if (val == cur) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+std::vector<std::string> currentDesktopNames() {
+    std::vector<std::string> out = {"girispace"};
+    if (const char* env = std::getenv("XDG_CURRENT_DESKTOP"); env && env[0] != '\0') {
+        std::stringstream ss(env);
+        std::string item;
+        while (std::getline(ss, item, ':')) {
+            const std::string low = lowerAscii(trimCopy(item));
+            if (!low.empty() && std::find(out.begin(), out.end(), low) == out.end()) {
+                out.push_back(low);
+            }
+        }
+    }
+    return out;
+}
+
+bool isCuratedHiddenSystemUtility(const std::string& desktopIdLower) {
+    static const std::set<std::string> kHidden = {
+        "picom",
+        "obconf",
+        "lightdm-gtk-greeter-settings",
+        "rofi",
+        "rofi-theme-selector",
+        "org.xfce.mousepad",
+        "org.xfce.mousepad-settings",
+        "mousepad",
+        "display-im6.q16",
+        "kdesystemsettings",
+        "systemsettings",
+        "thunar-settings",
+        "thunar-volman-settings",
+        "thunar-bulk-rename",
+        "install-debian",
+        "calamares",
+        "install-giri",
+        "nm-connection-editor",
+        "pavucontrol",
+        "winetricks",
+    };
+    return kHidden.count(desktopIdLower) > 0U;
+}
+
+std::string rawDesktopStem(const fs::path& p) {
+    return lowerAscii(p.stem().string());
+}
+
 }  // namespace
 
 std::vector<std::string> parseExecArgv(const std::string& execLine) {
@@ -184,8 +246,11 @@ bool parseDesktopFile(const std::string& path, DesktopAppEntry& out, bool checkE
     std::string name;
     std::string comment;
     std::string execRaw;
+    std::string tryExec;
     std::string categories;
     std::string icon;
+    std::string onlyShowIn;
+    std::string notShowIn;
     bool hidden = false;
     bool noDisplay = false;
     bool terminal = false;
@@ -223,10 +288,16 @@ bool parseDesktopFile(const std::string& path, DesktopAppEntry& out, bool checkE
             comment = val;
         } else if (key == "Exec" && execRaw.empty()) {
             execRaw = val;
+        } else if (key == "TryExec" && tryExec.empty()) {
+            tryExec = val;
         } else if (key == "Categories" && categories.empty()) {
             categories = val;
         } else if (key == "Icon" && icon.empty()) {
             icon = val;
+        } else if (key == "OnlyShowIn" && onlyShowIn.empty()) {
+            onlyShowIn = val;
+        } else if (key == "NotShowIn" && notShowIn.empty()) {
+            notShowIn = val;
         } else if (key == "Hidden") {
             hidden = (lowerAscii(val) == "true");
         } else if (key == "NoDisplay") {
@@ -237,6 +308,16 @@ bool parseDesktopFile(const std::string& path, DesktopAppEntry& out, bool checkE
     }
 
     if (type != "Application" || hidden || noDisplay || name.empty() || execRaw.empty()) {
+        return false;
+    }
+    const auto desktops = currentDesktopNames();
+    if (!onlyShowIn.empty() && !desktopListMatchesCurrent(onlyShowIn, desktops)) {
+        return false;
+    }
+    if (!notShowIn.empty() && desktopListMatchesCurrent(notShowIn, desktops)) {
+        return false;
+    }
+    if (checkExecutable && !tryExec.empty() && !executableExists(tryExec)) {
         return false;
     }
     std::vector<std::string> argv = parseExecArgv(execRaw);
@@ -264,16 +345,34 @@ std::vector<DesktopAppEntry> discoverApplications(
     bool checkExecutable
 ) {
     std::vector<std::string> dirs = searchDirs;
-    if (dirs.empty()) {
-        const char* home = std::getenv("HOME");
-        if (home && home[0] != '\0') {
+    const bool usingDefaultDirs = dirs.empty();
+    if (usingDefaultDirs) {
+        if (const char* xdgHome = std::getenv("XDG_DATA_HOME"); xdgHome && xdgHome[0] != '\0') {
+            dirs.push_back(std::string(xdgHome) + "/applications");
+        } else if (const char* home = std::getenv("HOME"); home && home[0] != '\0') {
             dirs.push_back(std::string(home) + "/.local/share/applications");
         }
-        dirs.emplace_back("/usr/local/share/applications");
-        dirs.emplace_back("/usr/share/applications");
+        if (const char* xdgDirs = std::getenv("XDG_DATA_DIRS"); xdgDirs && xdgDirs[0] != '\0') {
+            std::stringstream ss(xdgDirs);
+            std::string d;
+            while (std::getline(ss, d, ':')) {
+                if (!d.empty()) {
+                    const std::string cand = d + "/applications";
+                    if (std::find(dirs.begin(), dirs.end(), cand) == dirs.end()) {
+                        dirs.push_back(cand);
+                    }
+                }
+            }
+        }
+        for (const char* sysDir : {"/usr/local/share/applications", "/usr/share/applications"}) {
+            if (std::find(dirs.begin(), dirs.end(), sysDir) == dirs.end()) {
+                dirs.emplace_back(sysDir);
+            }
+        }
     }
 
     std::vector<DesktopAppEntry> apps;
+    std::set<std::string> seenDesktopIds;
     std::set<std::string> seenNames;
     for (const auto& dir : dirs) {
         std::error_code ec;
@@ -288,6 +387,14 @@ std::vector<DesktopAppEntry> discoverApplications(
         }
         std::sort(entries.begin(), entries.end());
         for (const auto& p : entries) {
+            const std::string desktopStem = rawDesktopStem(p);
+            // XDG Desktop Entry Spec: higher-priority dirs mask lower-priority IDs even when Hidden/NoDisplay=true.
+            if (!seenDesktopIds.insert(desktopStem).second) {
+                continue;
+            }
+            if (usingDefaultDirs && isCuratedHiddenSystemUtility(desktopStem)) {
+                continue;
+            }
             DesktopAppEntry entry;
             if (!parseDesktopFile(p.string(), entry, checkExecutable)) {
                 continue;

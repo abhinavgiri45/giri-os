@@ -1,5 +1,7 @@
 #include "LightDmBridge.hpp"
 
+#include <filesystem>
+#include <set>
 #include <unistd.h>
 
 extern "C" {
@@ -148,6 +150,7 @@ std::string LightDmBridge::defaultSessionKey() const {
 std::vector<SessionOption> LightDmBridge::sessions() const {
     std::vector<SessionOption> out;
 #if defined(GIRI_HAVE_LIGHTDM_GOBJECT)
+    std::vector<SessionOption> raw;
     GList* list = lightdm_get_sessions();
     for (GList* item = list; item != nullptr; item = item->next) {
         auto* sess = static_cast<LightDMSession*>(item->data);
@@ -157,7 +160,40 @@ std::vector<SessionOption> LightDmBridge::sessions() const {
         const gchar* key = lightdm_session_get_key(sess);
         const gchar* name = lightdm_session_get_name(sess);
         if (key && *key != '\0') {
-            out.push_back({key, (name && *name != '\0') ? name : key});
+            raw.push_back({key, (name && *name != '\0') ? name : key});
+        }
+    }
+    // Deduplicate symlink aliases (e.g. default.desktop -> giri-space-classic.desktop)
+    // while preferring explicit session keys over "default".
+    std::set<std::string> seenCanon;
+    std::set<std::string> seenNames;
+    auto pushUnique = [&](const SessionOption& opt) {
+        std::error_code ec;
+        std::filesystem::path desktopPath = std::filesystem::path("/usr/share/xsessions") / (opt.key + ".desktop");
+        std::string canon;
+        if (std::filesystem::exists(desktopPath, ec)) {
+            canon = std::filesystem::canonical(desktopPath, ec).string();
+        }
+        if (!canon.empty() && seenCanon.count(canon) > 0) {
+            return;
+        }
+        if (seenNames.count(opt.name) > 0) {
+            return;
+        }
+        if (!canon.empty()) {
+            seenCanon.insert(canon);
+        }
+        seenNames.insert(opt.name);
+        out.push_back(opt);
+    };
+    for (const auto& opt : raw) {
+        if (opt.key != "default") {
+            pushUnique(opt);
+        }
+    }
+    for (const auto& opt : raw) {
+        if (opt.key == "default") {
+            pushUnique(opt);
         }
     }
 #endif
@@ -308,6 +344,14 @@ bool LightDmBridge::startSession(const std::string& sessionKey, std::string& out
 #endif
 }
 
+bool LightDmBridge::canSuspend() const noexcept {
+#if defined(GIRI_HAVE_LIGHTDM_GOBJECT)
+    return m_connected && (lightdm_get_can_suspend() != FALSE);
+#else
+    return false;
+#endif
+}
+
 bool LightDmBridge::canRestart() const noexcept {
 #if defined(GIRI_HAVE_LIGHTDM_GOBJECT)
     return m_connected && (lightdm_get_can_restart() != FALSE);
@@ -320,6 +364,27 @@ bool LightDmBridge::canShutdown() const noexcept {
 #if defined(GIRI_HAVE_LIGHTDM_GOBJECT)
     return m_connected && (lightdm_get_can_shutdown() != FALSE);
 #else
+    return false;
+#endif
+}
+
+bool LightDmBridge::suspend(std::string& outError) {
+#if defined(GIRI_HAVE_LIGHTDM_GOBJECT)
+    if (!canSuspend()) {
+        outError = "Suspend is not permitted or supported in this environment.";
+        return false;
+    }
+    GError* gerr = nullptr;
+    if (!lightdm_suspend(&gerr)) {
+        outError = (gerr && gerr->message) ? gerr->message : "Suspend failed.";
+        if (gerr) {
+            g_error_free(gerr);
+        }
+        return false;
+    }
+    return true;
+#else
+    outError = "Suspend unavailable without LightDM.";
     return false;
 #endif
 }

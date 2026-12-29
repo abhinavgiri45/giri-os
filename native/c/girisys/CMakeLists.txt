@@ -13,6 +13,7 @@ add_library(girisys STATIC
     src/girisys_media.c
     src/girisys_x11.c
     src/girisys_wm.c
+    src/girisys_a11y.c
 )
 
 add_library(GiriOS::girisys ALIAS girisys)
@@ -50,9 +51,18 @@ endif()
 
 giri_configure_c_target(girisys)
 
+add_executable(giri-cm-check
+    src/giri_cm_check.c
+)
+target_link_libraries(giri-cm-check PRIVATE girisys)
+giri_configure_c_target(giri-cm-check)
+
 install(TARGETS girisys
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+)
+install(TARGETS giri-cm-check
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 install(DIRECTORY include/girisys
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}

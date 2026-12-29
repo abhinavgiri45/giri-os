@@ -117,9 +117,10 @@ fun display_password_callback (prompt, bullets) {
 
 Plymouth.SetDisplayPasswordFunction(display_password_callback);
 
-# Quit Callback: leave solid pure black backdrop during handoff to LightDM
+# Quit Callback: retain the centered Giri OS logo on pure black during handoff
+# to LightDM/Xorg so the user never sees an empty black screen between logo and login.
 fun quit_callback () {
-    logo_sprite.SetOpacity(0);
+    logo_sprite.SetOpacity(1.0);
     bar_bg_sprite.SetOpacity(0);
     bar_fg_sprite.SetOpacity(0);
     message_sprite.SetOpacity(0);

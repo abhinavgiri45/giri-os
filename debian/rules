@@ -13,7 +13,7 @@ override_dh_auto_configure:
 		-DGIRI_REQUIRE_GLASS=ON \
 		-DGIRI_WARNINGS_AS_ERRORS=ON
 
-# Native CTest (8 suites) and ASan/UBSan/LSan run separately in CI with -DGIRI_BUILD_TESTS=ON.
+# Native CTest (12 suites) and ASan/UBSan/LSan run separately in CI with -DGIRI_BUILD_TESTS=ON.
 override_dh_auto_test:
 
 override_dh_auto_install:
@@ -34,3 +34,47 @@ override_dh_auto_install:
 		install -D -m 0755 $(CURDIR)/system/bin/giri-update-apply \
 			$(CURDIR)/debian/giri-os-native/usr/bin/giri-update-apply; \
 	fi
+	if [ -f $(CURDIR)/system/bin/giri-migrate-helper ]; then \
+		install -D -m 0755 $(CURDIR)/system/bin/giri-migrate-helper \
+			$(CURDIR)/debian/giri-os-native/usr/bin/giri-migrate-helper; \
+	fi
+	if [ -f $(CURDIR)/system/bin/giri-update-migrate ]; then \
+		install -D -m 0755 $(CURDIR)/system/bin/giri-update-migrate \
+			$(CURDIR)/debian/giri-os-native/usr/bin/giri-update-migrate; \
+	fi
+	if [ -f $(CURDIR)/system/bin/giri-update-rollback ]; then \
+		install -D -m 0755 $(CURDIR)/system/bin/giri-update-rollback \
+			$(CURDIR)/debian/giri-os-native/usr/bin/giri-update-rollback; \
+	fi
+	if [ -f $(CURDIR)/system/systemd/giri-upgrade-recovery.service ]; then \
+		install -D -m 0644 $(CURDIR)/system/systemd/giri-upgrade-recovery.service \
+			$(CURDIR)/debian/giri-os-native/lib/systemd/system/giri-upgrade-recovery.service; \
+	fi
+	if [ -f $(CURDIR)/system/polkit/com.girios.store.policy ]; then \
+		install -D -m 0644 $(CURDIR)/system/polkit/com.girios.store.policy \
+			$(CURDIR)/debian/giri-os-native/usr/share/polkit-1/actions/com.girios.store.policy; \
+	fi
+	if [ -f $(CURDIR)/system/bin/giri-pkg-helper ]; then \
+		install -D -m 0755 $(CURDIR)/system/bin/giri-pkg-helper \
+			$(CURDIR)/debian/giri-os-native/usr/bin/giri-pkg-helper; \
+	fi
+	if [ -f $(CURDIR)/desktop/giri-space/shortcuts/giri-store.desktop ]; then \
+		install -D -m 0644 $(CURDIR)/desktop/giri-space/shortcuts/giri-store.desktop \
+			$(CURDIR)/debian/giri-os-native/usr/share/applications/giri-store.desktop; \
+	fi
+	if [ -f $(CURDIR)/desktop/giri-space/shortcuts/giri-osk.desktop ]; then \
+		install -D -m 0644 $(CURDIR)/desktop/giri-space/shortcuts/giri-osk.desktop \
+			$(CURDIR)/debian/giri-os-native/usr/share/applications/giri-osk.desktop; \
+	fi
+	for theme in Giri-Elegance Giri-Elegance-Light; do \
+		if [ -f $(CURDIR)/system/skel/.themes/$$theme/openbox-3/themerc ]; then \
+			install -D -m 0644 $(CURDIR)/system/skel/.themes/$$theme/openbox-3/themerc \
+				$(CURDIR)/debian/giri-os-native/usr/share/themes/$$theme/openbox-3/themerc; \
+		fi; \
+	done
+	for sess in giri-space-classic.desktop giri-space-modern.desktop; do \
+		if [ -f $(CURDIR)/desktop/giri-space/session/$$sess ]; then \
+			install -D -m 0644 $(CURDIR)/desktop/giri-space/session/$$sess \
+				$(CURDIR)/debian/giri-os-native/usr/share/xsessions/$$sess; \
+		fi; \
+	done

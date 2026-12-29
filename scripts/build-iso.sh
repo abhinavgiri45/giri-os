@@ -182,8 +182,10 @@ cp -f "${PROJECT_ROOT}/branding/logo/giri-os-icon.png" "${INCLUDES_CHROOT}/usr/s
 # 4b. Copy Plymouth Theme
 cp -rf "${PROJECT_ROOT}/boot/plymouth/giri-genesis/"* "${INCLUDES_CHROOT}/usr/share/plymouth/themes/giri-genesis/"
 
-# 4c. Copy GRUB Theme
-cp -rf "${PROJECT_ROOT}/boot/grub/"* "${INCLUDES_CHROOT}/usr/share/grub/themes/giri/"
+# 4c. Copy GRUB Theme assets only (exclude live ISO grub.cfg and generator scripts)
+cp -f "${PROJECT_ROOT}/boot/grub/theme.txt" "${INCLUDES_CHROOT}/usr/share/grub/themes/giri/" 2>/dev/null || true
+cp -f "${PROJECT_ROOT}/boot/grub/"*.png "${INCLUDES_CHROOT}/usr/share/grub/themes/giri/" 2>/dev/null || true
+cp -f "${PROJECT_ROOT}/boot/grub/"*.pf2 "${INCLUDES_CHROOT}/usr/share/grub/themes/giri/" 2>/dev/null || true
 
 # 4d. Copy Giri Space Desktop
 cp -rf "${PROJECT_ROOT}/desktop/giri-space/"* "${INCLUDES_CHROOT}/usr/share/giri-space/"
@@ -230,14 +232,11 @@ ln -sf /usr/lib/giri/updater/giri-update/client.py "${INCLUDES_CHROOT}/usr/bin/g
 ln -sf /usr/share/giri-space/session/giri_recovery.py "${INCLUDES_CHROOT}/usr/bin/giri-recovery" 2>/dev/null || true
 chmod 0755 "${INCLUDES_CHROOT}/usr/share/giri-space/session/giri_recovery.py" 2>/dev/null || true
 
-# Display setup script to cleanly terminate Plymouth and initialize xrandr
+# Display setup script: keep Plymouth splash retained until Xorg/greeter takes over (no synchronous xrandr reprobe)
 cat << 'EOF' > "${INCLUDES_CHROOT}/usr/bin/giri-display-setup"
 #!/bin/sh
-if command -v plymouth >/dev/null 2>&1; then
-    plymouth --quit || true
-fi
-if command -v xrandr >/dev/null 2>&1; then
-    xrandr --auto || true
+if command -v plymouth >/dev/null 2>&1 && plymouth --ping >/dev/null 2>&1; then
+    plymouth --quit --retain-splash || true
 fi
 exit 0
 EOF
@@ -248,7 +247,7 @@ mkdir -p "${INCLUDES_CHROOT}/etc/lightdm/lightdm.conf.d"
 cat << 'EOF' > "${INCLUDES_CHROOT}/etc/lightdm/lightdm.conf.d/01-giri-defaults.conf"
 [Seat:*]
 greeter-session=lightdm-gtk-greeter
-user-session=giri-space-classic
+user-session=giri-space-modern
 autologin-user=giri
 autologin-user-timeout=0
 display-setup-script=/usr/bin/giri-display-setup
@@ -296,18 +295,29 @@ chmod +x "${INCLUDES_CHROOT}/usr/bin/giri-nightlight"
 
 cat << 'EOF' > "${INCLUDES_CHROOT}/usr/bin/giri-control"
 #!/bin/sh
+if command -v giri-control-native >/dev/null 2>&1; then
+    exec giri-control-native "$@"
+fi
 exec python3 /usr/share/giri-space/control-center/control_center.py "$@"
 EOF
 chmod +x "${INCLUDES_CHROOT}/usr/bin/giri-control"
 
-# 4f. Copy Calamares Installer Settings & Modules
+# 4f. Copy Calamares Installer Settings, Modules & Branding
+mkdir -p "${INCLUDES_CHROOT}/etc/calamares/modules" \
+         "${INCLUDES_CHROOT}/etc/calamares/branding/giri" \
+         "${INCLUDES_CHROOT}/usr/share/calamares/branding/giri"
 cp -f "${PROJECT_ROOT}/installer/calamares/settings.conf" "${INCLUDES_CHROOT}/etc/calamares/" || true
-cp -rf "${PROJECT_ROOT}/installer/calamares/modules/"* "${INCLUDES_CHROOT}/etc/calamares/modules/" || true
-cp -f "${PROJECT_ROOT}/installer/calamares/modules/branding.desc" "${INCLUDES_CHROOT}/etc/calamares/branding/giri/branding.desc" || true
-cp -f "${PROJECT_ROOT}/installer/calamares/modules/branding.desc" "${INCLUDES_CHROOT}/usr/share/calamares/branding/giri/branding.desc" || true
+for mod_f in "${PROJECT_ROOT}/installer/calamares/modules/"*; do
+    [ "$(basename "$mod_f")" = "branding.desc" ] && continue
+    cp -f "$mod_f" "${INCLUDES_CHROOT}/etc/calamares/modules/" || true
+done
 if [ -d "${PROJECT_ROOT}/installer/calamares/branding/giri" ]; then
     cp -rf "${PROJECT_ROOT}/installer/calamares/branding/giri/"* "${INCLUDES_CHROOT}/etc/calamares/branding/giri/" || true
     cp -rf "${PROJECT_ROOT}/installer/calamares/branding/giri/"* "${INCLUDES_CHROOT}/usr/share/calamares/branding/giri/" || true
+fi
+if [ -f "${PROJECT_ROOT}/branding/wallpapers/wallpaper_001.png" ]; then
+    cp -f "${PROJECT_ROOT}/branding/wallpapers/wallpaper_001.png" "${INCLUDES_CHROOT}/etc/calamares/branding/giri/productWelcome.png" || true
+    cp -f "${PROJECT_ROOT}/branding/wallpapers/wallpaper_001.png" "${INCLUDES_CHROOT}/usr/share/calamares/branding/giri/productWelcome.png" || true
 fi
 
 # 4f-native. Stage Prebuilt or Freshly Built Native C17/C++20 Libraries & Executables
@@ -343,6 +353,16 @@ if [ -f "${PROJECT_ROOT}/system/bin/giri-update-helper" ]; then
     cp -f "${PROJECT_ROOT}/system/bin/giri-update-helper" "${INCLUDES_CHROOT}/usr/bin/giri-update-helper"
     chmod 0755 "${INCLUDES_CHROOT}/usr/bin/giri-update-helper"
 fi
+if [ -f "${PROJECT_ROOT}/system/polkit/com.girios.store.policy" ]; then
+    mkdir -p "${INCLUDES_CHROOT}/usr/share/polkit-1/actions"
+    cp -f "${PROJECT_ROOT}/system/polkit/com.girios.store.policy" "${INCLUDES_CHROOT}/usr/share/polkit-1/actions/com.girios.store.policy"
+    chmod 0644 "${INCLUDES_CHROOT}/usr/share/polkit-1/actions/com.girios.store.policy"
+fi
+if [ -f "${PROJECT_ROOT}/system/bin/giri-pkg-helper" ]; then
+    mkdir -p "${INCLUDES_CHROOT}/usr/bin"
+    cp -f "${PROJECT_ROOT}/system/bin/giri-pkg-helper" "${INCLUDES_CHROOT}/usr/bin/giri-pkg-helper"
+    chmod 0755 "${INCLUDES_CHROOT}/usr/bin/giri-pkg-helper"
+fi
 for upd_wrap in giri-update-refresh giri-update-apply; do
     if [ -f "${PROJECT_ROOT}/system/bin/${upd_wrap}" ]; then
         mkdir -p "${INCLUDES_CHROOT}/usr/bin"
@@ -356,9 +376,11 @@ if [ -f "${PROJECT_ROOT}/desktop/giri-space/greeter/giri-greeter-native.desktop"
     chmod 0644 "${INCLUDES_CHROOT}/usr/share/xgreeters/giri-greeter-native.desktop"
 fi
 
-# 4h. Copy Desktop shortcuts and user skeleton configs (Openbox, Picom, Dunst, GTK3, Theme)
-cp -f "${PROJECT_ROOT}/desktop/giri-space/shortcuts/"*.desktop "${INCLUDES_CHROOT}/etc/skel/Desktop/" || true
+# 4h. Copy Desktop entries to /usr/share/applications/ only; live installer shortcut alone on /etc/skel/Desktop/
 cp -f "${PROJECT_ROOT}/desktop/giri-space/shortcuts/"*.desktop "${INCLUDES_CHROOT}/usr/share/applications/" || true
+if [ -f "${PROJECT_ROOT}/desktop/giri-space/shortcuts/install-giri.desktop" ]; then
+    cp -f "${PROJECT_ROOT}/desktop/giri-space/shortcuts/install-giri.desktop" "${INCLUDES_CHROOT}/etc/skel/Desktop/" || true
+fi
 mkdir -p "${INCLUDES_CHROOT}/etc/skel/.config/openbox" \
          "${INCLUDES_CHROOT}/etc/skel/.config/picom" \
          "${INCLUDES_CHROOT}/etc/skel/.config/dunst" \

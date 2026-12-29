@@ -1,3 +1,4 @@
+#include "giriglass/GiriBranding.hpp"
 #include <QApplication>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -59,15 +60,26 @@ public:
     explicit RecoveryDialog(const std::string& logPath, QWidget* parent = nullptr)
         : QWidget(parent) {
         setWindowTitle(QStringLiteral("Giri Space — Session Recovery"));
+        setWindowIcon(giri::glass::GiriBranding::brandIcon());
         resize(720, 480);
         setMinimumSize(560, 380);
         setStyleSheet(QStringLiteral(
-            "QWidget#Root { background: #080D1C; color: #E2EEFF; }"
-            "QLabel#Title { font-size: 18px; font-weight: 700; color: #38BDF8; }"
-            "QLabel#Badge { color: #F87171; font-weight: 700; font-size: 11px; }"
-            "QPlainTextEdit { background: #050914; color: #67E8F9; border: 1px solid #1E293B; border-radius: 8px; font-family: monospace; font-size: 11px; }"
-            "QPushButton { background: #1B2A47; color: #E2EEFF; border: 1px solid #334155; border-radius: 8px; padding: 8px 16px; font-weight: 600; }"
-            "QPushButton#Safe { background: #14532D; border-color: #22C55E; color: #ECFDF5; }"
+        "QWidget#Root { background: #080D1C; color: #E2EEFF; }"
+        "QLabel { color: #CBD5E1; background: transparent; }"
+        "QLabel#Title { font-size: 18px; font-weight: 700; color: #38BDF8; }"
+        "QLabel#Badge { color: #F87171; font-weight: 700; font-size: 11px; }"
+        "QPlainTextEdit { background: #050914; color: #67E8F9; border: 1px solid #1E293B; border-radius: 8px; font-family: monospace; font-size: 11px; }"
+        "QScrollBar:vertical { background: #050914; width: 10px; margin: 2px; border-radius: 5px; }"
+        "QScrollBar::handle:vertical { background: #334155; min-height: 24px; border-radius: 4px; }"
+        "QScrollBar::handle:vertical:hover { background: #475569; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; height: 0px; }"
+        "QScrollBar:horizontal { background: #050914; height: 10px; margin: 2px; border-radius: 5px; }"
+        "QScrollBar::handle:horizontal { background: #334155; min-width: 24px; border-radius: 4px; }"
+        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal, QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; width: 0px; }"
+        "QPushButton { background: #1B2A47; color: #E2EEFF; border: 1px solid #334155; border-radius: 8px; padding: 8px 16px; font-weight: 600; }"
+        "QPushButton:hover { background: #263B63; }"
+        "QPushButton#Safe { background: #14532D; border-color: #22C55E; color: #ECFDF5; }"
+        "QPushButton#Safe:hover { background: #166534; }"
         ));
         setObjectName(QStringLiteral("Root"));
 
@@ -108,9 +120,9 @@ public:
         connect(termBtn, &QPushButton::clicked, this, [] {
             (void)QProcess::startDetached(QStringLiteral("kitty"), {});
         });
-        connect(safeBtn, &QPushButton::clicked, this, [this] {
-            (void)QProcess::startDetached(QStringLiteral("/usr/bin/giri-session"), {QStringLiteral("--profile"), QStringLiteral("classic")});
-            close();
+        connect(safeBtn, &QPushButton::clicked, this, [] {
+            // Exit code 42 signals giri-session's crash-recovery loop to retry cleanly in safe graphics mode.
+            QCoreApplication::exit(42);
         });
         connect(logoutBtn, &QPushButton::clicked, this, [this] { close(); });
         btns->addWidget(termBtn);

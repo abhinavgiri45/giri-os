@@ -16,12 +16,12 @@ terminal-width: "100%"
 terminal-height: "100%"
 terminal-border: "0"
 
-# Header Logo
+# Header Logo (official 128x128 Giri G mark, exact 1:1 aspect ratio)
 + image {
-    top = 11%
-    left = 50%-220
-    width = 440
-    height = 90
+    top = 10%
+    left = 50%-48
+    width = 96
+    height = 96
     file = "logo.png"
 }
 
@@ -35,9 +35,9 @@ terminal-border: "0"
     item_color = "#99b0d6"
     selected_item_font = "DejaVu Sans Bold 16"
     selected_item_color = "#ffffff"
-    item_height = 44
+    item_height = 42
     item_padding = 10
-    item_spacing = 8
+    item_spacing = 6
     icon_width = 32
     icon_height = 32
     selected_item_pixmap_style = "select_box_*.png"

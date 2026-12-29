@@ -10,6 +10,13 @@ add_library(giri_shell_core STATIC
     src/TopbarModel.cpp
     src/DriverCatalogModel.cpp
     src/MultiUserStateMachine.cpp
+    src/AccessibilityConfig.cpp
+    src/GiriLocale.cpp
+    src/StoreModel.cpp
+    src/CalamaresConfigValidator.cpp
+    src/R2UpdateBackend.cpp
+    src/ReleaseMigrationEngine.cpp
+    src/OsRollbackManager.cpp
 )
 
 add_library(GiriOS::shell_core ALIAS giri_shell_core)

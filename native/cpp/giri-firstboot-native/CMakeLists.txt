@@ -12,6 +12,7 @@ set_target_properties(giri-firstboot-native PROPERTIES
 
 target_link_libraries(giri-firstboot-native
     PRIVATE
+        GiriOS::giriglass
         GiriOS::shell_core
         GiriOS::giriaccounts
         GiriOS::girisys

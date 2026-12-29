@@ -160,7 +160,7 @@ class TestM12IIDesktopCompletion(unittest.TestCase):
         root = tree.getroot()
         ns = {"ob": "http://openbox.org/3.4/rc"}
         names = [el.text for el in root.findall(".//ob:desktops/ob:names/ob:name", ns)]
-        self.assertEqual(names, ["Core", "Dev", "Game", "Media"])
+        self.assertEqual(names, ["Space 1", "Space 2", "Space 3", "Space 4"])
 
         menu_src = self._read("system/skel/.config/openbox/menu.xml")
         self.assertNotIn("sudo calamares", menu_src)

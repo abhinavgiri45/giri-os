@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 umask 077
+PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+LC_ALL="C.UTF-8"
+export PATH LC_ALL
 
 # ====================================================================
 # Giri OS — Privileged APT Update Helper (giri-update-helper)
@@ -37,8 +40,16 @@ fi
 LOCK_PATH="/run/lock/giri-update.lock"
 LOG_DIR="/var/log/giri-update"
 LOG_FILE="${LOG_DIR}/helper.log"
+if [ -L "$LOG_DIR" ] || [ -L "$LOG_FILE" ]; then
+    echo "ERROR: Refusing to use symlink log path." >&2
+    exit 73
+fi
 mkdir -p /run/lock "$LOG_DIR"
 chmod 0700 "$LOG_DIR"
+if [ -L "$LOG_DIR" ] || [ -L "$LOG_FILE" ] || { [ -e "$LOG_FILE" ] && [ ! -f "$LOG_FILE" ]; }; then
+    echo "ERROR: Unsafe log path: $LOG_FILE" >&2
+    exit 73
+fi
 
 if [ -L "$LOCK_PATH" ]; then
     echo "ERROR: Refusing to open symlink lock path: $LOCK_PATH" >&2
@@ -72,6 +83,12 @@ for _apt_lock in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lis
         fi
     fi
 done
+
+# Emergency release/update pause flag
+if [ "$ACTION" = "apply-safe" ] && [ -e /etc/giri-update/paused ]; then
+    echo "ERROR: Giri OS updates are paused by emergency administrator flag (/etc/giri-update/paused)." >&2
+    exit 75
+fi
 
 # Check free disk space (>= 2048 MiB) before applying updates
 FREE_MIB="$(df -Pm / | awk 'NR==2 {print $4}')"

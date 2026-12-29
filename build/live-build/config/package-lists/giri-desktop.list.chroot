@@ -46,13 +46,29 @@ rofi
 dunst
 libnotify-bin
 
-# Session Locking, Multi-User Accounts & Hardware Backlight
+# Session Locking, Multi-User Accounts, Accessibility & Hardware Backlight
 i3lock
 xss-lock
 light-locker
 accountsservice
 psmisc
 brightnessctl
+orca
+speech-dispatcher
+speech-dispatcher-espeak-ng
+espeak-ng
+at-spi2-core
+libatk-adaptor
+libxtst6
+xinput
+cups-client
+sane-utils
+simple-scan
+flatpak
+xdg-desktop-portal
+xdg-desktop-portal-gtk
+unzip
+zip
 
 # Display Manager / Greeter
 lightdm
@@ -101,12 +117,26 @@ viewnior
 calamares
 calamares-settings-debian
 
-# Fonts & Visual Assets
+# Fonts, Localization & Input Methods
+locales
+ibus
+ibus-m17n
 fontconfig
 fonts-dejavu
 fonts-inter
 fonts-noto-core
+fonts-noto-extra
 fonts-noto-ui-core
+fonts-lohit-deva
+fonts-lohit-beng-bengali
+fonts-lohit-beng-assamese
+fonts-lohit-gujr
+fonts-lohit-guru
+fonts-lohit-knda
+fonts-lohit-mlym
+fonts-lohit-orya
+fonts-lohit-taml
+fonts-lohit-telu
 fonts-font-awesome
 arc-theme
 papirus-icon-theme

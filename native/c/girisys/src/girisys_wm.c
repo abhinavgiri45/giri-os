@@ -363,6 +363,91 @@ giri_sys_status_t giri_sys_minimize_window(uint64_t wid) {
 #endif
 }
 
+giri_sys_status_t giri_sys_toggle_maximize_window(uint64_t wid) {
+#if !defined(GIRI_HAVE_X11)
+    (void)wid;
+    return GIRI_SYS_ERR_UNAVAILABLE;
+#else
+    Display *dpy;
+    Window root;
+    Atom a_state;
+    Atom a_vert;
+    Atom a_horz;
+    XEvent ev;
+    int (*old_handler)(Display *, XErrorEvent *);
+
+    if (wid == 0ULL) {
+        return GIRI_SYS_ERR_INVALID_ARG;
+    }
+    dpy = XOpenDisplay(NULL);
+    if (!dpy) {
+        return GIRI_SYS_ERR_UNAVAILABLE;
+    }
+    old_handler = XSetErrorHandler(wm_ignore_x11_error);
+    root = DefaultRootWindow(dpy);
+    a_state = XInternAtom(dpy, "_NET_WM_STATE", False);
+    a_vert = XInternAtom(dpy, "_NET_WM_STATE_MAXIMIZED_VERT", False);
+    a_horz = XInternAtom(dpy, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+    memset(&ev, 0, sizeof(ev));
+    ev.xclient.type = ClientMessage;
+    ev.xclient.window = (Window)wid;
+    ev.xclient.message_type = a_state;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = 2L; /* _NET_WM_STATE_TOGGLE */
+    ev.xclient.data.l[1] = (long)a_vert;
+    ev.xclient.data.l[2] = (long)a_horz;
+    ev.xclient.data.l[3] = 2L; /* source: pager/shell */
+    ev.xclient.data.l[4] = 0L;
+    XSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+    XSync(dpy, False);
+    XSetErrorHandler(old_handler);
+    XCloseDisplay(dpy);
+    return GIRI_SYS_OK;
+#endif
+}
+
+giri_sys_status_t giri_sys_move_window_to_desktop(uint64_t wid, uint32_t desktop) {
+#if !defined(GIRI_HAVE_X11)
+    (void)wid;
+    (void)desktop;
+    return GIRI_SYS_ERR_UNAVAILABLE;
+#else
+    return wm_send_root_msg(wid, "_NET_WM_DESKTOP", (long)desktop, 2L, 0L);
+#endif
+}
+
+giri_sys_status_t giri_sys_get_desktop_count(uint32_t *out_count) {
+#if !defined(GIRI_HAVE_X11)
+    (void)out_count;
+    return GIRI_SYS_ERR_UNAVAILABLE;
+#else
+    Display *dpy;
+    Window root;
+    Atom a_num;
+    unsigned long val = 0UL;
+    int (*old_handler)(Display *, XErrorEvent *);
+
+    if (!out_count) {
+        return GIRI_SYS_ERR_INVALID_ARG;
+    }
+    *out_count = 0U;
+    dpy = XOpenDisplay(NULL);
+    if (!dpy) {
+        return GIRI_SYS_ERR_UNAVAILABLE;
+    }
+    old_handler = XSetErrorHandler(wm_ignore_x11_error);
+    root = DefaultRootWindow(dpy);
+    a_num = XInternAtom(dpy, "_NET_NUMBER_OF_DESKTOPS", False);
+    if (wm_get_cardinal(dpy, root, a_num, &val) && val > 0UL && val <= 64UL) {
+        *out_count = (uint32_t)val;
+    }
+    XSync(dpy, False);
+    XSetErrorHandler(old_handler);
+    XCloseDisplay(dpy);
+    return (*out_count > 0U) ? GIRI_SYS_OK : GIRI_SYS_ERR_UNAVAILABLE;
+#endif
+}
+
 giri_sys_status_t giri_sys_close_window(uint64_t wid) {
 #if !defined(GIRI_HAVE_X11)
     (void)wid;

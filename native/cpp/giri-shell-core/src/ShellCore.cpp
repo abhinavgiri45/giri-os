@@ -65,6 +65,8 @@ const char* OverlayCoordinator::dockRimRole() const noexcept {
             return "accent_blue";
         case OverlayState::Notifications:
             return "accent_cyan";
+        case OverlayState::Network:
+            return "accent_cyan";
         case OverlayState::Session:
             return "divider";
         case OverlayState::Idle:
@@ -88,7 +90,7 @@ std::vector<DockPinEntry> DockModel::defaultEntries() {
         {"giri-editor", "Text Editor", "editor.png", {"mousepad", "gedit", "featherpad"}, true, true},
         {"giri-images", "Images", "images.png", {"viewnior", "eog"}, true, true},
         {"giri-monitor", "Monitor", "monitor.png", {"htop", "xfce4-taskmanager", "gnome-system-monitor"}, true, true},
-        {"giri-control", "Giri Control", "settings.png", {"giri control", "control center", "giri-control-native"}, true, true},
+        {"giri-control", "Giri Settings", "settings.png", {"giri settings", "giri control", "control center", "giri-control-native"}, true, true},
     };
 }
 
@@ -203,6 +205,52 @@ bool DockModel::unpinApp(const std::string& appId) {
         return p.appId == id || toLowerAscii(p.name) == toLowerAscii(appId);
     }), m_pins.end());
     return m_pins.size() != before;
+}
+
+bool DockModel::movePinBy(const std::string& appId, int delta) {
+    if (delta == 0 || m_pins.size() < 2U) {
+        return false;
+    }
+    const std::string id = normalizeAppId(appId);
+    auto it = std::find_if(m_pins.begin(), m_pins.end(), [&](const DockPinEntry& p) {
+        return p.appId == id;
+    });
+    if (it == m_pins.end()) {
+        return false;
+    }
+    const std::ptrdiff_t cur = std::distance(m_pins.begin(), it);
+    const std::ptrdiff_t maxIdx = static_cast<std::ptrdiff_t>(m_pins.size() - 1U);
+    const std::ptrdiff_t target = std::clamp<std::ptrdiff_t>(cur + delta, 0, maxIdx);
+    if (target == cur) {
+        return false;
+    }
+    DockPinEntry moved = std::move(m_pins[static_cast<std::size_t>(cur)]);
+    m_pins.erase(m_pins.begin() + cur);
+    m_pins.insert(m_pins.begin() + target, std::move(moved));
+    return true;
+}
+
+bool DockModel::reorderPin(const std::string& fromAppId, const std::string& toAppId) {
+    const std::string fromId = normalizeAppId(fromAppId);
+    const std::string toId = normalizeAppId(toAppId);
+    if (fromId.empty() || toId.empty() || fromId == toId) {
+        return false;
+    }
+    auto fromIt = std::find_if(m_pins.begin(), m_pins.end(), [&](const DockPinEntry& p) {
+        return p.appId == fromId;
+    });
+    auto toIt = std::find_if(m_pins.begin(), m_pins.end(), [&](const DockPinEntry& p) {
+        return p.appId == toId;
+    });
+    if (fromIt == m_pins.end() || toIt == m_pins.end()) {
+        return false;
+    }
+    const std::ptrdiff_t fromIdx = std::distance(m_pins.begin(), fromIt);
+    const std::ptrdiff_t toIdx = std::distance(m_pins.begin(), toIt);
+    DockPinEntry moved = std::move(m_pins[static_cast<std::size_t>(fromIdx)]);
+    m_pins.erase(m_pins.begin() + fromIdx);
+    m_pins.insert(m_pins.begin() + toIdx, std::move(moved));
+    return true;
 }
 
 bool DockModel::setPinAvailable(const std::string& appId, bool available) {

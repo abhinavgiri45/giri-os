@@ -1,0 +1,31 @@
+# ====================================================================
+# GIRI OS — CALAMARES BRANDING SPECIFICATION
+# ====================================================================
+---
+componentName: giri
+
+strings:
+    productName:         "Giri OS"
+    version:             "0.1 (Genesis)"
+    shortVersion:        "0.1"
+    versionedName:       "Giri OS 0.1 Genesis"
+    shortVersionedName:  "Giri OS 0.1"
+    bootloaderEntryName: "Giri OS"
+    productUrl:          "https://giri-os.pages.dev"
+    supportUrl:          "https://github.com/abhinavgiri45/giri-os/issues"
+    knownIssuesUrl:      "https://github.com/abhinavgiri45/giri-os/issues"
+    releaseNotesUrl:     "https://github.com/abhinavgiri45/giri-os/releases"
+    donateUrl:           "https://giri-os.pages.dev"
+
+images:
+    productLogo:         "productLogo.png"
+    productIcon:         "productIcon.png"
+    productWelcome:      "productWelcome.png"
+
+slideshow:               []
+
+style:
+   SidebarBackground:    "#080c1a"
+   SidebarText:          "#ffffff"
+   SidebarTextSelect:    "#00d2ff"
+   SidebarTextHighlight: "#7928ca"

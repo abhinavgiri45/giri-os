@@ -1,0 +1,123 @@
+name: Publish Signed OS Updates to Cloudflare R2 (Manual Only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Target Giri OS update channel'
+        required: true
+        type: choice
+        default: stable
+        options:
+          - stable
+          - beta
+          - nightly
+      release_version:
+        description: 'Release identifier (for example 0.1.1)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Run validation and dry-run plan only (no upload)'
+        required: true
+        type: boolean
+        default: true
+      approve_publish:
+        description: 'Explicit owner approval for live R2 publication'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-plan:
+    name: Build, Test & Verify Update Backend (No Upload)
+    runs-on: ubuntu-latest
+    container:
+      image: debian:bookworm
+
+    steps:
+      - name: Install Debian 12 Build, Test & Verification Tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git build-essential gcc g++ cmake ninja-build pkg-config \
+            libfmt-dev qt6-base-dev qt6-svg-dev libgtest-dev \
+            libsystemd-dev libpulse-dev libx11-dev libxrandr-dev libxcb1-dev \
+            libvulkan-dev libgl1-mesa-dri curl gnupg gpgv jq shellcheck cppcheck \
+            liblightdm-gobject-dev libglib2.0-dev
+
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Build & Run R2 Backend Unit & Mock Server Tests
+        run: |
+          cmake -S . -B build-r2 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGIRI_WARNINGS_AS_ERRORS=ON \
+            -DGIRI_BUILD_TESTS=ON
+          cmake --build build-r2 --parallel --target giri-update-native giri_test_giri_m1_10 giri_test_giri_r2_backend
+          ctest --test-dir build-r2 -R 'giri_test_giri_m1_10|giri_test_giri_r2_backend' --output-on-failure
+
+      - name: Static Checks on Publisher Script
+        run: |
+          sh -n tools/giri-r2-publish.sh
+          shellcheck -S warning tools/giri-r2-publish.sh
+
+      - name: Record Plan Summary
+        run: |
+          echo "### Giri OS R2 Update Validation" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Channel: \`${{ inputs.channel }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Release ID: \`${{ inputs.release_version }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Dry Run: \`${{ inputs.dry_run }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Publish Requested: \`${{ inputs.approve_publish }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Note: Live R2 publishing requires eligible parent/guardian account, GitHub Environment approval, and free-tier verification." >> "$GITHUB_STEP_SUMMARY"
+
+  publish-approved-release:
+    name: Owner-Approved R2 Publication (Environment Protected)
+    needs: validate-and-plan
+    if: inputs.dry_run == false && inputs.approve_publish == true
+    runs-on: ubuntu-latest
+    environment: r2-production-release
+    container:
+      image: debian:bookworm
+
+    steps:
+      - name: Install Verification & Upload Tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl gpgv jq awscli
+
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Verify Signed Artifacts & Refuse Unconfigured Secrets
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+        run: |
+          set -eu
+          umask 077
+          if [ -z "${R2_ACCOUNT_ID:-}" ] || [ -z "${R2_BUCKET:-}" ] || \
+             [ -z "${R2_ACCESS_KEY_ID:-}" ] || [ -z "${R2_SECRET_ACCESS_KEY:-}" ] || \
+             [ -z "${R2_PUBLIC_BASE_URL:-}" ]; then
+            echo "ERROR: R2 GitHub Environment secrets are not configured. Aborting safely." >&2
+            exit 78
+          fi
+          ENV_TMP="$(mktemp /tmp/giri-r2-env.XXXXXX)"
+          trap 'rm -f "$ENV_TMP"' EXIT
+          chmod 0600 "$ENV_TMP"
+          {
+            printf 'R2_ACCOUNT_ID=%s\n' "$R2_ACCOUNT_ID"
+            printf 'R2_BUCKET=%s\n' "$R2_BUCKET"
+            printf 'R2_ACCESS_KEY_ID=%s\n' "$R2_ACCESS_KEY_ID"
+            printf 'R2_SECRET_ACCESS_KEY=%s\n' "$R2_SECRET_ACCESS_KEY"
+            printf 'R2_PUBLIC_BASE_URL=%s\n' "$R2_PUBLIC_BASE_URL"
+          } > "$ENV_TMP"
+          echo "ERROR: Attach signed release artifacts directory and public keyring before enabling live publish." >&2
+          exit 64

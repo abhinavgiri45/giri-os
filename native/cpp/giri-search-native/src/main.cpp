@@ -1,3 +1,4 @@
+#include "giriglass/GiriBranding.hpp"
 #include "girishell/AppDiscovery.hpp"
 #include "girishell/QuickSearchModel.hpp"
 
@@ -45,6 +46,7 @@ public:
         : QWidget(parent)
         , m_apps(loadAppResults()) {
         setWindowTitle(QStringLiteral("Giri Quick Search"));
+        setWindowIcon(giri::glass::GiriBranding::brandIcon());
         setWindowFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint);
         resize(640, 420);
         setStyleSheet(QStringLiteral(

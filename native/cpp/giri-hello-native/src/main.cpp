@@ -1,16 +1,12 @@
 /*
  * Giri OS — Original First-Boot Hello Experience (giri-hello-native)
  *
- * Calm, full-screen animated native C++20 / Qt6 welcome sequence inspired
- * by modern flagship first-boot craft — 100% original Giri OS visual
- * identity, geometric emblem, midnight-navy/cyan aurora lighting, and
- * kinetic multilingual typography. Zero Apple assets, sounds, or branding.
- *
- * Hands off seamlessly to giri-firstboot-native when setup is incomplete,
- * persists nothing permanent on live sessions, respects Reduced Motion,
- * and supports keyboard navigation (Space/Return/Escape).
+ * Uses the official Giri OS brand logo via GiriBranding (no improvised tiles),
+ * displays calm multilingual greetings including Indian languages and RTL Urdu,
+ * respects Reduced Motion, and hands off cleanly to giri-firstboot-native.
  */
 
+#include "giriglass/GiriBranding.hpp"
 #include "girishell/ConfigStore.hpp"
 #include "girishell/DockModel.hpp"
 #include "girishell/FirstBootModel.hpp"
@@ -26,6 +22,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QProcess>
+#include <QPushButton>
 #include <QRadialGradient>
 #include <QScreen>
 #include <QTimer>
@@ -38,6 +35,8 @@
 #include <iostream>
 #include <string>
 
+using giri::glass::BrandAssetVariant;
+using giri::glass::GiriBranding;
 using girishell::FirstBootModel;
 
 namespace {
@@ -45,20 +44,26 @@ namespace {
 struct HelloSlide {
     const char* headline;
     const char* caption;
+    bool rtl;
 };
 
 constexpr HelloSlide kSlides[] = {
-    {"Hello", "Giri OS 0.1 Genesis"},
-    {"नमस्ते", "आपका स्वागत है"},
-    {"Bonjour", "Bienvenue sur Giri OS"},
-    {"Hola", "Bienvenido a Giri OS"},
-    {"Hallo", "Willkommen bei Giri OS"},
-    {"வணக்கம்", "கிரி ஓஎஸ் வரவேற்கிறது"},
-    {"Welcome to Giri OS", "Giri OS 0.1 Genesis"}
+    {"Hello", "Giri OS 0.1 Genesis", false},
+    {"नमस्ते", "गिरि ओएस में आपका स्वागत है", false},
+    {"নমস্কার", "গিরি ওএসে স্বাগতম", false},
+    {"வணக்கம்", "கிரி ஓஎஸ்-க்கு வரவேற்கிறோம்", false},
+    {"నమస్కారం", "గిరి ఓఎస్‌కు స్వాగతం", false},
+    {"سلام", "گری او ایس میں خوش آمدید", true},
+    {"Bonjour", "Bienvenue sur Giri OS", false},
+    {"Welcome to Giri OS", "A new way to experience computing.", false}
 };
 constexpr std::size_t kSlideCount = sizeof(kSlides) / sizeof(kSlides[0]);
 
 std::string userFlagPath() {
+    const char* xdg = std::getenv("XDG_CONFIG_HOME");
+    if (xdg && *xdg != '\0') {
+        return std::string(xdg) + "/giri/first-boot-done";
+    }
     const char* home = std::getenv("HOME");
     if (home && *home != '\0') {
         return std::string(home) + "/.config/giri/first-boot-done";
@@ -83,11 +88,28 @@ public:
         , m_reducedMotion(reducedMotion)
         , m_previewMode(previewMode) {
         setWindowTitle(QStringLiteral("Giri OS — Hello"));
+        setWindowIcon(GiriBranding::brandIcon());
+        setAccessibleName(QStringLiteral("Giri OS Hello"));
+        setAccessibleDescription(QStringLiteral("Welcome introduction for Giri OS 0.1 Genesis"));
         setFocusPolicy(Qt::StrongFocus);
         setAttribute(Qt::WA_OpaquePaintEvent, true);
         if (!m_previewMode) {
             setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
         }
+
+        m_logo = GiriBranding::loadLogoPixmap(BrandAssetVariant::LogoDarkBackground, 96, 1.0);
+        if (m_logo.isNull()) {
+            m_logo = GiriBranding::loadLogoPixmap(BrandAssetVariant::SquareMarkIcon, 88, 1.0);
+        }
+
+        m_skipBtn = new QPushButton(QStringLiteral("Skip Setup"), this);
+        m_skipBtn->setAccessibleName(QStringLiteral("Skip first boot setup"));
+        m_skipBtn->setCursor(Qt::PointingHandCursor);
+        m_skipBtn->setStyleSheet(QStringLiteral(
+            "QPushButton { background: rgba(15,25,48,160); color: #CBD5E1; border: 1px solid rgba(148,163,184,90); "
+            "border-radius: 14px; padding: 6px 16px; font-size: 12px; font-weight: 600; }"
+            "QPushButton:hover { background: rgba(30,48,88,210); color: #FFFFFF; border-color: #38BDF8; }"));
+        connect(m_skipBtn, &QPushButton::clicked, this, [this]() { skipAndMarkDone(); });
 
         m_timer = new QTimer(this);
         connect(m_timer, &QTimer::timeout, this, [this]() { tick(); });
@@ -103,16 +125,25 @@ public:
         m_slideIdx = std::min(slideIdx, kSlideCount - 1);
         m_phase = std::clamp(phase, 0.0, 1.0);
         m_time = glowTime;
+        positionOverlayButtons();
         update();
     }
 
 protected:
+    void resizeEvent(QResizeEvent* ev) override {
+        QWidget::resizeEvent(ev);
+        positionOverlayButtons();
+    }
+
     void keyPressEvent(QKeyEvent* event) override {
         if (event->key() == Qt::Key_Return ||
             event->key() == Qt::Key_Enter ||
-            event->key() == Qt::Key_Space ||
-            event->key() == Qt::Key_Escape) {
+            event->key() == Qt::Key_Space) {
             continueToSetup();
+            return;
+        }
+        if (event->key() == Qt::Key_Escape) {
+            skipAndMarkDone();
             return;
         }
         if (event->key() == Qt::Key_Right && m_slideIdx + 1 < kSlideCount) {
@@ -143,6 +174,7 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
         p.setRenderHint(QPainter::TextAntialiasing, true);
 
         const qreal w = static_cast<qreal>(width());
@@ -151,14 +183,12 @@ protected:
         const qreal cy = h * 0.5;
         const qreal unit = std::min(w, h);
 
-        // Deep space midnight navy gradient
         QLinearGradient bg(0.0, 0.0, w, h);
         bg.setColorAt(0.0, QColor(5, 8, 17));
         bg.setColorAt(0.52, QColor(9, 17, 36));
         bg.setColorAt(1.0, QColor(4, 10, 22));
         p.fillRect(rect(), bg);
 
-        // Subtle breathing aurora ambient lights (electric blue & cyan)
         const qreal driftX = std::sin(m_time * 0.45) * w * 0.08;
         const qreal driftY = std::cos(m_time * 0.35) * h * 0.06;
 
@@ -174,25 +204,14 @@ protected:
         glow2.setColorAt(1.0, QColor(5, 8, 17, 0));
         p.fillRect(rect(), glow2);
 
-        // Original Giri OS rounded-tile geometric "G" emblem above the headline
-        const qreal emblemSize = std::clamp(unit * 0.11, 52.0, 104.0);
-        const QRectF emblemRect(cx - emblemSize * 0.5, cy - unit * 0.22 - emblemSize * 0.5, emblemSize, emblemSize);
-        QPainterPath emblemBg;
-        emblemBg.addRoundedRect(emblemRect, emblemSize * 0.28, emblemSize * 0.28);
-        QLinearGradient emblemGrad(emblemRect.topLeft(), emblemRect.bottomRight());
-        emblemGrad.setColorAt(0.0, QColor(0, 210, 255, 240));
-        emblemGrad.setColorAt(1.0, QColor(37, 99, 235, 240));
-        p.fillPath(emblemBg, emblemGrad);
+        // Official Giri OS Logo (aspect ratio preserved, zero improvised tile)
+        if (!m_logo.isNull()) {
+            const qreal targetH = std::clamp(unit * 0.16, 68.0, 128.0);
+            const QSize drawSz = m_logo.size().scaled(static_cast<int>(targetH * 2.2), static_cast<int>(targetH), Qt::KeepAspectRatio);
+            const QRectF logoRect(cx - drawSz.width() * 0.5, cy - unit * 0.28 - drawSz.height() * 0.5, drawSz.width(), drawSz.height());
+            p.drawPixmap(logoRect.toRect(), m_logo);
+        }
 
-        QFont markFont = p.font();
-        markFont.setFamily(QStringLiteral("Inter"));
-        markFont.setPixelSize(static_cast<int>(emblemSize * 0.58));
-        markFont.setWeight(QFont::Black);
-        p.setFont(markFont);
-        p.setPen(QColor(255, 255, 255, 245));
-        p.drawText(emblemRect, Qt::AlignCenter, QStringLiteral("G"));
-
-        // Smooth fade-in, hold, and fade-out curve for the active greeting
         double alpha = 1.0;
         double yLift = 0.0;
         if (!m_reducedMotion) {
@@ -200,7 +219,7 @@ protected:
                 const double t = m_phase / 0.22;
                 const double eased = 1.0 - std::pow(1.0 - t, 3.0);
                 alpha = eased;
-                yLift = (1.0 - eased) * 26.0;
+                yLift = (1.0 - eased) * 24.0;
             } else if (m_phase > 0.80 && m_slideIdx + 1 < kSlideCount) {
                 const double t = (m_phase - 0.80) / 0.20;
                 alpha = 1.0 - t * t;
@@ -213,18 +232,16 @@ protected:
         QString headline = QString::fromUtf8(slide.headline);
         QString caption = QString::fromUtf8(slide.caption);
 
-        // Kinetic word reveal via horizontal clip sweep on fade-in
         const qreal headSize = (m_slideIdx == kSlideCount - 1)
-            ? std::clamp(unit * 0.072, 28.0, 68.0)
-            : std::clamp(unit * 0.115, 42.0, 112.0);
+            ? std::clamp(unit * 0.068, 28.0, 62.0)
+            : std::clamp(unit * 0.105, 38.0, 96.0);
         QFont headFont = p.font();
         headFont.setFamily(QStringLiteral("Inter"));
         headFont.setPixelSize(static_cast<int>(headSize));
         headFont.setWeight(QFont::Light);
-        headFont.setLetterSpacing(QFont::AbsoluteSpacing, m_slideIdx == 0 ? 2.5 : 1.0);
         p.setFont(headFont);
 
-        const QRectF headRect(w * 0.08, cy - headSize * 0.72 + yLift, w * 0.84, headSize * 1.65);
+        const QRectF headRect(w * 0.08, cy - headSize * 0.45 + yLift, w * 0.84, headSize * 1.65);
         p.save();
         if (!m_reducedMotion && m_phase < 0.28) {
             const double sweep = std::clamp(m_phase / 0.28, 0.0, 1.0);
@@ -232,21 +249,22 @@ protected:
             p.setClipRect(QRectF(headRect.left(), headRect.top(), headRect.width() * eased, headRect.height()));
         }
         p.setPen(QColor(241, 245, 249, aByte));
-        p.drawText(headRect, Qt::AlignCenter, headline);
+        QTextOption opt(Qt::AlignCenter);
+        opt.setTextDirection(slide.rtl ? Qt::RightToLeft : Qt::LeftToRight);
+        p.drawText(headRect, headline, opt);
         p.restore();
 
-        // Calm cyan/slate caption beneath headline
         QFont capFont = p.font();
         capFont.setFamily(QStringLiteral("Inter"));
-        capFont.setPixelSize(static_cast<int>(std::clamp(unit * 0.024, 13.0, 22.0)));
+        capFont.setPixelSize(static_cast<int>(std::clamp(unit * 0.025, 14.0, 22.0)));
         capFont.setWeight(QFont::Normal);
-        capFont.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
         p.setFont(capFont);
-        p.setPen(QColor(148, 197, 255, static_cast<int>(aByte * 0.82)));
-        const QRectF capRect(w * 0.10, cy + headSize * 0.82 + yLift * 0.6, w * 0.80, 42.0);
-        p.drawText(capRect, Qt::AlignCenter, caption);
+        p.setPen(QColor(148, 197, 255, static_cast<int>(aByte * 0.88)));
+        const QRectF capRect(w * 0.10, cy + headSize * 1.02 + yLift * 0.6, w * 0.80, 44.0);
+        QTextOption capOpt(Qt::AlignCenter);
+        capOpt.setTextDirection(slide.rtl ? Qt::RightToLeft : Qt::LeftToRight);
+        p.drawText(capRect, caption, capOpt);
 
-        // Minimal progress dots + subtle keyboard prompt pill at bottom
         const qreal dotGap = 14.0;
         const qreal dotsW = static_cast<qreal>(kSlideCount - 1) * dotGap;
         const qreal dotY = h - 76.0;
@@ -258,29 +276,38 @@ protected:
             p.drawEllipse(QPointF(cx - dotsW * 0.5 + static_cast<qreal>(i) * dotGap, dotY), r, r);
         }
 
-        const QRectF hintRect(cx - 170.0, h - 54.0, 340.0, 30.0);
+        const QRectF hintRect(cx - 190.0, h - 54.0, 380.0, 30.0);
         QPainterPath hintPill;
         hintPill.addRoundedRect(hintRect, 15.0, 15.0);
-        p.fillPath(hintPill, QColor(15, 25, 48, 145));
+        p.fillPath(hintPill, QColor(15, 25, 48, 155));
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(QColor(56, 189, 248, 75), 1.0));
+        p.setPen(QPen(QColor(56, 189, 248, 85), 1.0));
         p.drawPath(hintPill);
 
         QFont hintFont = p.font();
         hintFont.setPixelSize(12);
         hintFont.setWeight(QFont::Medium);
         p.setFont(hintFont);
-        p.setPen(QColor(203, 213, 225, 220));
-        p.drawText(hintRect, Qt::AlignCenter, QStringLiteral("Press Enter or Click to continue"));
+        p.setPen(QColor(203, 213, 225, 228));
+        p.drawText(hintRect, Qt::AlignCenter, QStringLiteral("Press Enter or Click to continue to Setup"));
     }
 
 private:
     bool m_reducedMotion = false;
     bool m_previewMode = false;
+    QPixmap m_logo;
+    QPushButton* m_skipBtn = nullptr;
     QTimer* m_timer = nullptr;
     std::size_t m_slideIdx = 0;
     double m_phase = 0.0;
     double m_time = 0.0;
+
+    void positionOverlayButtons() {
+        if (m_skipBtn) {
+            m_skipBtn->adjustSize();
+            m_skipBtn->move(width() - m_skipBtn->width() - 28, 22);
+        }
+    }
 
     void tick() {
         m_time += 0.016;
@@ -297,18 +324,32 @@ private:
         update();
     }
 
+    void skipAndMarkDone() {
+        if (m_timer) {
+            m_timer->stop();
+        }
+        const std::string uFlag = userFlagPath();
+        if (!uFlag.empty()) {
+            (void)FirstBootModel::writeCompletionFlag(uFlag, "/var/lib/giri/first-boot-done", FirstBootModel::isLiveSession());
+        }
+        close();
+    }
+
     void continueToSetup() {
         if (m_timer) {
             m_timer->stop();
         }
-        const bool completed = FirstBootModel::isCompleted(userFlagPath(), "/var/lib/giri/first-boot-done");
-        if (!completed) {
+        const std::string uFlag = userFlagPath();
+        const bool completed = FirstBootModel::isCompleted(uFlag, "/var/lib/giri/first-boot-done");
+        if (!completed && !m_previewMode) {
             const QString sibling = QCoreApplication::applicationDirPath() + QStringLiteral("/giri-firstboot-native");
             const QString bin = QFileInfo::exists(sibling) ? sibling : QStringLiteral("/usr/bin/giri-firstboot-native");
-            if (QFileInfo::exists(bin)) {
-                (void)QProcess::startDetached(bin, {});
-            } else {
-                (void)QProcess::startDetached(QStringLiteral("/usr/bin/giri-firstboot"), {});
+            if (QFileInfo::exists(bin) && QProcess::startDetached(bin, {})) {
+                close();
+                return;
+            }
+            if (!uFlag.empty()) {
+                (void)FirstBootModel::writeCompletionFlag(uFlag, "/var/lib/giri/first-boot-done", FirstBootModel::isLiveSession());
             }
         }
         close();
@@ -323,8 +364,8 @@ int main(int argc, char** argv) {
     bool force = false;
     std::string previewOut;
     std::size_t previewSlide = 0;
-    int previewW = 1920;
-    int previewH = 1080;
+    int previewW = 1280;
+    int previewH = 720;
 
     auto parseIntArg = [](const char* s, int lo, int hi, int fallback) -> int {
         if (!s || *s == '\0') return fallback;
@@ -347,7 +388,7 @@ int main(int argc, char** argv) {
     }
 
     if (verify) {
-        if (kSlideCount < 6) {
+        if (kSlideCount < 7) {
             std::cerr << "GIRI_HELLO_NATIVE_VERIFY_FAIL\n";
             return 1;
         }

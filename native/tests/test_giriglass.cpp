@@ -34,6 +34,20 @@ void pumpQtEventsMs(int durationMs) {
     }
 }
 
+template <typename Predicate>
+bool waitForQtCondition(Predicate&& pred, int maxWaitMs = 1500) {
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < maxWaitMs) {
+        if (pred()) {
+            return true;
+        }
+        QApplication::processEvents(QEventLoop::AllEvents, 10);
+        QThread::msleep(5);
+    }
+    return pred();
+}
+
 class ResizeSequenceMonitor final : public QObject {
 public:
     explicit ResizeSequenceMonitor(QObject* parent = nullptr) : QObject(parent) {}
@@ -282,7 +296,10 @@ TEST(GiriGlassWidgetsTest, ExplicitLifecycleTransitionsAndArgbVerification) {
                 glassClient.show();
                 QApplication::processEvents();
                 EXPECT_TRUE(glassClient.isGlxPostMapSyncPending());
-                pumpQtEventsMs(220);
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+                while (glassClient.isGlxPostMapSyncPending() && std::chrono::steady_clock::now() < deadline) {
+                    pumpQtEventsMs(25);
+                }
                 EXPECT_EQ(glassClient.glxPostMapSyncCount(), 1);
                 EXPECT_FALSE(glassClient.isGlxPostMapSyncPending());
                 EXPECT_EQ(glassClient.size(), QSize(800, 600));
@@ -311,7 +328,11 @@ TEST(GiriGlassWidgetsTest, ExplicitLifecycleTransitionsAndArgbVerification) {
                 QApplication::sendEvent(&decoratedWin, &dupShow);
 
                 resizeMonitor.reset();
-                pumpQtEventsMs(220);
+                EXPECT_TRUE(waitForQtCondition([&]() {
+                    return decoratedWin.glxPostMapSyncCount() == 1 &&
+                           !decoratedWin.isGlxPostMapSyncPending() &&
+                           decoratedWin.size() == QSize(800, 600);
+                }));
                 EXPECT_EQ(decoratedWin.glxPostMapSyncCount(), 1);
                 EXPECT_FALSE(decoratedWin.isGlxPostMapSyncPending());
                 EXPECT_TRUE(resizeMonitor.observedSizes().contains(QSize(801, 600)));
@@ -360,7 +381,11 @@ TEST(GiriGlassWidgetsTest, ExplicitLifecycleTransitionsAndArgbVerification) {
                 EXPECT_TRUE(xrenderSolid.shouldScheduleGlxPostMapSync());
                 xrenderSolid.resize(800, 600);
                 xrenderSolid.show();
-                pumpQtEventsMs(220);
+                EXPECT_TRUE(waitForQtCondition([&]() {
+                    return xrenderSolid.glxPostMapSyncCount() == 1 &&
+                           !xrenderSolid.isGlxPostMapSyncPending() &&
+                           xrenderSolid.size() == QSize(800, 600);
+                }));
                 EXPECT_FALSE(xrenderSolid.windowHasRealArgbVisual());
                 EXPECT_TRUE(xrenderSolid.shouldRenderOpaqueFallback());
                 EXPECT_TRUE(xrenderSolid.tierBadgeText().startsWith(QStringLiteral("SOLID FALLBACK")));

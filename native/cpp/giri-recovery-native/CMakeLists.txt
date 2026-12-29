@@ -12,6 +12,7 @@ set_target_properties(giri-recovery-native PROPERTIES
 
 target_link_libraries(giri-recovery-native
     PRIVATE
+        GiriOS::giriglass
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets

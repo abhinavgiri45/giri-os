@@ -13,6 +13,7 @@ set_target_properties(giri-files-native PROPERTIES
 target_link_libraries(giri-files-native
     PRIVATE
         GiriOS::shell_core
+        GiriOS::giriglass
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets

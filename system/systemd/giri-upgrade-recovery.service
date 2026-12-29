@@ -1,0 +1,15 @@
+[Unit]
+Description=Giri OS Post-Upgrade Health Check and Automatic Rollback Controller
+After=local-fs.target dbus.service
+Before=display-manager.service
+ConditionPathExists=/var/lib/giri-update/recovery-state.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/giri-migrate-helper recover
+RemainAfterExit=yes
+# Never SIGTERM an active OS rollback mid-extraction (would leave OS/boot inconsistent).
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target

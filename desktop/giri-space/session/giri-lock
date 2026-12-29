@@ -22,13 +22,22 @@
 
 set -u
 umask 077
+PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/giri/logs"
-mkdir -p "$LOG_DIR" 2>/dev/null || true
-chmod 0700 "$LOG_DIR" 2>/dev/null || true
-LOCK_LOG="$LOG_DIR/lock.log"
+if [ -d "$LOG_DIR" ] && [ -L "$LOG_DIR" ]; then
+    LOCK_LOG="/dev/null"
+else
+    mkdir -p "$LOG_DIR" 2>/dev/null || true
+    chmod 0700 "$LOG_DIR" 2>/dev/null || true
+    LOCK_LOG="$LOG_DIR/lock.log"
+    if [ -L "$LOCK_LOG" ]; then
+        LOCK_LOG="/dev/null"
+    fi
+fi
 
 UID_NUM="$(id -u 2>/dev/null || printf '0')"
 RUNTIME_DIR=""
@@ -37,7 +46,8 @@ is_owned_safe_dir() {
     _d="$1"
     [ -n "$_d" ] && [ -d "$_d" ] && [ ! -L "$_d" ] || return 1
     _owner="$(stat -c %u "$_d" 2>/dev/null || printf '')"
-    [ "$_owner" = "$UID_NUM" ]
+    _mode="$(stat -c %a "$_d" 2>/dev/null || printf '')"
+    [ "$_owner" = "$UID_NUM" ] && [ "$_mode" = "700" ]
 }
 if is_owned_safe_dir "${XDG_RUNTIME_DIR:-}"; then
     RUNTIME_DIR="$XDG_RUNTIME_DIR"
@@ -66,20 +76,25 @@ for arg in "$@"; do
     esac
 done
 
-LIGHT_LOCKER_BIN="$(command -v light-locker 2>/dev/null || true)"
-LIGHT_LOCKER_CMD="$(command -v light-locker-command 2>/dev/null || true)"
-DM_TOOL_BIN="$(command -v dm-tool 2>/dev/null || true)"
+LIGHT_LOCKER_BIN="/usr/bin/light-locker"
+[ -x "$LIGHT_LOCKER_BIN" ] || LIGHT_LOCKER_BIN="$(command -v light-locker 2>/dev/null || true)"
+LIGHT_LOCKER_CMD="/usr/bin/light-locker-command"
+[ -x "$LIGHT_LOCKER_CMD" ] || LIGHT_LOCKER_CMD="$(command -v light-locker-command 2>/dev/null || true)"
+DM_TOOL_BIN="/usr/bin/dm-tool"
+[ -x "$DM_TOOL_BIN" ] || DM_TOOL_BIN="$(command -v dm-tool 2>/dev/null || true)"
 LIGHT_LOCKER_ACTIVE="false"
 if [ -n "${XDG_SEAT_PATH:-}" ] && [ -n "$LIGHT_LOCKER_CMD" ] && [ -n "$DM_TOOL_BIN" ] && pgrep -u "$UID_NUM" -x light-locker >/dev/null 2>&1; then
     LIGHT_LOCKER_ACTIVE="true"
 fi
 
-LOCKER_BIN="${GIRI_LOCKER_BIN:-}"
-if [ -z "$LOCKER_BIN" ]; then
-    LOCKER_BIN="$(command -v i3lock 2>/dev/null || true)"
+# Always use fixed system i3lock binary; never honor user-controlled binary overrides (GIRI-SEC-001).
+LOCKER_BIN=""
+if [ -x /usr/bin/i3lock ] && [ ! -L /usr/bin/i3lock ]; then
+    LOCKER_BIN="/usr/bin/i3lock"
 fi
 
-LOCK_UI_NATIVE="$(command -v giri-lock-ui-native 2>/dev/null || true)"
+LOCK_UI_NATIVE="/usr/bin/giri-lock-ui-native"
+[ -x "$LOCK_UI_NATIVE" ] || LOCK_UI_NATIVE="$(command -v giri-lock-ui-native 2>/dev/null || true)"
 LOCK_UI=""
 for cand in \
     "$SCRIPT_DIR/giri_lock_ui.py" \
@@ -119,7 +134,7 @@ fi
 # Prefer light-locker inside a live LightDM seat so locking presents the native
 # account-card greeter (lock_hint=TRUE) with password-only unlock + Switch user.
 # Fail closed to i3lock if light-locker is absent or returns non-zero.
-if [ -z "${GIRI_LOCKER_BIN:-}" ] && [ "$LIGHT_LOCKER_ACTIVE" = "true" ]; then
+if [ "$LIGHT_LOCKER_ACTIVE" = "true" ]; then
     log_lock "INFO: Engaging LightDM seat lock via light-locker-command (mode=$MODE)."
     if "$LIGHT_LOCKER_CMD" -l >/dev/null 2>&1; then
         if [ "$MODE" = "from-xss" ] && [ -n "${XSS_SLEEP_LOCK_FD:-}" ]; then
@@ -244,9 +259,6 @@ if [ "${GIRI_LOCK_SOLID:-0}" != "1" ] && [ -n "$BG_DIR" ] && [ -d "$BG_DIR" ] &&
     fi
 fi
 
-if [ -n "${GIRI_LOCKER_BIN:-}" ]; then
-    log_lock "INFO: Custom GIRI_LOCKER_BIN override active."
-fi
 log_lock "INFO: Engaging session lock via $LOCKER_BIN (mode=$MODE, indicator=disabled, backdrop=${LOCK_BG_FILE:+png}${LOCK_BG_FILE:-solid})."
 
 # Always pass -u (--no-unlock-indicator) to disable i3lock's built-in circle at the source.

@@ -23,11 +23,13 @@ add_library(giriglass STATIC
     include/giriglass/GlassThemeManager.hpp
     include/giriglass/GlassSurface.hpp
     include/giriglass/GlassWindow.hpp
+    include/giriglass/GiriBranding.hpp
     src/GlassTokens.cpp
     src/GlassThemeManager.cpp
     src/GlassSurface.cpp
     src/GlassWindow.cpp
     src/GlassIcons.cpp
+    src/GiriBranding.cpp
 )
 
 add_library(GiriOS::giriglass ALIAS giriglass)

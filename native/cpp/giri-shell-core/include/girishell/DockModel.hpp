@@ -64,6 +64,8 @@ public:
     void restoreDefaults();
     bool pinApp(const DockPinEntry& entry);
     bool unpinApp(const std::string& appId);
+    bool movePinBy(const std::string& appId, int delta);
+    bool reorderPin(const std::string& fromAppId, const std::string& toAppId);
     bool setPinAvailable(const std::string& appId, bool available);
     void clearPins() noexcept { m_pins.clear(); }
     bool isPinned(const std::string& appId) const;

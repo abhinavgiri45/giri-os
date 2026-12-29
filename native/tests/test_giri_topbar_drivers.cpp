@@ -105,6 +105,9 @@ TEST(TopbarModelTest, PinReorderPersistRestoreAndValidation) {
     EXPECT_FALSE(tm.pinApp({"ok-id", "Game", "app", false, true}));
     EXPECT_FALSE(tm.pinApp({"ok-id", "Media", "app", false, true}));
 
+    EXPECT_TRUE(tm.pins().empty());
+    EXPECT_TRUE(tm.pinApp({"giri-files", "Files", "app", false, true}));
+    EXPECT_TRUE(tm.pinApp({"giri-terminal", "Terminal", "app", false, true}));
     EXPECT_TRUE(tm.pinApp({"giri-control", "Settings", "system", true, true}));
     EXPECT_FALSE(tm.pinApp({"giri-control", "Settings", "system", true, true}));
     ASSERT_EQ(tm.pins().size(), 3u);
@@ -139,7 +142,7 @@ TEST(TopbarModelTest, PinReorderPersistRestoreAndValidation) {
     loaded.restoreDefaults();
     EXPECT_TRUE(loaded.config().clock24h);
     EXPECT_FALSE(loaded.config().showSeconds);
-    EXPECT_EQ(loaded.pins().size(), 2u);
+    EXPECT_TRUE(loaded.pins().empty());
 
     fs::remove_all(dir);
 }

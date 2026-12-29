@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Giri Store
+Comment=Browse, install, and remove signed Debian applications
+Exec=giri-store-native
+TryExec=giri-store-native
+Icon=system-software-install
+Terminal=false
+Categories=System;PackageManager;
+Keywords=store;apps;install;software;packages;

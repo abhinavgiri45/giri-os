@@ -33,10 +33,10 @@
     <number>4</number>
     <firstdesk>1</firstdesk>
     <names>
-      <name>Core</name>
-      <name>Dev</name>
-      <name>Game</name>
-      <name>Media</name>
+      <name>Space 1</name>
+      <name>Space 2</name>
+      <name>Space 3</name>
+      <name>Space 4</name>
     </names>
     <popupTime>600</popupTime>
   </desktops>
@@ -52,6 +52,56 @@
     <keybind key="A-F4">
       <action name="Close"/>
     </keybind>
+    <keybind key="A-F9">
+      <action name="Iconify"/>
+    </keybind>
+    <keybind key="A-F10">
+      <action name="ToggleMaximize"/>
+    </keybind>
+    <keybind key="W-Up">
+      <action name="ToggleMaximize"/>
+    </keybind>
+    <keybind key="W-Down">
+      <action name="Iconify"/>
+    </keybind>
+    <keybind key="W-S-Down">
+      <action name="UnmaximizeFull"/>
+    </keybind>
+    <keybind key="W-Left">
+      <action name="UnmaximizeFull"/>
+      <action name="MoveResizeTo"><x>0</x><y>0</y><width>50%</width><height>100%</height></action>
+    </keybind>
+    <keybind key="W-Right">
+      <action name="UnmaximizeFull"/>
+      <action name="MoveResizeTo"><x>-0</x><y>0</y><width>50%</width><height>100%</height></action>
+    </keybind>
+    <keybind key="W-d">
+      <action name="ToggleShowDesktop"/>
+    </keybind>
+    <keybind key="W-1">
+      <action name="GoToDesktop"><to>1</to></action>
+    </keybind>
+    <keybind key="W-2">
+      <action name="GoToDesktop"><to>2</to></action>
+    </keybind>
+    <keybind key="W-3">
+      <action name="GoToDesktop"><to>3</to></action>
+    </keybind>
+    <keybind key="W-4">
+      <action name="GoToDesktop"><to>4</to></action>
+    </keybind>
+    <keybind key="W-S-1">
+      <action name="SendToDesktop"><to>1</to><follow>no</follow></action>
+    </keybind>
+    <keybind key="W-S-2">
+      <action name="SendToDesktop"><to>2</to><follow>no</follow></action>
+    </keybind>
+    <keybind key="W-S-3">
+      <action name="SendToDesktop"><to>3</to><follow>no</follow></action>
+    </keybind>
+    <keybind key="W-S-4">
+      <action name="SendToDesktop"><to>4</to><follow>no</follow></action>
+    </keybind>
     <keybind key="A-Tab">
       <action name="NextWindow"/>
     </keybind>
@@ -64,8 +114,14 @@
     <keybind key="C-A-Right">
       <action name="GoToDesktop"><to>right</to><wrap>no</wrap></action>
     </keybind>
+    <keybind key="C-A-S-Left">
+      <action name="SendToDesktop"><to>left</to><wrap>no</wrap><follow>no</follow></action>
+    </keybind>
+    <keybind key="C-A-S-Right">
+      <action name="SendToDesktop"><to>right</to><wrap>no</wrap><follow>no</follow></action>
+    </keybind>
     <keybind key="C-A-t">
-      <action name="Execute"><command>kitty</command></action>
+      <action name="Execute"><command>sh -c 'command -v kitty &gt;/dev/null 2&gt;&amp;1 &amp;&amp; exec kitty || exec x-terminal-emulator'</command></action>
     </keybind>
     <keybind key="C-A-l">
       <action name="Execute"><command>giri-lock</command></action>
@@ -79,9 +135,57 @@
   </keyboard>
 
   <mouse>
-    <dragThreshold>1</dragThreshold>
+    <dragThreshold>8</dragThreshold>
     <doubleClickTime>500</doubleClickTime>
     <screenEdgeWarpTime>400</screenEdgeWarpTime>
+    <context name="Frame">
+      <mousebind button="A-Left" action="Press">
+        <action name="Focus"/>
+        <action name="Raise"/>
+      </mousebind>
+      <mousebind button="A-Left" action="Drag">
+        <action name="Move"/>
+      </mousebind>
+      <mousebind button="A-Right" action="Press">
+        <action name="Focus"/>
+        <action name="Raise"/>
+      </mousebind>
+      <mousebind button="A-Right" action="Drag">
+        <action name="Resize"/>
+      </mousebind>
+    </context>
+    <context name="Client">
+      <mousebind button="Left" action="Press">
+        <action name="Focus"/>
+        <action name="Raise"/>
+      </mousebind>
+      <mousebind button="A-Left" action="Press">
+        <action name="Focus"/>
+        <action name="Raise"/>
+      </mousebind>
+      <mousebind button="A-Left" action="Drag">
+        <action name="Move"/>
+      </mousebind>
+      <mousebind button="A-Right" action="Press">
+        <action name="Focus"/>
+        <action name="Raise"/>
+      </mousebind>
+      <mousebind button="A-Right" action="Drag">
+        <action name="Resize"/>
+      </mousebind>
+    </context>
+    <context name="Titlebar">
+      <mousebind button="Left" action="Drag">
+        <action name="Move"/>
+      </mousebind>
+      <mousebind button="Left" action="DoubleClick">
+        <action name="ToggleMaximize"/>
+      </mousebind>
+      <mousebind button="Left" action="Press">
+        <action name="Focus"/>
+        <action name="Raise"/>
+      </mousebind>
+    </context>
     <context name="Root">
       <mousebind button="Right" action="Press">
         <action name="ShowMenu"><menu>root-menu</menu></action>
@@ -108,6 +212,24 @@
       <skip_pager>yes</skip_pager>
     </application>
     <application title="Giri Quick Settings">
+      <decor>no</decor>
+      <layer>above</layer>
+      <skip_taskbar>yes</skip_taskbar>
+      <skip_pager>yes</skip_pager>
+    </application>
+    <application title="Giri Control Center">
+      <decor>no</decor>
+      <layer>above</layer>
+      <skip_taskbar>yes</skip_taskbar>
+      <skip_pager>yes</skip_pager>
+    </application>
+    <application title="Giri Network">
+      <decor>no</decor>
+      <layer>above</layer>
+      <skip_taskbar>yes</skip_taskbar>
+      <skip_pager>yes</skip_pager>
+    </application>
+    <application title="Giri Calendar">
       <decor>no</decor>
       <layer>above</layer>
       <skip_taskbar>yes</skip_taskbar>

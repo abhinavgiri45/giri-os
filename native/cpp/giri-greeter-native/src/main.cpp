@@ -15,21 +15,32 @@
 #include "LightDmBridge.hpp"
 #include "girishell/MultiUserStateMachine.hpp"
 
+extern "C" {
+#include "girisys/girisys.h"
+}
+
 #include <QApplication>
+#include <QButtonGroup>
 #include <QComboBox>
 #include <QDateTime>
 #include <QFileInfo>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
+#include <QProcess>
 #include <QPushButton>
+#include <QRegion>
 #include <QScreen>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -51,12 +62,47 @@ namespace {
 
 void secureWipe(std::string& s) {
     if (!s.empty()) {
+#if defined(__linux__) && defined(__GLIBC__) && ((__GLIBC__ > 2) || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 25)) && (defined(_DEFAULT_SOURCE) || defined(_GNU_SOURCE))
+        ::explicit_bzero(s.data(), s.size());
+#else
         volatile char* p = s.data();
         for (std::size_t i = 0; i < s.size(); ++i) {
             p[i] = '\0';
         }
+#endif
         s.clear();
     }
+}
+
+void applyRoundedWindowMask(QWidget& w, int radiusPx) {
+    if (w.width() <= 0 || w.height() <= 0) {
+        return;
+    }
+    QPainterPath path;
+    path.addRoundedRect(QRectF(0.0, 0.0, static_cast<qreal>(w.width()), static_cast<qreal>(w.height())),
+                        static_cast<qreal>(radiusPx), static_cast<qreal>(radiusPx));
+    w.setMask(QRegion(path.toFillPolygon().toPolygon()));
+}
+
+QIcon renderAccessibilityIcon(const QColor& fg, int size = 18) {
+    QPixmap pm(size, size);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const qreal s = static_cast<qreal>(size);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(fg, std::max(1.5, s * 0.095), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    // Universal accessibility emblem (circle ring + open arms figure)
+    p.drawEllipse(QRectF(s * 0.10, s * 0.10, s * 0.80, s * 0.80));
+    p.setBrush(fg);
+    p.setPen(Qt::NoPen);
+    p.drawEllipse(QPointF(s * 0.50, s * 0.30), s * 0.075, s * 0.075);
+    p.setPen(QPen(fg, std::max(1.4, s * 0.09), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawLine(QPointF(s * 0.30, s * 0.43), QPointF(s * 0.70, s * 0.43));
+    p.drawLine(QPointF(s * 0.50, s * 0.43), QPointF(s * 0.50, s * 0.60));
+    p.drawLine(QPointF(s * 0.50, s * 0.60), QPointF(s * 0.37, s * 0.76));
+    p.drawLine(QPointF(s * 0.50, s * 0.60), QPointF(s * 0.63, s * 0.76));
+    return QIcon(pm);
 }
 
 QPixmap renderRoundedSquareAvatar(const MultiUserAccount& acc, int size, bool darkTheme) {
@@ -111,7 +157,13 @@ QPixmap renderRoundedSquareAvatar(const MultiUserAccount& acc, int size, bool da
     return out;
 }
 
-QImage loadBlurredWallpaper(int w, int h, bool reducedEffects) {
+QImage loadWallpaperSource() {
+    static QImage s_cachedSource;
+    static bool s_loaded = false;
+    if (s_loaded) {
+        return s_cachedSource;
+    }
+    s_loaded = true;
     const char* cands[] = {
         "/usr/share/backgrounds/giri-os/wallpaper_001.png",
         "branding/wallpapers/wallpaper_001.png"
@@ -120,20 +172,35 @@ QImage loadBlurredWallpaper(int w, int h, bool reducedEffects) {
         if (QFileInfo::exists(QString::fromUtf8(path))) {
             QImage wp(QString::fromUtf8(path));
             if (!wp.isNull()) {
-                QImage scaled = wp.scaled(w, h, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-                QImage cropped = scaled.copy((scaled.width() - w) / 2, (scaled.height() - h) / 2, w, h);
-                if (reducedEffects) {
-                    return cropped;
-                }
-                // Lightweight downscale soft-blur: HD 2000 safe
-                const int sw = std::max(16, w / 12);
-                const int sh = std::max(16, h / 12);
-                return cropped.scaled(sw, sh, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-                              .scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+                // Keep a bounded 1920-wide copy in RAM so resizeEvent never re-decodes a 4K PNG.
+                s_cachedSource = (wp.width() > 1920)
+                    ? wp.scaledToWidth(1920, Qt::SmoothTransformation)
+                    : wp;
+                return s_cachedSource;
             }
         }
     }
     return {};
+}
+
+QImage loadBlurredWallpaper(int w, int h, bool reducedEffects) {
+    if (w <= 0 || h <= 0) {
+        return {};
+    }
+    const QImage wp = loadWallpaperSource();
+    if (wp.isNull()) {
+        return {};
+    }
+    QImage scaled = wp.scaled(w, h, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    QImage cropped = scaled.copy((scaled.width() - w) / 2, (scaled.height() - h) / 2, w, h);
+    if (reducedEffects) {
+        return cropped;
+    }
+    // Lightweight downscale soft-blur: HD 2000 safe
+    const int sw = std::max(16, w / 12);
+    const int sh = std::max(16, h / 12);
+    return cropped.scaled(sw, sh, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                  .scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 }
 
 class AccountCardButton final : public QPushButton {
@@ -234,7 +301,15 @@ public:
             cbs.onMessage = [this](const std::string& text, bool isError) { handleMessage(text, isError); };
             cbs.onAuthComplete = [this](bool ok) { handleAuthComplete(ok); };
             cbs.onUsersChanged = [this]() { reloadUsers(); };
-            if (!m_bridge.connect(std::move(cbs), err)) {
+            bool connected = false;
+            for (int attempt = 0; attempt < 3; ++attempt) {
+                err.clear();
+                if (m_bridge.connect(cbs, err)) {
+                    connected = true;
+                    break;
+                }
+            }
+            if (!connected) {
                 m_bridgeError = err;
             }
         }
@@ -261,10 +336,48 @@ public:
     }
 
     ~GiriGreeterWindow() override {
+        stopManagedA11yProcesses();
         secureWipe(m_pendingPassword);
     }
 
     MultiUserStateMachine& stateMachine() noexcept { return m_sm; }
+    int topbarItemCount() const noexcept { return m_topbarItemCount; }
+    bool isA11yPanelVisible() const noexcept { return m_a11yPanel && m_a11yPanel->isVisible(); }
+    bool isOskRunning() const noexcept { return m_oskProc && m_oskProc->state() != QProcess::NotRunning; }
+    void setA11yPanelOpen(bool open) {
+        if (!m_a11yPanel) return;
+        if (open) {
+            positionA11yPanel();
+            m_a11yPanel->show();
+            m_a11yPanel->raise();
+            if (m_a11yOskBtn) m_a11yOskBtn->setFocus(Qt::TabFocusReason);
+        } else {
+            m_a11yPanel->hide();
+        }
+    }
+    void setHighContrastEnabled(bool on) {
+        const bool keepPanelFocus = isA11yPanelVisible();
+        m_highContrast = on;
+        if (m_a11yHcBtn) m_a11yHcBtn->setChecked(on);
+        applyTheme();
+        rebuildCards();
+        if (keepPanelFocus) {
+            if (m_a11yPanel) {
+                positionA11yPanel();
+                m_a11yPanel->raise();
+            }
+            if (m_a11yHcBtn) m_a11yHcBtn->setFocus(Qt::TabFocusReason);
+        } else {
+            syncUiToState();
+        }
+    }
+    void setTextScalePct(int pct) {
+        m_textScalePct = std::clamp(pct, 100, 150);
+        applyTheme();
+        if (m_a11yPanel && m_a11yPanel->isVisible()) {
+            positionA11yPanel();
+        }
+    }
     void setPreviewAccounts(std::vector<MultiUserAccount> accounts) {
         m_sm.setAccounts(std::move(accounts));
         rebuildCards();
@@ -283,23 +396,44 @@ protected:
         if (!m_verifyMode) {
             m_bgCache = loadBlurredWallpaper(width(), height(), m_reducedEffects);
         }
+        if (m_a11yPanel && m_a11yPanel->isVisible()) {
+            positionA11yPanel();
+        }
     }
 
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
+        if (m_highContrast) {
+            p.fillRect(rect(), QColor(0, 0, 0));
+            return;
+        }
         if (m_bgCache.isNull() && width() > 0 && height() > 0) {
             m_bgCache = loadBlurredWallpaper(width(), height(), m_reducedEffects);
         }
         if (!m_bgCache.isNull()) {
             p.drawImage(0, 0, m_bgCache);
         } else {
-            p.fillRect(rect(), m_darkTheme ? QColor(5, 8, 17) : QColor(226, 236, 248));
+            QLinearGradient grad(0, 0, width(), height());
+            if (m_darkTheme) {
+                grad.setColorAt(0.0, QColor(5, 8, 17));
+                grad.setColorAt(0.55, QColor(10, 19, 38));
+                grad.setColorAt(1.0, QColor(4, 9, 20));
+            } else {
+                grad.setColorAt(0.0, QColor(226, 236, 248));
+                grad.setColorAt(1.0, QColor(203, 219, 238));
+            }
+            p.fillRect(rect(), grad);
         }
         p.fillRect(rect(), m_darkTheme ? QColor(5, 8, 17, 148) : QColor(240, 246, 255, 168));
     }
 
     void keyPressEvent(QKeyEvent* ev) override {
         if (ev->key() == Qt::Key_Escape) {
+            if (m_a11yPanel && m_a11yPanel->isVisible()) {
+                m_a11yPanel->hide();
+                if (m_a11yBtn) m_a11yBtn->setFocus(Qt::TabFocusReason);
+                return;
+            }
             if (m_sm.state() == MultiUserState::GreeterPasswordEntry ||
                 m_sm.state() == MultiUserState::AuthFailed ||
                 m_sm.state() == MultiUserState::ExistingSessionAvailable) {
@@ -332,7 +466,11 @@ protected:
 private:
     bool m_verifyMode{false};
     bool m_darkTheme{true};
+    bool m_highContrast{false};
+    int m_textScalePct{100};
+    int m_topbarItemCount{0};
     bool m_reducedEffects{false};
+    bool m_stickyKeys{false};
     LightDmBridge m_bridge;
     std::string m_bridgeError;
     MultiUserStateMachine m_sm;
@@ -341,12 +479,26 @@ private:
     QTimer m_clockTimer;
     QTimer m_wipeTimer;
 
-    QLabel* m_hostLabel{nullptr};
-    QLabel* m_clockLabel{nullptr};
-    QComboBox* m_sessionBox{nullptr};
-    QPushButton* m_themeBtn{nullptr};
-    QPushButton* m_restartBtn{nullptr};
-    QPushButton* m_shutdownBtn{nullptr};
+    QPushButton* m_powerBtn{nullptr};
+    std::string m_defaultSessionKey;
+
+    // On-demand bottom Accessibility control & floating panel (never auto-opened!)
+    QPushButton* m_a11yBtn{nullptr};
+    QFrame* m_a11yPanel{nullptr};
+    QPushButton* m_a11yOskBtn{nullptr};
+    QPushButton* m_a11yOrcaBtn{nullptr};
+    QPushButton* m_a11yTtsBtn{nullptr};
+    QPushButton* m_a11yMagBtn{nullptr};
+    QPushButton* m_a11yHcBtn{nullptr};
+    QPushButton* m_a11yStickyBtn{nullptr};
+    QPushButton* m_a11yScale100{nullptr};
+    QPushButton* m_a11yScale125{nullptr};
+    QPushButton* m_a11yScale150{nullptr};
+    QLabel* m_a11yStatus{nullptr};
+    QProcess* m_oskProc{nullptr};
+    QProcess* m_magProc{nullptr};
+    QProcess* m_orcaProc{nullptr};
+    QProcess* m_ttsProc{nullptr};
 
     QLabel* m_heroTime{nullptr};
     QLabel* m_heroDate{nullptr};
@@ -373,69 +525,71 @@ private:
         root->setContentsMargins(28, 16, 28, 22);
         root->setSpacing(12);
 
-        // Minimal top strip
+        // Minimal two-element top bar: Giri OS branding (extreme left) and Power button (extreme right).
         auto* top = new QHBoxLayout();
-        m_hostLabel = new QLabel(QString::fromStdString(m_bridge.hostname()), this);
-        m_hostLabel->setObjectName(QStringLiteral("TopText"));
-        auto* brandLbl = new QLabel(QStringLiteral("Giri OS"), this);
-        brandLbl->setObjectName(QStringLiteral("Brand"));
-        m_clockLabel = new QLabel(this);
-        m_clockLabel->setObjectName(QStringLiteral("TopText"));
+        top->setContentsMargins(0, 0, 0, 0);
+        top->setSpacing(0);
 
-        m_sessionBox = new QComboBox(this);
-        m_sessionBox->setAccessibleName(QStringLiteral("Desktop session"));
-        const std::string defSess = m_bridge.defaultSessionKey();
-        int defIdx = 0;
-        const auto opts = m_bridge.sessions();
-        for (std::size_t i = 0; i < opts.size(); ++i) {
-            m_sessionBox->addItem(QString::fromStdString(opts[i].name), QString::fromStdString(opts[i].key));
-            if (opts[i].key == defSess) {
-                defIdx = static_cast<int>(i);
+        auto* brandWrap = new QWidget(this);
+        brandWrap->setObjectName(QStringLiteral("BrandWrap"));
+        auto* brandLay = new QHBoxLayout(brandWrap);
+        brandLay->setContentsMargins(0, 0, 0, 0);
+        brandLay->setSpacing(8);
+        auto* logoLbl = new QLabel(brandWrap);
+        logoLbl->setFixedSize(22, 22);
+        const QString markPath = QStringLiteral("/usr/share/giri-space/icons/giri-mark.png");
+        QPixmap logoPm(markPath);
+        if (!logoPm.isNull()) {
+            logoLbl->setPixmap(logoPm.scaled(22, 22, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        } else {
+            QPixmap gen(22, 22);
+            gen.fill(Qt::transparent);
+            QPainter gp(&gen);
+            gp.setRenderHint(QPainter::Antialiasing, true);
+            gp.setBrush(QColor(37, 99, 235));
+            gp.setPen(Qt::NoPen);
+            gp.drawRoundedRect(QRectF(0, 0, 22, 22), 6, 6);
+            gp.setPen(Qt::white);
+            QFont gf = gp.font();
+            gf.setBold(true);
+            gf.setPixelSize(13);
+            gp.setFont(gf);
+            gp.drawText(QRectF(0, 0, 22, 22), Qt::AlignCenter, QStringLiteral("G"));
+            logoLbl->setPixmap(gen);
+        }
+        auto* brandLbl = new QLabel(QStringLiteral("Giri OS"), brandWrap);
+        brandLbl->setObjectName(QStringLiteral("Brand"));
+        brandLbl->setAccessibleName(QStringLiteral("Giri OS"));
+        brandLay->addWidget(logoLbl);
+        brandLay->addWidget(brandLbl);
+
+        m_defaultSessionKey = m_bridge.defaultSessionKey();
+        if (m_defaultSessionKey.empty()) {
+            const auto opts = m_bridge.sessions();
+            if (!opts.empty()) {
+                m_defaultSessionKey = opts.front().key;
+            } else {
+                m_defaultSessionKey = "giri-space-modern";
             }
         }
-        m_sessionBox->setCurrentIndex(defIdx);
 
-        m_themeBtn = new QPushButton(QStringLiteral("Light"), this);
-        m_themeBtn->setObjectName(QStringLiteral("TopBtn"));
-        m_themeBtn->setAccessibleName(QStringLiteral("Toggle Light or Dark theme"));
-        QObject::connect(m_themeBtn, &QPushButton::clicked, this, [this]() {
-            m_darkTheme = !m_darkTheme;
-            m_themeBtn->setText(m_darkTheme ? QStringLiteral("Light") : QStringLiteral("Dark"));
-            applyTheme();
-            rebuildCards();
-            syncUiToState();
+        m_powerBtn = new QPushButton(this);
+        m_powerBtn->setObjectName(QStringLiteral("PowerBtn"));
+        m_powerBtn->setFixedSize(36, 36);
+        m_powerBtn->setCursor(Qt::PointingHandCursor);
+        m_powerBtn->setFocusPolicy(Qt::TabFocus);
+        m_powerBtn->setToolTip(QStringLiteral("Power"));
+        m_powerBtn->setAccessibleName(QStringLiteral("Power options"));
+        m_powerBtn->setIconSize(QSize(18, 18));
+        updatePowerButtonIcon();
+        QObject::connect(m_powerBtn, &QPushButton::clicked, this, [this]() {
+            showPowerMenu();
         });
 
-        m_restartBtn = new QPushButton(QStringLiteral("Restart"), this);
-        m_restartBtn->setObjectName(QStringLiteral("TopBtn"));
-        m_restartBtn->setEnabled(m_bridge.canRestart());
-        QObject::connect(m_restartBtn, &QPushButton::clicked, this, [this]() {
-            std::string err;
-            if (!m_bridge.restart(err)) {
-                showError(QString::fromStdString(err));
-            }
-        });
-
-        m_shutdownBtn = new QPushButton(QStringLiteral("Shut Down"), this);
-        m_shutdownBtn->setObjectName(QStringLiteral("TopBtn"));
-        m_shutdownBtn->setEnabled(m_bridge.canShutdown());
-        QObject::connect(m_shutdownBtn, &QPushButton::clicked, this, [this]() {
-            std::string err;
-            if (!m_bridge.shutdown(err)) {
-                showError(QString::fromStdString(err));
-            }
-        });
-
-        top->addWidget(brandLbl);
-        top->addSpacing(12);
-        top->addWidget(m_hostLabel);
+        top->addWidget(brandWrap, 0, Qt::AlignLeft | Qt::AlignVCenter);
         top->addStretch(1);
-        top->addWidget(m_clockLabel);
-        top->addStretch(1);
-        top->addWidget(m_sessionBox);
-        top->addWidget(m_themeBtn);
-        top->addWidget(m_restartBtn);
-        top->addWidget(m_shutdownBtn);
+        top->addWidget(m_powerBtn, 0, Qt::AlignRight | Qt::AlignVCenter);
+        m_topbarItemCount = 2;
         root->addLayout(top);
 
         root->addStretch(1);
@@ -533,75 +687,460 @@ private:
         root->addWidget(m_stack);
         root->addStretch(2);
 
-        // Official tagline footer pill
+        // Bottom row: matching spacer (left), centered official tagline pill, on-demand Accessibility button (right).
+        auto* bottom = new QHBoxLayout();
+        bottom->setContentsMargins(0, 0, 0, 0);
+        bottom->setSpacing(12);
+
+        m_a11yBtn = new QPushButton(QStringLiteral("Accessibility"), this);
+        m_a11yBtn->setObjectName(QStringLiteral("A11yBtn"));
+        m_a11yBtn->setCursor(Qt::PointingHandCursor);
+        m_a11yBtn->setFocusPolicy(Qt::TabFocus);
+        m_a11yBtn->setMinimumHeight(34);
+        m_a11yBtn->setMinimumWidth(134);
+        m_a11yBtn->setIconSize(QSize(16, 16));
+        m_a11yBtn->setAccessibleName(QStringLiteral("Accessibility options"));
+        m_a11yBtn->setAccessibleDescription(QStringLiteral("Open accessibility tools on demand. Keyboard does not open automatically."));
+        m_a11yBtn->setToolTip(QStringLiteral("Accessibility options"));
+        QObject::connect(m_a11yBtn, &QPushButton::clicked, this, [this]() {
+            setA11yPanelOpen(!isA11yPanelVisible());
+        });
+
+        auto* leftBalance = new QWidget(this);
+        leftBalance->setFixedWidth(134);
+        leftBalance->setAttribute(Qt::WA_TransparentForMouseEvents);
+
         auto* foot = new QLabel(QStringLiteral("Giri OS  •  A new way to experience computing."), this);
         foot->setAlignment(Qt::AlignCenter);
         foot->setObjectName(QStringLiteral("FooterPill"));
-        root->addWidget(foot, 0, Qt::AlignCenter);
+
+        bottom->addWidget(leftBalance, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        bottom->addStretch(1);
+        bottom->addWidget(foot, 0, Qt::AlignCenter);
+        bottom->addStretch(1);
+        bottom->addWidget(m_a11yBtn, 0, Qt::AlignRight | Qt::AlignVCenter);
+        root->addLayout(bottom);
+
+        buildA11yPanel();
+    }
+
+    void buildA11yPanel() {
+        m_a11yPanel = new QFrame(this);
+        m_a11yPanel->setObjectName(QStringLiteral("A11yPanel"));
+        m_a11yPanel->setFixedWidth(332);
+        m_a11yPanel->setAccessibleName(QStringLiteral("Accessibility panel"));
+        m_a11yPanel->setAccessibleDescription(QStringLiteral("Choose accessibility tools. Press Escape to close."));
+
+        auto* lay = new QVBoxLayout(m_a11yPanel);
+        lay->setContentsMargins(16, 14, 16, 14);
+        lay->setSpacing(8);
+
+        auto* hdrRow = new QHBoxLayout();
+        auto* hdr = new QLabel(QStringLiteral("Accessibility"), m_a11yPanel);
+        hdr->setObjectName(QStringLiteral("A11yTitle"));
+        auto* closeBtn = new QPushButton(QStringLiteral("Close"), m_a11yPanel);
+        closeBtn->setObjectName(QStringLiteral("SecondaryBtn"));
+        closeBtn->setFocusPolicy(Qt::TabFocus);
+        closeBtn->setAccessibleName(QStringLiteral("Close accessibility panel"));
+        closeBtn->setFixedHeight(28);
+        QObject::connect(closeBtn, &QPushButton::clicked, this, [this]() {
+            setA11yPanelOpen(false);
+            if (m_a11yBtn) m_a11yBtn->setFocus(Qt::TabFocusReason);
+        });
+        hdrRow->addWidget(hdr);
+        hdrRow->addStretch(1);
+        hdrRow->addWidget(closeBtn);
+        lay->addLayout(hdrRow);
+
+        const QString oskBin = QStandardPaths::findExecutable(QStringLiteral("giri-osk-native"));
+        const QString orcaBin = QStandardPaths::findExecutable(QStringLiteral("orca"));
+        const QString spdBin = QStandardPaths::findExecutable(QStringLiteral("spd-say"));
+
+        auto makeToggle = [&](const QString& label, const QString& accName, const QString& accDesc) {
+            auto* b = new QPushButton(label, m_a11yPanel);
+            b->setObjectName(QStringLiteral("A11yItem"));
+            b->setCheckable(true);
+            b->setCursor(Qt::PointingHandCursor);
+            b->setFocusPolicy(Qt::TabFocus);
+            b->setMinimumHeight(34);
+            b->setAccessibleName(accName);
+            b->setAccessibleDescription(accDesc);
+            return b;
+        };
+
+        m_a11yOskBtn = makeToggle(
+            oskBin.isEmpty() ? QStringLiteral("On-Screen Keyboard (Unavailable)") : QStringLiteral("On-Screen Keyboard"),
+            QStringLiteral("On-Screen Keyboard"),
+            QStringLiteral("Show or hide the non-focus-stealing keyboard on demand."));
+        m_a11yOskBtn->setEnabled(!oskBin.isEmpty());
+        QObject::connect(m_a11yOskBtn, &QPushButton::toggled, this, [this, oskBin](bool on) {
+            QStringList args;
+            if (m_highContrast) args << QStringLiteral("--high-contrast");
+            else if (!m_darkTheme) args << QStringLiteral("--light");
+            toggleManagedProcess(m_oskProc, oskBin, args, on, QStringLiteral("On-Screen Keyboard"));
+        });
+        lay->addWidget(m_a11yOskBtn);
+
+        m_a11yOrcaBtn = makeToggle(
+            orcaBin.isEmpty() ? QStringLiteral("Screen Reader (Orca not installed)") : QStringLiteral("Screen Reader (Orca)"),
+            QStringLiteral("Screen Reader"),
+            QStringLiteral("Start or stop the Orca AT-SPI2 screen reader."));
+        m_a11yOrcaBtn->setEnabled(!orcaBin.isEmpty());
+        QObject::connect(m_a11yOrcaBtn, &QPushButton::toggled, this, [this, orcaBin](bool on) {
+            toggleManagedProcess(m_orcaProc, orcaBin, {QStringLiteral("--replace")}, on, QStringLiteral("Orca Screen Reader"));
+        });
+        lay->addWidget(m_a11yOrcaBtn);
+
+        m_a11yTtsBtn = new QPushButton(
+            spdBin.isEmpty() ? QStringLiteral("Read Screen Prompt (Unavailable)") : QStringLiteral("Read Screen Prompt (TTS)"),
+            m_a11yPanel);
+        m_a11yTtsBtn->setObjectName(QStringLiteral("A11yItem"));
+        m_a11yTtsBtn->setCursor(Qt::PointingHandCursor);
+        m_a11yTtsBtn->setFocusPolicy(Qt::TabFocus);
+        m_a11yTtsBtn->setMinimumHeight(34);
+        m_a11yTtsBtn->setEnabled(!spdBin.isEmpty());
+        m_a11yTtsBtn->setAccessibleName(QStringLiteral("Text-to-speech read prompt"));
+        m_a11yTtsBtn->setAccessibleDescription(QStringLiteral("Speaks the sign-in screen guidance without reading password input."));
+        QObject::connect(m_a11yTtsBtn, &QPushButton::clicked, this, [this, spdBin]() {
+            speakSafePrompt(spdBin);
+        });
+        lay->addWidget(m_a11yTtsBtn);
+
+        m_a11yMagBtn = makeToggle(
+            oskBin.isEmpty() ? QStringLiteral("Screen Magnifier (Unavailable)") : QStringLiteral("Screen Magnifier (200%)"),
+            QStringLiteral("Screen Magnifier"),
+            QStringLiteral("Show or hide the 200 percent screen zoom lens."));
+        m_a11yMagBtn->setEnabled(!oskBin.isEmpty());
+        QObject::connect(m_a11yMagBtn, &QPushButton::toggled, this, [this, oskBin](bool on) {
+            toggleManagedProcess(m_magProc, oskBin, {QStringLiteral("--magnifier"), QStringLiteral("--zoom"), QStringLiteral("200")}, on, QStringLiteral("Screen Magnifier"));
+        });
+        lay->addWidget(m_a11yMagBtn);
+
+        m_a11yHcBtn = makeToggle(
+            QStringLiteral("High Contrast"),
+            QStringLiteral("High Contrast mode"),
+            QStringLiteral("Switch sign-in screen to black background, white text, and yellow focus outlines."));
+        QObject::connect(m_a11yHcBtn, &QPushButton::toggled, this, [this](bool on) {
+            setHighContrastEnabled(on);
+            if (m_a11yStatus) {
+                m_a11yStatus->setText(on ? QStringLiteral("High Contrast enabled.") : QStringLiteral("Standard theme restored."));
+            }
+        });
+        lay->addWidget(m_a11yHcBtn);
+
+        auto* scaleRow = new QHBoxLayout();
+        scaleRow->setSpacing(6);
+        auto* scaleLbl = new QLabel(QStringLiteral("Text Size:"), m_a11yPanel);
+        scaleLbl->setObjectName(QStringLiteral("MutedText"));
+        scaleRow->addWidget(scaleLbl);
+        auto* grp = new QButtonGroup(m_a11yPanel);
+        grp->setExclusive(true);
+        auto makeScaleBtn = [&](const QString& txt, int pct) {
+            auto* b = new QPushButton(txt, m_a11yPanel);
+            b->setObjectName(QStringLiteral("A11yScale"));
+            b->setCheckable(true);
+            b->setChecked(pct == 100);
+            b->setFixedHeight(30);
+            b->setFocusPolicy(Qt::TabFocus);
+            b->setAccessibleName(QStringLiteral("Text scale %1 percent").arg(pct));
+            grp->addButton(b, pct);
+            QObject::connect(b, &QPushButton::clicked, this, [this, pct]() {
+                setTextScalePct(pct);
+                if (m_a11yStatus) {
+                    m_a11yStatus->setText(QStringLiteral("Text scaling set to %1%.").arg(pct));
+                }
+            });
+            return b;
+        };
+        m_a11yScale100 = makeScaleBtn(QStringLiteral("100%"), 100);
+        m_a11yScale125 = makeScaleBtn(QStringLiteral("125%"), 125);
+        m_a11yScale150 = makeScaleBtn(QStringLiteral("150%"), 150);
+        scaleRow->addWidget(m_a11yScale100, 1);
+        scaleRow->addWidget(m_a11yScale125, 1);
+        scaleRow->addWidget(m_a11yScale150, 1);
+        lay->addLayout(scaleRow);
+
+        m_a11yStickyBtn = makeToggle(
+            QStringLiteral("Sticky Keys (Keyboard Nav)"),
+            QStringLiteral("Sticky Keys"),
+            QStringLiteral("Allow modifier keys to be pressed one at a time via XKB."));
+        QObject::connect(m_a11yStickyBtn, &QPushButton::toggled, this, [this](bool on) {
+            m_stickyKeys = on;
+            if (!m_verifyMode) {
+                giri_sys_a11y_xkb_t xkb{};
+                xkb.sticky_keys = on;
+                (void)giri_sys_apply_a11y_xkb(&xkb);
+            }
+            if (m_a11yStatus) {
+                m_a11yStatus->setText(on ? QStringLiteral("Sticky Keys requested (XKB).") : QStringLiteral("Sticky Keys disabled."));
+            }
+        });
+        lay->addWidget(m_a11yStickyBtn);
+
+        auto* navHint = new QLabel(QStringLiteral("Keyboard: Tab / Shift+Tab • Arrows • Enter • Esc"), m_a11yPanel);
+        navHint->setObjectName(QStringLiteral("MutedText"));
+        navHint->setWordWrap(true);
+        lay->addWidget(navHint);
+
+        m_a11yStatus = new QLabel(QStringLiteral("Tools open only when requested."), m_a11yPanel);
+        m_a11yStatus->setObjectName(QStringLiteral("MutedText"));
+        m_a11yStatus->setWordWrap(true);
+        lay->addWidget(m_a11yStatus);
+
+        m_a11yPanel->hide();
+    }
+
+    void positionA11yPanel() {
+        if (!m_a11yPanel || !m_a11yBtn) return;
+        if (layout()) {
+            layout()->activate();
+        }
+        m_a11yPanel->adjustSize();
+        const QPoint btnPos = m_a11yBtn->mapTo(this, QPoint(m_a11yBtn->width(), 0));
+        const int px = std::clamp(btnPos.x() - m_a11yPanel->width(), 16, std::max(16, width() - m_a11yPanel->width() - 16));
+        const int py = std::clamp(btnPos.y() - m_a11yPanel->height() - 10, 60, std::max(60, height() - m_a11yPanel->height() - 56));
+        m_a11yPanel->move(px, py);
+    }
+
+    void stopProcess(QProcess*& proc) {
+        if (!proc) return;
+        if (proc->state() != QProcess::NotRunning) {
+            proc->terminate();
+            if (!proc->waitForFinished(500)) {
+                proc->kill();
+                (void)proc->waitForFinished(200);
+            }
+        }
+        delete proc;
+        proc = nullptr;
+    }
+
+    void stopManagedA11yProcesses() {
+        stopProcess(m_oskProc);
+        stopProcess(m_magProc);
+        stopProcess(m_orcaProc);
+        stopProcess(m_ttsProc);
+    }
+
+    void toggleManagedProcess(QProcess*& proc, const QString& bin, const QStringList& args, bool on, const QString& label) {
+        if (m_verifyMode) {
+            if (m_a11yStatus) m_a11yStatus->setText(label + (on ? QStringLiteral(" enabled (verify).") : QStringLiteral(" stopped.")));
+            return;
+        }
+        if (!on) {
+            stopProcess(proc);
+            if (m_a11yStatus) m_a11yStatus->setText(label + QStringLiteral(" closed."));
+            return;
+        }
+        if (bin.isEmpty()) {
+            if (m_a11yStatus) m_a11yStatus->setText(label + QStringLiteral(" is not installed."));
+            return;
+        }
+        stopProcess(proc);
+        proc = new QProcess(this);
+        proc->start(bin, args);
+        if (!proc->waitForStarted(800)) {
+            stopProcess(proc);
+            if (m_a11yStatus) m_a11yStatus->setText(label + QStringLiteral(" failed to start."));
+            return;
+        }
+        if (m_a11yStatus) m_a11yStatus->setText(label + QStringLiteral(" active."));
+    }
+
+    void speakSafePrompt(const QString& spdBin) {
+        if (spdBin.isEmpty() || m_verifyMode) return;
+        stopProcess(m_ttsProc);
+        const QString msg = (m_stack && m_stack->currentIndex() == 1)
+            ? QStringLiteral("Enter your password to unlock or sign in to Giri OS. Press Escape to switch user.")
+            : QStringLiteral("Giri OS sign in screen. Use arrow keys or Tab to select an account, then press Enter.");
+        m_ttsProc = new QProcess(this);
+        m_ttsProc->start(spdBin, {msg});
+        if (m_a11yStatus) {
+            m_a11yStatus->setText(m_ttsProc->waitForStarted(400)
+                ? QStringLiteral("Speaking screen guidance via Speech Dispatcher.")
+                : QStringLiteral("Speech Dispatcher could not start."));
+        }
     }
 
     void applyTheme() {
-        if (m_darkTheme) {
+        const auto sc = [this](int px) { return std::max(10, (px * m_textScalePct) / 100); };
+        if (m_highContrast) {
+            setStyleSheet(QStringLiteral(
+                "QLabel { color: #FFFFFF; background: transparent; }"
+                "QLabel#Brand { font-size: %1px; font-weight: 800; color: #FFFF00; }"
+                "QLabel#HeroTime { font-size: %2px; font-weight: 800; color: #FFFFFF; }"
+                "QLabel#HeroDate { font-size: %3px; color: #FFFFFF; }"
+                "QLabel#SectionTitle { font-size: %4px; font-weight: 700; color: #FFFFFF; }"
+                "QLabel#SelectedName { font-size: %5px; font-weight: 800; color: #FFFFFF; }"
+                "QLabel#MutedText { font-size: %6px; color: #F1F5F9; }"
+                "QLabel#ErrorText { font-size: %6px; font-weight: 700; color: #FFFF00; }"
+                "QLabel#FooterPill { background: #000000; color: #FFFFFF; border: 2px solid #FFFFFF; border-radius: 12px; padding: 5px 16px; font-size: %6px; }"
+                "QWidget#GlassCard, QFrame#A11yPanel { background: #000000; border: 2px solid #FFFFFF; border-radius: 16px; }"
+                "QLabel#A11yTitle { font-size: %4px; font-weight: 800; color: #FFFF00; }"
+                "QPushButton { background: #000000; color: #FFFFFF; border: 2px solid #FFFFFF; border-radius: 10px; padding: 6px 12px; font-size: %7px; font-weight: 700; outline: none; }"
+                "QPushButton:hover, QPushButton:focus { background: #1A1A00; border: 3px solid #FFFF00; color: #FFFF00; outline: none; }"
+                "QPushButton:checked { background: #FFFF00; color: #000000; border: 2px solid #FFFF00; }"
+                "QPushButton:disabled { color: #888888; border-color: #666666; }"
+                "QPushButton#PowerBtn { border-radius: 18px; padding: 0px; }"
+                "QPushButton#A11yBtn { border-radius: 16px; padding: 4px 12px; }"
+                "QMenu { background: #000000; color: #FFFFFF; border: 2px solid #FFFFFF; border-radius: 10px; padding: 6px; }"
+                "QMenu::item { padding: 7px 16px; border-radius: 6px; font-size: %7px; }"
+                "QMenu::item:selected { background: #FFFF00; color: #000000; }"
+                "QPushButton#PrimaryBtn { background: #FFFF00; color: #000000; border: 2px solid #FFFFFF; font-weight: 800; }"
+                "QPushButton#PrimaryBtn:hover, QPushButton#PrimaryBtn:focus { background: #FFFFFF; color: #000000; border: 3px solid #FFFF00; }"
+                "QLineEdit { background: #000000; color: #FFFFFF; border: 2px solid #FFFFFF; border-radius: 10px; padding: 0 14px; font-size: %4px; }"
+                "QLineEdit:focus { border: 3px solid #FFFF00; }")
+                .arg(sc(14)).arg(sc(64)).arg(sc(17)).arg(sc(16)).arg(sc(20)).arg(sc(12)).arg(sc(13)));
+        } else if (m_darkTheme) {
             setStyleSheet(QStringLiteral(
                 "QLabel { color: #F1F5F9; background: transparent; }"
-                "QLabel#Brand { font-size: 14px; font-weight: 800; color: #38BDF8; }"
-                "QLabel#TopText { font-size: 12px; font-weight: 600; color: #E2E8F0; }"
-                "QLabel#HeroTime { font-size: 64px; font-weight: 700; color: #F8FAFC; }"
-                "QLabel#HeroDate { font-size: 17px; color: #CBD5E1; }"
-                "QLabel#SectionTitle { font-size: 18px; font-weight: 600; color: #E2E8F0; }"
-                "QLabel#SelectedName { font-size: 20px; font-weight: 700; color: #F8FAFC; }"
-                "QLabel#MutedText { font-size: 12px; color: #94A3B8; }"
-                "QLabel#ErrorText { font-size: 12px; font-weight: 600; color: #FCA5A5; }"
-                "QLabel#FooterPill { background: rgba(5,8,17,165); color: #CBD5E1; border-radius: 12px; padding: 5px 16px; font-size: 11px; }"
-                "QWidget#GlassCard { background: rgba(10,17,34,218); border: 1px solid rgba(56,189,248,110); border-radius: 20px; }"
-                "QPushButton { background: rgba(15,25,48,210); color: #F1F5F9; border: 1px solid rgba(148,163,184,70); border-radius: 14px; padding: 6px 14px; font-weight: 600; outline: none; }"
-                "QPushButton:hover, QPushButton:focus { background: rgba(24,45,86,235); border: 2px solid #38BDF8; outline: none; }"
-                "QPushButton#TopBtn { border-radius: 10px; font-size: 12px; padding: 5px 12px; }"
+                "QLabel#Brand { font-size: %1px; font-weight: 800; color: #38BDF8; }"
+                "QLabel#TopText { font-size: %6px; font-weight: 600; color: #E2E8F0; }"
+                "QLabel#HeroTime { font-size: %2px; font-weight: 700; color: #F8FAFC; }"
+                "QLabel#HeroDate { font-size: %3px; color: #CBD5E1; }"
+                "QLabel#SectionTitle { font-size: %4px; font-weight: 600; color: #E2E8F0; }"
+                "QLabel#SelectedName { font-size: %5px; font-weight: 700; color: #F8FAFC; }"
+                "QLabel#MutedText { font-size: %6px; color: #94A3B8; }"
+                "QLabel#ErrorText { font-size: %6px; font-weight: 600; color: #FCA5A5; }"
+                "QLabel#FooterPill { background: rgba(5,8,17,165); color: #CBD5E1; border-radius: 12px; padding: 5px 16px; font-size: %6px; }"
+                "QWidget#GlassCard, QFrame#A11yPanel { background: rgba(10,17,34,232); border: 1px solid rgba(56,189,248,125); border-radius: 18px; }"
+                "QLabel#A11yTitle { font-size: %4px; font-weight: 700; color: #38BDF8; }"
+                "QPushButton { background: rgba(15,25,48,215); color: #F1F5F9; border: 1px solid rgba(148,163,184,75); border-radius: 12px; padding: 6px 12px; font-size: %7px; font-weight: 600; outline: none; }"
+                "QPushButton:hover, QPushButton:focus { background: rgba(24,45,86,238); border: 2px solid #38BDF8; outline: none; }"
+                "QPushButton:checked { background: #2563EB; color: #FFFFFF; border: 1px solid #38BDF8; }"
+                "QPushButton:disabled { color: #64748B; border-color: rgba(100,116,139,60); }"
+                "QPushButton#PowerBtn { background: rgba(15,25,48,185); border: 1px solid rgba(148,163,184,80); border-radius: 18px; padding: 0px; }"
+                "QPushButton#PowerBtn:hover, QPushButton#PowerBtn:focus { background: rgba(24,45,86,235); border: 2px solid #38BDF8; }"
+                "QPushButton#A11yBtn { background: rgba(15,25,48,200); border: 1px solid rgba(148,163,184,85); border-radius: 16px; padding: 4px 12px; font-size: %6px; }"
+                "QPushButton#A11yBtn:hover, QPushButton#A11yBtn:focus { background: rgba(24,45,86,235); border: 2px solid #38BDF8; }"
+                "QPushButton#A11yItem { text-align: left; border-radius: 10px; padding: 6px 12px; }"
+                "QPushButton#A11yScale { border-radius: 8px; padding: 2px 6px; font-size: %6px; }"
+                "QMenu { background: #0B1426; color: #F1F5F9; border: 1px solid rgba(56,189,248,130); border-radius: 10px; padding: 6px; }"
+                "QMenu::item { padding: 7px 16px; border-radius: 6px; font-size: %7px; }"
+                "QMenu::item:selected { background: #2563EB; color: #FFFFFF; }"
+                "QMenu::item:disabled { color: #64748B; }"
                 "QPushButton#PrimaryBtn { background: #2563EB; border: 1px solid #38BDF8; color: #FFFFFF; border-radius: 12px; font-weight: 700; outline: none; }"
                 "QPushButton#PrimaryBtn:hover, QPushButton#PrimaryBtn:focus { background: #1D4ED8; border: 2px solid #7DD3FC; }"
                 "QPushButton#PrimaryBtn:disabled { background: #1E293B; color: #64748B; border-color: #334155; }"
                 "QPushButton#SecondaryBtn { background: transparent; border: 1px solid rgba(148,163,184,85); color: #E2E8F0; border-radius: 12px; outline: none; }"
                 "QPushButton#SecondaryBtn:hover, QPushButton#SecondaryBtn:focus { background: rgba(24,45,86,180); border: 2px solid #38BDF8; }"
-                "QLineEdit { background: rgba(13,22,41,235); color: #F8FAFC; border: 1px solid rgba(56,189,248,120); border-radius: 12px; padding: 0 14px; font-size: 14px; }"
-                "QLineEdit:focus { border: 2px solid #38BDF8; }"
-                "QComboBox { background: rgba(15,25,48,215); color: #F1F5F9; border: 1px solid rgba(148,163,184,80); border-radius: 10px; padding: 4px 10px; }"
-                "QComboBox:focus { border: 2px solid #38BDF8; }"
-                "QComboBox QAbstractItemView { background: #0F1A30; color: #F1F5F9; selection-background-color: #2563EB; selection-color: #FFFFFF; }"
-            ));
+                "QLineEdit { background: rgba(13,22,41,235); color: #F8FAFC; border: 1px solid rgba(56,189,248,120); border-radius: 12px; padding: 0 14px; font-size: %4px; }"
+                "QLineEdit:focus { border: 2px solid #38BDF8; }")
+                .arg(sc(14)).arg(sc(64)).arg(sc(17)).arg(sc(18)).arg(sc(20)).arg(sc(12)).arg(sc(13)));
         } else {
             setStyleSheet(QStringLiteral(
                 "QLabel { color: #0F172A; background: transparent; }"
-                "QLabel#Brand { font-size: 14px; font-weight: 800; color: #1D4ED8; }"
-                "QLabel#TopText { font-size: 12px; font-weight: 600; color: #0F172A; }"
-                "QLabel#HeroTime { font-size: 64px; font-weight: 700; color: #0F172A; }"
-                "QLabel#HeroDate { font-size: 17px; color: #334155; }"
-                "QLabel#SectionTitle { font-size: 18px; font-weight: 600; color: #0F172A; }"
-                "QLabel#SelectedName { font-size: 20px; font-weight: 700; color: #0F172A; }"
-                "QLabel#MutedText { font-size: 12px; color: #475569; }"
-                "QLabel#ErrorText { font-size: 12px; font-weight: 600; color: #B91C1C; }"
-                "QLabel#FooterPill { background: rgba(255,255,255,205); color: #334155; border-radius: 12px; padding: 5px 16px; font-size: 11px; }"
-                "QWidget#GlassCard { background: rgba(255,255,255,228); border: 1px solid rgba(37,99,235,110); border-radius: 20px; }"
-                "QPushButton { background: rgba(255,255,255,215); color: #0F172A; border: 1px solid rgba(15,23,42,40); border-radius: 14px; padding: 6px 14px; font-weight: 600; outline: none; }"
+                "QLabel#Brand { font-size: %1px; font-weight: 800; color: #1D4ED8; }"
+                "QLabel#TopText { font-size: %6px; font-weight: 600; color: #0F172A; }"
+                "QLabel#HeroTime { font-size: %2px; font-weight: 700; color: #0F172A; }"
+                "QLabel#HeroDate { font-size: %3px; color: #334155; }"
+                "QLabel#SectionTitle { font-size: %4px; font-weight: 600; color: #0F172A; }"
+                "QLabel#SelectedName { font-size: %5px; font-weight: 700; color: #0F172A; }"
+                "QLabel#MutedText { font-size: %6px; color: #475569; }"
+                "QLabel#ErrorText { font-size: %6px; font-weight: 600; color: #B91C1C; }"
+                "QLabel#FooterPill { background: rgba(255,255,255,205); color: #334155; border-radius: 12px; padding: 5px 16px; font-size: %6px; }"
+                "QWidget#GlassCard, QFrame#A11yPanel { background: rgba(255,255,255,238); border: 1px solid rgba(37,99,235,110); border-radius: 18px; }"
+                "QLabel#A11yTitle { font-size: %4px; font-weight: 700; color: #1D4ED8; }"
+                "QPushButton { background: rgba(255,255,255,220); color: #0F172A; border: 1px solid rgba(15,23,42,40); border-radius: 12px; padding: 6px 12px; font-size: %7px; font-weight: 600; outline: none; }"
                 "QPushButton:hover, QPushButton:focus { background: #E0F2FE; border: 2px solid #2563EB; outline: none; }"
-                "QPushButton#TopBtn { border-radius: 10px; font-size: 12px; padding: 5px 12px; }"
+                "QPushButton:checked { background: #2563EB; color: #FFFFFF; border: 1px solid #1D4ED8; }"
+                "QPushButton:disabled { color: #94A3B8; border-color: #CBD5E1; }"
+                "QPushButton#PowerBtn { background: rgba(255,255,255,205); border: 1px solid rgba(15,23,42,45); border-radius: 18px; padding: 0px; }"
+                "QPushButton#PowerBtn:hover, QPushButton#PowerBtn:focus { background: #E0F2FE; border: 2px solid #2563EB; }"
+                "QPushButton#A11yBtn { background: rgba(255,255,255,220); border: 1px solid rgba(15,23,42,45); border-radius: 16px; padding: 4px 12px; font-size: %6px; }"
+                "QPushButton#A11yBtn:hover, QPushButton#A11yBtn:focus { background: #E0F2FE; border: 2px solid #2563EB; }"
+                "QPushButton#A11yItem { text-align: left; border-radius: 10px; padding: 6px 12px; }"
+                "QPushButton#A11yScale { border-radius: 8px; padding: 2px 6px; font-size: %6px; }"
+                "QMenu { background: #FFFFFF; color: #0F172A; border: 1px solid #CBD5E1; border-radius: 10px; padding: 6px; }"
+                "QMenu::item { padding: 7px 16px; border-radius: 6px; font-size: %7px; }"
+                "QMenu::item:selected { background: #2563EB; color: #FFFFFF; }"
+                "QMenu::item:disabled { color: #94A3B8; }"
                 "QPushButton#PrimaryBtn { background: #2563EB; border: 1px solid #1D4ED8; color: #FFFFFF; border-radius: 12px; font-weight: 700; outline: none; }"
                 "QPushButton#PrimaryBtn:hover, QPushButton#PrimaryBtn:focus { background: #1D4ED8; border: 2px solid #0F172A; }"
                 "QPushButton#PrimaryBtn:disabled { background: #CBD5E1; color: #64748B; border-color: #94A3B8; }"
                 "QPushButton#SecondaryBtn { background: transparent; border: 1px solid rgba(15,23,42,60); color: #0F172A; border-radius: 12px; outline: none; }"
                 "QPushButton#SecondaryBtn:hover, QPushButton#SecondaryBtn:focus { background: #E0F2FE; border: 2px solid #2563EB; }"
-                "QLineEdit { background: #FFFFFF; color: #0F172A; border: 1px solid #94A3B8; border-radius: 12px; padding: 0 14px; font-size: 14px; }"
-                "QLineEdit:focus { border: 2px solid #2563EB; }"
-                "QComboBox { background: #FFFFFF; color: #0F172A; border: 1px solid #CBD5E1; border-radius: 10px; padding: 4px 10px; }"
-                "QComboBox:focus { border: 2px solid #2563EB; }"
-                "QComboBox QAbstractItemView { background: #FFFFFF; color: #0F172A; selection-background-color: #2563EB; selection-color: #FFFFFF; }"
-            ));
+                "QLineEdit { background: #FFFFFF; color: #0F172A; border: 1px solid #94A3B8; border-radius: 12px; padding: 0 14px; font-size: %4px; }"
+                "QLineEdit:focus { border: 2px solid #2563EB; }")
+                .arg(sc(14)).arg(sc(64)).arg(sc(17)).arg(sc(18)).arg(sc(20)).arg(sc(12)).arg(sc(13)));
+        }
+        updatePowerButtonIcon();
+        if (m_a11yBtn) {
+            const QColor icFg = m_highContrast ? QColor(255, 255, 0) : (m_darkTheme ? QColor(241, 245, 249) : QColor(15, 23, 42));
+            m_a11yBtn->setIcon(renderAccessibilityIcon(icFg, 16));
         }
         update();
     }
 
+    void updatePowerButtonIcon() {
+        if (!m_powerBtn) {
+            return;
+        }
+        QPixmap pm(24, 24);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QColor fg = m_highContrast ? QColor(255, 255, 0) : (m_darkTheme ? QColor(241, 245, 249) : QColor(15, 23, 42));
+        QPen pen(fg, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(pen);
+        p.drawArc(QRectF(4.5, 5.0, 15.0, 15.0), 130 * 16, 280 * 16);
+        p.drawLine(QPointF(12.0, 3.0), QPointF(12.0, 11.2));
+        m_powerBtn->setIcon(QIcon(pm));
+    }
+
+    void showPowerMenu() {
+        QMenu menu(m_powerBtn);
+        menu.setAccessibleName(QStringLiteral("Power menu"));
+        if (m_bridge.canSuspend()) {
+            auto* actSuspend = menu.addAction(QStringLiteral("Suspend"));
+            QObject::connect(actSuspend, &QAction::triggered, this, [this]() {
+                std::string err;
+                if (!m_bridge.suspend(err)) {
+                    showError(QString::fromStdString(err));
+                }
+            });
+            menu.addSeparator();
+        }
+        auto* actRestart = menu.addAction(QStringLiteral("Restart"));
+        actRestart->setEnabled(m_bridge.canRestart());
+        QObject::connect(actRestart, &QAction::triggered, this, [this]() {
+            if (QMessageBox::question(this, QStringLiteral("Restart Computer"),
+                                      QStringLiteral("Restart this computer now?"),
+                                      QMessageBox::Yes | QMessageBox::No,
+                                      QMessageBox::No) != QMessageBox::Yes) {
+                return;
+            }
+            std::string err;
+            if (!m_bridge.restart(err)) {
+                showError(QString::fromStdString(err));
+            }
+        });
+        auto* actShutdown = menu.addAction(QStringLiteral("Shut Down"));
+        actShutdown->setEnabled(m_bridge.canShutdown());
+        QObject::connect(actShutdown, &QAction::triggered, this, [this]() {
+            if (QMessageBox::question(this, QStringLiteral("Shut Down Computer"),
+                                      QStringLiteral("Shut down this computer now?"),
+                                      QMessageBox::Yes | QMessageBox::No,
+                                      QMessageBox::No) != QMessageBox::Yes) {
+                return;
+            }
+            std::string err;
+            if (!m_bridge.shutdown(err)) {
+                showError(QString::fromStdString(err));
+            }
+        });
+        const QPoint belowRight = m_powerBtn->mapToGlobal(QPoint(m_powerBtn->width(), m_powerBtn->height() + 6));
+        menu.ensurePolished();
+        menu.adjustSize();
+        const QSize hint = menu.sizeHint();
+        menu.resize(hint);
+        // Clip outer corner triangles cleanly on LightDM's uncomposited root X server.
+        applyRoundedWindowMask(menu, 10);
+        menu.exec(QPoint(std::max(8, belowRight.x() - hint.width()), belowRight.y()));
+    }
+
     void updateClock() {
         const QDateTime now = QDateTime::currentDateTime();
-        m_clockLabel->setText(now.toString(QStringLiteral("ddd MMM d • HH:mm")));
         m_heroTime->setText(now.toString(QStringLiteral("HH:mm")));
         m_heroDate->setText(now.toString(QStringLiteral("dddd, MMMM d")));
     }
@@ -777,10 +1316,10 @@ private:
             return;
         }
         (void)m_sm.authenticationSucceeded();
+        stopManagedA11yProcesses();
         syncUiToState();
 
-        const QVariant sessVar = m_sessionBox->currentData();
-        const std::string sessKey = sessVar.isValid() ? sessVar.toString().toStdString() : std::string("giri-space-classic");
+        const std::string sessKey = !m_defaultSessionKey.empty() ? m_defaultSessionKey : std::string("giri-space-modern");
         std::string err;
         if (!m_bridge.startSession(sessKey, err)) {
             (void)m_sm.backToAccountList();
@@ -798,6 +1337,7 @@ int main(int argc, char* argv[]) {
     std::string previewAccountsOut;
     std::string previewPasswordOut;
     std::string previewLightOut;
+    std::string previewA11yOut;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -809,10 +1349,13 @@ int main(int argc, char* argv[]) {
             previewPasswordOut = argv[++i];
         } else if (arg == "--preview-light" && i + 1 < argc) {
             previewLightOut = argv[++i];
+        } else if (arg == "--preview-a11y" && i + 1 < argc) {
+            previewA11yOut = argv[++i];
         }
     }
 
-    const bool headless = verify || !previewAccountsOut.empty() || !previewPasswordOut.empty() || !previewLightOut.empty();
+    const bool headless = verify || !previewAccountsOut.empty() || !previewPasswordOut.empty() ||
+                          !previewLightOut.empty() || !previewA11yOut.empty();
     if (headless && std::getenv("QT_QPA_PLATFORM") == nullptr) {
         qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
     }
@@ -827,17 +1370,22 @@ int main(int argc, char* argv[]) {
         });
         if (win.stateMachine().state() != MultiUserState::GreeterAccountSelect ||
             win.stateMachine().requiresUsernameInput() ||
-            !win.stateMachine().showSwitchUserAction()) {
+            !win.stateMachine().showSwitchUserAction() ||
+            win.topbarItemCount() != 2 ||
+            win.isA11yPanelVisible() ||
+            win.isOskRunning()) {
             std::cerr << "GIRI_GREETER_NATIVE_VERIFY_FAIL\n";
             return 1;
         }
         std::cout << "GIRI_GREETER_NATIVE_OK backend="
                   << (girishell::MultiUserStateMachine::stateName(win.stateMachine().state()))
-                  << "\n";
+                  << " topbar=" << win.topbarItemCount()
+                  << " a11y_panel=closed_by_default osk_auto=false\n";
         return 0;
     }
 
-    if (!previewAccountsOut.empty() || !previewPasswordOut.empty() || !previewLightOut.empty()) {
+    if (!previewAccountsOut.empty() || !previewPasswordOut.empty() ||
+        !previewLightOut.empty() || !previewA11yOut.empty()) {
         const std::vector<MultiUserAccount> sample = {
             {"alice", "Alice Verma", "", 1001, true, true, false, "2", false},
             {"bob", "Bob Singh", "", 1002, false, false, false, "", false},
@@ -868,6 +1416,14 @@ int main(int argc, char* argv[]) {
             w.setPreviewAccounts(sample);
             if (!save(w, previewLightOut)) return 1;
             std::cout << "GREETER_PREVIEW_OK " << previewLightOut << "\n";
+        }
+        if (!previewA11yOut.empty()) {
+            GiriGreeterWindow w(/*verifyMode=*/true, /*previewLock=*/true);
+            w.resize(1280, 800);
+            w.setPreviewAccounts(sample);
+            w.setA11yPanelOpen(true);
+            if (!save(w, previewA11yOut)) return 1;
+            std::cout << "GREETER_PREVIEW_OK " << previewA11yOut << "\n";
         }
         return 0;
     }

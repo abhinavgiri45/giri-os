@@ -12,6 +12,7 @@ set_target_properties(giri-search-native PROPERTIES
 
 target_link_libraries(giri-search-native
     PRIVATE
+        GiriOS::giriglass
         GiriOS::shell_core
         Qt6::Core
         Qt6::Gui

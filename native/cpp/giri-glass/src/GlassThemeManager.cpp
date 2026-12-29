@@ -110,7 +110,12 @@ CompositorBackend GlassThemeManager::probeX11CompositorBackend() const {
                 if (atomReply && atomReply->atom != XCB_ATOM_NONE) {
                     const xcb_setup_t* setup = xcb_get_setup(conn);
                     if (setup) {
+                        const int targetScr = std::max(0, static_cast<int>(
+                            QGuiApplication::screens().indexOf(QGuiApplication::primaryScreen())));
                         xcb_screen_iterator_t scrIt = xcb_setup_roots_iterator(setup);
+                        for (int s = 0; s < targetScr && scrIt.rem > 1; ++s) {
+                            xcb_screen_next(&scrIt);
+                        }
                         if (scrIt.rem > 0) {
                             xcb_get_property_cookie_t propCookie = xcb_get_property(
                                 conn, 0, scrIt.data->root, atomReply->atom, XCB_ATOM_ANY, 0, 16);
@@ -275,9 +280,10 @@ void GlassThemeManager::refreshEnvironmentInternal(
     m_screenHasDepth32 = probeX11ScreenDepth32();
     m_compositorBackend = m_compositorActive ? probeX11CompositorBackend() : CompositorBackend::None;
     m_hardwareTier = tokens::mapHardwareTier(m_hwProfile.glass_tier, m_compositorActive);
-    // Honest degradation: XRender fallback owns _NET_WM_CM_S0 without GLX Dual-Kawase blur.
-    // Never advertise FULL GLASS when giri-session explicitly reported an xrender backend.
-    if (m_compositorActive && m_compositorBackend == CompositorBackend::XRender) {
+    // Honest degradation: XRender or Unknown backend cannot guarantee GLX Dual-Kawase blur.
+    if (m_compositorActive &&
+        (m_compositorBackend == CompositorBackend::XRender ||
+         m_compositorBackend == CompositorBackend::Unknown)) {
         m_hardwareTier = GlassRenderTier::SolidFallback;
     }
     if (!m_hasManualTier && m_hardwareTier != GlassRenderTier::Full && m_hwProfile.glass_tier == GIRI_GLASS_TIER_SOLID_FALLBACK) {
@@ -314,6 +320,7 @@ void GlassThemeManager::setManualCompositorOverride(bool active) {
     m_hasManualCompositor = true;
     m_manualCompositorActive = active;
     m_compositorActive = active;
+    m_compositorBackend = active ? CompositorBackend::Glx : CompositorBackend::None;
     m_hardwareTier = tokens::mapHardwareTier(m_hwProfile.glass_tier, m_compositorActive);
     recomputeEffectiveTier();
     emit themeChanged();

@@ -221,7 +221,17 @@ OsReleaseInfo UpdateClient::readOsRelease() const {
     if (!ifs.is_open()) {
         return info;
     }
+    auto toLower = [](std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        return s;
+    };
+    auto isKnownDebianCodename = [](const std::string& c) {
+        return c == "bullseye" || c == "bookworm" || c == "trixie" || c == "forky" || c == "sid";
+    };
     std::string line;
+    std::string versionCodename;
     while (std::getline(ifs, line)) {
         std::string trimmed = trimCopy(line);
         if (trimmed.empty() || trimmed[0] == '#') {
@@ -238,7 +248,26 @@ OsReleaseInfo UpdateClient::readOsRelease() const {
         else if (key == "ID") info.id = val;
         else if (key == "ID_LIKE") info.idLike = val;
         else if (key == "VERSION_ID") info.versionId = val;
-        else if (key == "DEBIAN_CODENAME" || key == "VERSION_CODENAME") info.debianCodename = val;
+        else if (key == "DEBIAN_CODENAME") info.debianCodename = toLower(val);
+        else if (key == "VERSION_CODENAME") versionCodename = toLower(val);
+    }
+    if (info.debianCodename.empty() && isKnownDebianCodename(versionCodename)) {
+        info.debianCodename = versionCodename;
+    }
+    if (info.debianCodename.empty()) {
+        std::ifstream dvIfs(prefixedPath("/etc/debian_version"));
+        std::string dv;
+        if (dvIfs.is_open() && std::getline(dvIfs, dv)) {
+            dv = toLower(trimCopy(dv));
+            if (dv.rfind("11", 0) == 0 && (dv.size() == 2 || dv[2] == '.')) info.debianCodename = "bullseye";
+            else if (dv.rfind("12", 0) == 0 && (dv.size() == 2 || dv[2] == '.')) info.debianCodename = "bookworm";
+            else if (dv.rfind("13", 0) == 0 && (dv.size() == 2 || dv[2] == '.')) info.debianCodename = "trixie";
+            else if (dv.rfind("14", 0) == 0 && (dv.size() == 2 || dv[2] == '.')) info.debianCodename = "forky";
+            else if (isKnownDebianCodename(dv)) info.debianCodename = dv;
+        }
+    }
+    if (info.debianCodename.empty()) {
+        info.debianCodename = versionCodename;
     }
     return info;
 }
@@ -287,8 +316,21 @@ AptSourcesAudit UpdateClient::inspectAptSources() const {
                 continue;
             }
             audit.sources.push_back({file, lineNo, trimmed});
+            if (toLowerContains(trimmed, "trusted=yes") ||
+                toLowerContains(trimmed, "allow-insecure") ||
+                toLowerContains(trimmed, "check-valid-until=false") ||
+                toLowerContains(trimmed, "allow-unauthenticated")) {
+                audit.summary += " WARNING: Insecure APT option detected in " + file + ":" + std::to_string(lineNo) + ".";
+            }
+            if (toLowerContains(trimmed, "http://")) {
+                audit.summary += " NOTE: Plain HTTP mirror in " + file + ":" + std::to_string(lineNo) + " (GPG signatures still required).";
+            }
             for (const char* mirror : kOfficialMirrors) {
-                if (trimmed.find(mirror) != std::string::npos) {
+                const std::string mStr = std::string(mirror);
+                if (trimmed.find("https://" + mStr + "/") != std::string::npos ||
+                    trimmed.find("https://" + mStr + " ") != std::string::npos ||
+                    trimmed.find("http://" + mStr + "/") != std::string::npos ||
+                    trimmed.find("http://" + mStr + " ") != std::string::npos) {
                     audit.officialDebianActive = true;
                 }
             }
@@ -298,12 +340,13 @@ AptSourcesAudit UpdateClient::inspectAptSources() const {
         }
     }
 
-    audit.summary = audit.officialDebianActive
+    std::string prefix = audit.officialDebianActive
         ? "Official Debian 12 Bookworm repositories active."
         : "No official Debian mirrors detected.";
-    audit.summary += audit.customGiriActive
+    prefix += audit.customGiriActive
         ? " Custom Giri OS repository mirror is active."
         : " Custom Giri OS repository mirror is not active (using upstream Debian).";
+    audit.summary = prefix + audit.summary;
     return audit;
 }
 
@@ -528,12 +571,22 @@ bool UpdateClient::areAptArgsSafe(const std::vector<std::string>& args) {
         "allow-unauthenticated",
         "allowinsecurerepositories",
         "allow-insecure-repositories",
+        "allowdowngradetoinsecurerepositories",
         "allow-downgrades",
+        "allow-releaseinfo-change",
+        "force-yes",
+        "verify-peer=false",
+        "check-date=false",
+        "check-valid-until=false",
+        "dir::etc::trusted",
+        "pre-invoke",
+        "post-invoke",
         "trusted=yes",
-        "check-valid-until=false"
+        "--config-file"
     };
     for (const auto& arg : args) {
-        if (arg.find('`') != std::string::npos ||
+        if (arg == "-o" || arg == "-c" ||
+            arg.find('`') != std::string::npos ||
             arg.find("$(") != std::string::npos ||
             arg.find(';') != std::string::npos ||
             arg.find('&') != std::string::npos ||
@@ -566,6 +619,11 @@ int UpdateClient::countUpgradableLines(const std::string& aptSimulateStdout) {
 UpdateHistory UpdateClient::loadHistory() const {
     UpdateHistory hist;
     if (m_historyPath.empty()) {
+        return hist;
+    }
+    std::error_code ec;
+    const auto st = fs::symlink_status(m_historyPath, ec);
+    if (ec || fs::is_symlink(st) || !fs::is_regular_file(st)) {
         return hist;
     }
     std::ifstream ifs(m_historyPath);

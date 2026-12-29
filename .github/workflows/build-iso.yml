@@ -21,6 +21,9 @@ concurrency:
   group: build-giri-os-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   build-native-debian12:
     name: Build Native C17/C++20 Binaries (Debian 12 Bookworm ABI)
@@ -37,7 +40,7 @@ jobs:
             libsystemd-dev libpulse-dev libx11-dev libxrandr-dev libxcb1-dev \
             libvulkan-dev libgl1-mesa-dri liblightdm-gobject-dev libglib2.0-dev
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build & Stage Native Artifacts (Release, Debian 12 ABI)
         run: |
           cmake -S . -B build-iso-native -G Ninja \
@@ -51,7 +54,7 @@ jobs:
           ctest --test-dir build-iso-native --output-on-failure
           DESTDIR="$PWD/build-native-stage" cmake --install build-iso-native
       - name: Upload Debian 12 Native Stage Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: giri-native-deb12-stage
           path: build-native-stage/
@@ -65,7 +68,7 @@ jobs:
 
     steps:
       - name: Checkout Giri OS Source Tree
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -135,7 +138,7 @@ jobs:
           xvfb-run -a python3 tests/test_giri_suite.py
 
       - name: Download Debian 12 Native Stage Artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: giri-native-deb12-stage
           path: build-native-stage
@@ -147,7 +150,7 @@ jobs:
           chmod +x scripts/*.sh scripts/*.py build/live-build/auto/* build/live-build/config/hooks/live/* 2>/dev/null || true
           chmod +x build-native-stage/usr/bin/* 2>/dev/null || true
           set -o pipefail
-          sudo -E env GIRI_NATIVE_STAGE_DIR="$PWD/build-native-stage" bash ./scripts/build-iso.sh 2>&1 | tee releases/build.log
+          sudo env GIRI_NATIVE_STAGE_DIR="$PWD/build-native-stage" bash ./scripts/build-iso.sh 2>&1 | tee releases/build.log
 
       - name: Validate ISO Filesystem & Bootloader
         run: |
@@ -463,7 +466,7 @@ jobs:
           | **El Torito Bootloader** | Hybrid BIOS (ISOLINUX) + UEFI (GRUB-EFI) | **${ISO_EXISTS}** |
           | **SquashFS Root Filesystem** | \`/live/filesystem.squashfs\` verified inside ISO | **${ISO_EXISTS}** |
           | **Automated QEMU Boot Test** | Headless virtual firmware execution | **${BOOT_TEST_STATUS}** |
-          | **Unit & Integration Tests** | All Automated test suite checks | **PASS** |
+          | **Unit & Integration Tests** | All Automated test suite checks | See job status |
 
           ---
 
@@ -493,7 +496,7 @@ jobs:
 
       - name: Upload Giri OS Boot Smoke Test Evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Giri-OS-Boot-Evidence
           path: |
@@ -507,7 +510,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload Giri OS 0.1 Genesis Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Giri-OS-0.1-Genesis-AMD64
           path: |

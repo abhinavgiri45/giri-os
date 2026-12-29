@@ -74,11 +74,44 @@ typedef struct giri_sys_network {
     bool available;
     bool connected;
     bool connecting;
+    bool wifi_enabled;
+    bool wifi_hw_enabled;
+    bool airplane_mode;
     giri_sys_net_type_t type;
     char ssid[128];
     char ip_addr[64];
     int32_t signal_pct; /* -1 when unavailable */
 } giri_sys_network_t;
+
+typedef struct giri_sys_net_device {
+    giri_sys_net_type_t type;
+    bool connected;
+    bool available;
+    char iface[64];
+    char device_path[256];
+    char active_conn_path[256];
+    char active_name[128];
+    char ip_addr[64];
+} giri_sys_net_device_t;
+
+typedef struct giri_sys_wifi_ap {
+    char ssid[128];
+    char ap_path[256];
+    char device_path[256];
+    int32_t signal_pct;
+    bool secured;
+    bool active;
+    bool saved;
+    char saved_conn_path[256];
+} giri_sys_wifi_ap_t;
+
+typedef struct giri_sys_saved_conn {
+    char name[128];
+    char uuid[64];
+    char type[64];
+    char conn_path[256];
+    bool active;
+} giri_sys_saved_conn_t;
 
 typedef struct giri_sys_bluetooth {
     bool available;
@@ -157,6 +190,48 @@ GIRI_SYS_API giri_sys_status_t giri_sys_query_backlight(
 /* Query NetworkManager state via sd-bus + getifaddrs(). Never fabricates connectivity. */
 GIRI_SYS_API giri_sys_status_t giri_sys_query_network(giri_sys_network_t *out);
 
+/* Real NetworkManager read/write control APIs via sd-bus (zero password logging or argv exposure). */
+GIRI_SYS_API giri_sys_status_t giri_sys_set_wifi_enabled(bool enabled, char *err_buf, size_t err_sz);
+GIRI_SYS_API giri_sys_status_t giri_sys_set_airplane_mode(bool enabled, char *err_buf, size_t err_sz);
+GIRI_SYS_API giri_sys_status_t giri_sys_wifi_scan(char *err_buf, size_t err_sz);
+GIRI_SYS_API giri_sys_status_t giri_sys_list_net_devices(
+    giri_sys_net_device_t *out_devs,
+    size_t max_devs,
+    size_t *out_count
+);
+GIRI_SYS_API giri_sys_status_t giri_sys_list_wifi_aps(
+    giri_sys_wifi_ap_t *out_aps,
+    size_t max_aps,
+    size_t *out_count
+);
+GIRI_SYS_API giri_sys_status_t giri_sys_wifi_connect(
+    const char *ssid,
+    const char *psk_or_null,
+    char *err_buf,
+    size_t err_sz
+);
+GIRI_SYS_API giri_sys_status_t giri_sys_net_disconnect(
+    const char *device_or_conn_path,
+    char *err_buf,
+    size_t err_sz
+);
+GIRI_SYS_API giri_sys_status_t giri_sys_net_activate_connection(
+    const char *conn_path,
+    const char *device_path,
+    char *err_buf,
+    size_t err_sz
+);
+GIRI_SYS_API giri_sys_status_t giri_sys_list_saved_connections(
+    giri_sys_saved_conn_t *out_conns,
+    size_t max_conns,
+    size_t *out_count
+);
+GIRI_SYS_API giri_sys_status_t giri_sys_delete_connection(
+    const char *conn_path,
+    char *err_buf,
+    size_t err_sz
+);
+
 /* Query BlueZ adapters and connected devices via sd-bus ObjectManager. */
 GIRI_SYS_API giri_sys_status_t giri_sys_query_bluetooth(giri_sys_bluetooth_t *out);
 
@@ -222,7 +297,71 @@ GIRI_SYS_API giri_sys_status_t giri_sys_list_windows(
 
 GIRI_SYS_API giri_sys_status_t giri_sys_activate_window(uint64_t wid);
 GIRI_SYS_API giri_sys_status_t giri_sys_minimize_window(uint64_t wid);
+GIRI_SYS_API giri_sys_status_t giri_sys_toggle_maximize_window(uint64_t wid);
+GIRI_SYS_API giri_sys_status_t giri_sys_move_window_to_desktop(uint64_t wid, uint32_t desktop);
+GIRI_SYS_API giri_sys_status_t giri_sys_get_desktop_count(uint32_t *out_count);
 GIRI_SYS_API giri_sys_status_t giri_sys_close_window(uint64_t wid);
+
+/* Accessibility XKB controls (Sticky/Slow/Bounce/Mouse Keys, visual bell). */
+typedef struct giri_sys_a11y_xkb {
+    bool available;
+    bool sticky_keys;
+    bool slow_keys;
+    bool bounce_keys;
+    bool mouse_keys;
+    bool visual_bell;
+} giri_sys_a11y_xkb_t;
+
+GIRI_SYS_API giri_sys_status_t giri_sys_query_a11y_xkb(giri_sys_a11y_xkb_t *out);
+GIRI_SYS_API giri_sys_status_t giri_sys_apply_a11y_xkb(const giri_sys_a11y_xkb_t *cfg);
+
+/* Audio sink/source enumeration & default switching via libpulse/PipeWire. */
+typedef struct giri_sys_audio_dev {
+    char name[128];
+    char description[192];
+    bool is_default;
+    bool muted;
+    int volume_pct;
+} giri_sys_audio_dev_t;
+
+GIRI_SYS_API giri_sys_status_t giri_sys_list_audio_sinks(
+    giri_sys_audio_dev_t *out_devs, size_t max_devs, size_t *out_count);
+GIRI_SYS_API giri_sys_status_t giri_sys_list_audio_sources(
+    giri_sys_audio_dev_t *out_devs, size_t max_devs, size_t *out_count);
+GIRI_SYS_API giri_sys_status_t giri_sys_set_default_sink(const char *sink_name);
+GIRI_SYS_API giri_sys_status_t giri_sys_set_default_source(const char *source_name);
+GIRI_SYS_API giri_sys_status_t giri_sys_set_mic_volume(uint32_t level_pct);
+
+/* Best-effort own-UID /proc/<pid>/fd privacy activity check (never opens /dev nodes). */
+typedef struct giri_sys_privacy_activity {
+    bool mic_in_use;
+    bool cam_in_use;
+    bool recording_active;
+    char mic_proc[64];
+    char cam_proc[64];
+} giri_sys_privacy_activity_t;
+
+GIRI_SYS_API giri_sys_status_t giri_sys_query_privacy_activity(giri_sys_privacy_activity_t *out);
+
+/* BlueZ device enumeration & management via sd-bus. */
+typedef struct giri_sys_bt_device {
+    char obj_path[256];
+    char address[32];
+    char name[128];
+    bool paired;
+    bool trusted;
+    bool connected;
+} giri_sys_bt_device_t;
+
+GIRI_SYS_API giri_sys_status_t giri_sys_list_bt_devices(
+    giri_sys_bt_device_t *out_devs, size_t max_devs, size_t *out_count);
+GIRI_SYS_API giri_sys_status_t giri_sys_set_bt_powered(bool powered, char *err_buf, size_t err_sz);
+GIRI_SYS_API giri_sys_status_t giri_sys_bt_start_scan(bool enable, char *err_buf, size_t err_sz);
+GIRI_SYS_API giri_sys_status_t giri_sys_bt_device_action(
+    const char *obj_path, const char *action, char *err_buf, size_t err_sz);
+
+/* systemd-logind power action ("suspend" | "reboot" | "poweroff" | "hibernate"). */
+GIRI_SYS_API giri_sys_status_t giri_sys_power_action(const char *action, char *err_buf, size_t err_sz);
 
 #ifdef __cplusplus
 }

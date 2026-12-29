@@ -26,6 +26,9 @@ on:
       - '.github/workflows/native-build-test.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-and-unit-test:
     name: Debian 12 C17/C++20 Build & CTest
@@ -45,7 +48,7 @@ jobs:
             liblightdm-gobject-dev libglib2.0-dev
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Configure, Build & Install Release + Debug Matrix (-Wall -Wextra -Werror)
         run: |
@@ -180,7 +183,7 @@ jobs:
             python3-tk python3-psutil python3-pil python3-pil.imagetk xdotool wmctrl i3lock xss-lock
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Build Native Targets
         run: |
@@ -1741,7 +1744,7 @@ jobs:
 
       - name: Upload CI Verification Evidence Artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: giri-os-phase2-bookworm-evidence
           path: artifacts/ci-screenshots/

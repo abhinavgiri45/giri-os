@@ -1,3 +1,4 @@
+#include "giriglass/GiriBranding.hpp"
 #include "girishell/NightLightModel.hpp"
 
 #include <QApplication>
@@ -69,6 +70,7 @@ public:
         , m_cfgPath(configPath()) {
         (void)NightLightModel::loadConfig(m_cfgPath, m_cfg);
         setWindowTitle(QStringLiteral("Giri Night Light"));
+        setWindowIcon(giri::glass::GiriBranding::brandIcon());
         resize(380, 290);
         setStyleSheet(QStringLiteral(
             "QWidget#Root { background: #080C1A; color: #E2EEFF; }"

@@ -13,7 +13,8 @@ enum class OverlayState {
     Launcher = 1,
     QuickSettings = 2,
     Session = 3,
-    Notifications = 4
+    Notifications = 4,
+    Network = 5
 };
 
 class OverlayCoordinator {

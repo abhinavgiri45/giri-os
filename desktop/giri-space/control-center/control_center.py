@@ -1164,7 +1164,7 @@ class GiriControlCenter(tk.Toplevel):
         tk.Label(card, text="Telemetry & Tracking: PERMANENTLY INACTIVE", font=("Segoe UI", 11, "bold"), fg="#00d2ff", bg="#0f172a").pack(anchor="w")
         tk.Label(card, text="Giri OS does not track keystrokes, personal data, or network activity. Zero analytics beacons.", font=("Segoe UI", 9), fg="#a0aec0", bg="#0f172a").pack(anchor="w", pady=(2, 10))
 
-        tk.Label(card, text="Firewall Status (UFW): Active (Default Incoming: Deny, Outgoing: Allow)", font=("Segoe UI", 10, "bold"), fg="#ffffff", bg="#0f172a").pack(anchor="w")
+        tk.Label(card, text="Firewall Status (UFW): Check live status in native Giri Settings (legacy view does not query UFW)", font=("Segoe UI", 10, "bold"), fg="#ffffff", bg="#0f172a").pack(anchor="w")
         tk.Label(card, text="Cryptographic Package Verification: Debian Archive GPG Keyrings Enforced", font=("Segoe UI", 10, "bold"), fg="#ffffff", bg="#0f172a").pack(anchor="w", pady=2)
         tk.Label(card, text="PAM Privilege Sanitization: Enabled", font=("Segoe UI", 10, "bold"), fg="#ffffff", bg="#0f172a").pack(anchor="w", pady=2)
 

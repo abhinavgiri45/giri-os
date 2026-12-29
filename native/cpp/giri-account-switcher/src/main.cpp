@@ -10,6 +10,7 @@
 
 #include <QApplication>
 #include <QDateTime>
+#include <QFile>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -18,6 +19,7 @@
 #include <QScreen>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -47,9 +49,17 @@ public:
         giri::shell::ConfigStore store;
         store.load(m_cfg, unusedDock);
 
+        const bool light = (m_cfg.appearance().themeMode == giri::shell::ThemeMode::Light);
+        const QString bgHex = light ? QStringLiteral("#EEF3FB") : QStringLiteral("#050811");
+        const QString fgHex = light ? QStringLiteral("#0F172A") : QStringLiteral("#f1f5f9");
+        const QString subHex = light ? QStringLiteral("#475569") : QStringLiteral("#94a3b8");
+        const QString panelBg = light ? QStringLiteral("#FFFFFF") : QStringLiteral("#0a1122");
+        const QString panelBd = light ? QStringLiteral("#CBD5E1") : QStringLiteral("#22365c");
+        const QString btnBg = light ? QStringLiteral("#E2E8F0") : QStringLiteral("#101a30");
+        const QString priBg = light ? QStringLiteral("#DBEAFE") : QStringLiteral("#1a3363");
         setWindowTitle(QStringLiteral("Giri Space — Account Switcher"));
         setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
-        setStyleSheet(QStringLiteral("background: #050811; color: #f1f5f9;"));
+        setStyleSheet(QStringLiteral("background: %1; color: %2;").arg(bgHex, fgHex));
 
         if (const QScreen* scr = QGuiApplication::primaryScreen()) {
             setGeometry(scr->geometry());
@@ -93,22 +103,22 @@ public:
         coverLay->addWidget(m_clockLabel);
 
         m_dateLabel = new QLabel(QDateTime::currentDateTime().toString(QStringLiteral("dddd, MMMM d")), m_coverPanel);
-        m_dateLabel->setStyleSheet(QStringLiteral("font-size: 18px; color: #94a3b8;"));
+        m_dateLabel->setStyleSheet(QStringLiteral("font-size: 18px; color: %1;").arg(subHex));
         m_dateLabel->setAlignment(Qt::AlignCenter);
         coverLay->addWidget(m_dateLabel);
 
         auto* btnEnter = new QPushButton(QStringLiteral("Unlock or Switch Account"), m_coverPanel);
         btnEnter->setStyleSheet(QStringLiteral(
-            "QPushButton { background: #1a3363; border: 1px solid %1; border-radius: 14px; padding: 10px 24px; font-weight: 700; }"
-            "QPushButton:hover { background: #22427d; }"
-        ).arg(QString::fromStdString(m_cfg.appearance().accentHex)));
+            "QPushButton { background: %2; border: 1px solid %1; border-radius: 14px; padding: 10px 24px; font-weight: 700; color: %3; }"
+            "QPushButton:hover { border-width: 2px; }"
+        ).arg(QString::fromStdString(m_cfg.appearance().accentHex), priBg, fgHex));
         connect(btnEnter, &QPushButton::clicked, this, [this]() { showAccounts(); });
         coverLay->addWidget(btnEnter, 0, Qt::AlignCenter);
         root->addWidget(m_coverPanel);
 
         // Accounts view
         m_accountsPanel = new QWidget(this);
-        m_accountsPanel->setStyleSheet(QStringLiteral("background: #0a1122; border: 1px solid #22365c; border-radius: 20px;"));
+        m_accountsPanel->setStyleSheet(QStringLiteral("background: %1; border: 1px solid %2; border-radius: 20px;").arg(panelBg, panelBd));
         auto* acctLay = new QVBoxLayout(m_accountsPanel);
         acctLay->setContentsMargins(28, 24, 28, 24);
 
@@ -117,27 +127,27 @@ public:
         acctLay->addWidget(hdr);
 
         auto* sub = new QLabel(QStringLiteral("Switching locks your current session first. Authentication is enforced by PAM / LightDM."), m_accountsPanel);
-        sub->setStyleSheet(QStringLiteral("border: none; color: #94a3b8; font-size: 12px;"));
+        sub->setStyleSheet(QStringLiteral("border: none; color: %1; font-size: 12px;").arg(subHex));
         acctLay->addWidget(sub);
 
         m_cardsRow = new QHBoxLayout();
         acctLay->addLayout(m_cardsRow);
 
         m_statusLabel = new QLabel(m_accountsPanel);
-        m_statusLabel->setStyleSheet(QStringLiteral("border: none; color: #94a3b8;"));
+        m_statusLabel->setStyleSheet(QStringLiteral("border: none; color: %1;").arg(subHex));
         acctLay->addWidget(m_statusLabel);
 
         auto* btnRow = new QHBoxLayout();
         auto* btnBack = new QPushButton(QStringLiteral("Back"), m_accountsPanel);
-        btnBack->setStyleSheet(QStringLiteral("background: #101a30; border: 1px solid #1e2f52; border-radius: 10px; padding: 8px 18px;"));
+        btnBack->setStyleSheet(QStringLiteral("background: %1; border: 1px solid %2; border-radius: 10px; padding: 8px 18px; color: %3;").arg(btnBg, panelBd, fgHex));
         connect(btnBack, &QPushButton::clicked, this, [this]() { showCover(); });
         btnRow->addWidget(btnBack);
         btnRow->addStretch(1);
 
         m_primaryBtn = new QPushButton(QStringLiteral("Lock && Authenticate (PAM)"), m_accountsPanel);
         m_primaryBtn->setStyleSheet(QStringLiteral(
-            "background: #1a3363; border: 1px solid %1; border-radius: 10px; padding: 8px 20px; font-weight: 700;"
-        ).arg(QString::fromStdString(m_cfg.appearance().accentHex)));
+            "background: %2; border: 1px solid %1; border-radius: 10px; padding: 8px 20px; font-weight: 700; color: %3;"
+        ).arg(QString::fromStdString(m_cfg.appearance().accentHex), priBg, fgHex));
         connect(m_primaryBtn, &QPushButton::clicked, this, [this]() { activateSelected(); });
         btnRow->addWidget(m_primaryBtn);
         acctLay->addLayout(btnRow);
@@ -239,10 +249,14 @@ private:
             card->setAccessibleName(QStringLiteral("%1, %2").arg(shownName, role));
             card->setMinimumSize(172, 128);
             // Rounded-square card styling — zero circular badges
+            const bool light = (m_cfg.appearance().themeMode == giri::shell::ThemeMode::Light);
+            const QString selBg = light ? QStringLiteral("#DBEAFE") : QStringLiteral("#19305c");
+            const QString idleBg = light ? QStringLiteral("#F1F5F9") : QStringLiteral("#101a30");
+            const QString idleBd = light ? QStringLiteral("#CBD5E1") : QStringLiteral("#1e2f52");
             card->setStyleSheet(QStringLiteral(
                 "QPushButton { background: %1; border: 1px solid %2; border-radius: 14px; padding: 12px; font-weight: 600; text-align: left; }"
-            ).arg(sel ? QStringLiteral("#19305c") : QStringLiteral("#101a30"),
-                  sel ? QString::fromStdString(m_cfg.appearance().accentHex) : QStringLiteral("#1e2f52")));
+            ).arg(sel ? selBg : idleBg,
+                  sel ? QString::fromStdString(m_cfg.appearance().accentHex) : idleBd));
             connect(card, &QPushButton::clicked, this, [this, i]() {
                 m_selectedIdx = i;
                 renderCards();
@@ -279,9 +293,23 @@ private:
             return;
         }
         // Fail-closed lock-first boundary: never switch away without securing the current session.
-        const QString lockBin = QStandardPaths::findExecutable(QStringLiteral("giri-lock"));
+        const QString lockBin = QFile::exists(QStringLiteral("/usr/bin/giri-lock"))
+            ? QStringLiteral("/usr/bin/giri-lock")
+            : QStandardPaths::findExecutable(QStringLiteral("giri-lock"));
         if (lockBin.isEmpty()) {
             m_statusLabel->setText(QStringLiteral("Session switch blocked: giri-lock is unavailable."));
+            return;
+        }
+        const QString loginctl = QFile::exists(QStringLiteral("/usr/bin/loginctl"))
+            ? QStringLiteral("/usr/bin/loginctl")
+            : QStandardPaths::findExecutable(QStringLiteral("loginctl"));
+        if (loginctl.isEmpty()) {
+            m_statusLabel->setText(QStringLiteral("Session switch blocked: loginctl is unavailable."));
+            return;
+        }
+        const int lockSessionRc = QProcess::execute(loginctl, {QStringLiteral("lock-session")});
+        if (lockSessionRc != 0) {
+            m_statusLabel->setText(QStringLiteral("Session switch blocked: loginctl lock-session failed (rc=%1).").arg(lockSessionRc));
             return;
         }
         const QStringList lockArgs = (plan.action == GIRI_SWITCH_DM_TOOL_USER)
@@ -293,31 +321,17 @@ private:
             m_statusLabel->setText(QStringLiteral("Session switch blocked: failed to start giri-lock."));
             return;
         }
+        // Brief handoff delay so X11 grab / light-locker initiates before VT switch.
+        QThread::msleep(350);
         if (plan.action == GIRI_SWITCH_ACTIVATE_SESSION && plan.target_session_id[0] != '\0') {
-            const QString loginctl = QStandardPaths::findExecutable(QStringLiteral("loginctl"));
-            if (!loginctl.isEmpty()) {
-                const int lockRc = QProcess::execute(loginctl, {QStringLiteral("lock-session")});
-                if (lockRc != 0) {
-                    m_statusLabel->setText(QStringLiteral("Session switch blocked: loginctl lock-session failed (rc=%1).").arg(lockRc));
-                    return;
-                }
-                QProcess::startDetached(loginctl, {QStringLiteral("activate"), QString::fromUtf8(plan.target_session_id)});
-                close();
-                return;
-            }
-            m_statusLabel->setText(QStringLiteral("loginctl unavailable; current session lock engaged."));
+            QProcess::startDetached(loginctl, {QStringLiteral("activate"), QString::fromUtf8(plan.target_session_id)});
+            close();
             return;
         }
         if (plan.action == GIRI_SWITCH_DM_TOOL_USER) {
-            const QString loginctl = QStandardPaths::findExecutable(QStringLiteral("loginctl"));
-            if (!loginctl.isEmpty()) {
-                const int lockRc = QProcess::execute(loginctl, {QStringLiteral("lock-session")});
-                if (lockRc != 0) {
-                    m_statusLabel->setText(QStringLiteral("Session switch blocked: loginctl lock-session failed (rc=%1).").arg(lockRc));
-                    return;
-                }
-            }
-            const QString dmTool = QStandardPaths::findExecutable(QStringLiteral("dm-tool"));
+            const QString dmTool = QFile::exists(QStringLiteral("/usr/bin/dm-tool"))
+                ? QStringLiteral("/usr/bin/dm-tool")
+                : QStandardPaths::findExecutable(QStringLiteral("dm-tool"));
             if (!dmTool.isEmpty()) {
                 QProcess::startDetached(dmTool, {QStringLiteral("switch-to-user"), QString::fromUtf8(plan.target_username)});
             } else {

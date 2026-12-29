@@ -6,7 +6,9 @@
 #include <unistd.h>
 #include <vector>
 
+#include "girishell/AccessibilityConfig.hpp"
 #include "girishell/AppDiscovery.hpp"
+#include "girishell/UpdateClient.hpp"
 #include "girishell/ConfigStore.hpp"
 #include "girishell/DockModel.hpp"
 #include "girishell/LockLayout.hpp"
@@ -250,5 +252,82 @@ TEST(GiriShellCoreTest, ConfigStoreRoundTripAtomicAndCorruptRecovery) {
     EXPECT_TRUE(store.load(recCfg, recDock));
     EXPECT_TRUE(PersonalizationConfig::isValidHexColor(recCfg.appearance().accentHex));
 
+    std::filesystem::remove_all(tmp, ec);
+}
+
+TEST(GiriShellCoreTest, DockReorderAndMovePersist) {
+    DockModel dock;
+    const auto orig = dock.pins();
+    ASSERT_GE(orig.size(), 3u);
+    const std::string first = orig[0].appId;
+    const std::string second = orig[1].appId;
+    EXPECT_FALSE(dock.movePinBy(first, -1));
+    EXPECT_TRUE(dock.movePinBy(first, 1));
+    EXPECT_EQ(dock.pins()[0].appId, second);
+    EXPECT_EQ(dock.pins()[1].appId, first);
+    EXPECT_TRUE(dock.reorderPin(first, orig[2].appId));
+    EXPECT_EQ(dock.pins()[2].appId, first);
+}
+
+TEST(GiriShellCoreTest, AccessibilityConfigPersistenceAndSttConsentGate) {
+    const auto tmp = std::filesystem::temp_directory_path() / "giri_test_a11y_cfg";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp, ec);
+    std::filesystem::create_directories(tmp, ec);
+    const std::string path = AccessibilityConfig::defaultPath(tmp.string());
+
+    AccessibilitySettings s;
+    s.screenReaderEnabled = true;
+    s.oskEnabled = true;
+    s.oskLayout = "fr";
+    s.ttsEnabled = true;
+    s.ttsRate = 25;
+    s.ttsVoice = "en;rm -rf /";
+    s.sttConsentGranted = false;
+    s.sttEnabled = true; // Must be forced false without explicit consent
+    s.highContrast = true;
+    s.textScalePct = 140;
+    s.cursorSize = 48;
+    s.magnifierEnabled = true;
+    s.magnifierZoomPct = 250;
+    s.stickyKeys = true;
+    s.visualBell = true;
+    s.captionsEnabled = true;
+    s.captionFontSize = 22;
+
+    ASSERT_TRUE(AccessibilityConfig::save(path, s));
+    AccessibilitySettings loaded;
+    ASSERT_TRUE(AccessibilityConfig::load(path, loaded));
+    EXPECT_TRUE(loaded.screenReaderEnabled);
+    EXPECT_TRUE(loaded.oskEnabled);
+    EXPECT_EQ(loaded.oskLayout, "fr");
+    EXPECT_EQ(loaded.ttsRate, 25);
+    EXPECT_EQ(loaded.ttsVoice.find(';'), std::string::npos);
+    EXPECT_FALSE(loaded.sttEnabled);
+    EXPECT_TRUE(loaded.highContrast);
+    EXPECT_EQ(loaded.textScalePct, 140);
+    EXPECT_EQ(loaded.cursorSize, 48);
+    EXPECT_EQ(loaded.magnifierZoomPct, 250);
+    EXPECT_TRUE(loaded.stickyKeys);
+    EXPECT_TRUE(loaded.visualBell);
+    EXPECT_TRUE(loaded.captionsEnabled);
+    EXPECT_EQ(loaded.captionFontSize, 22);
+
+    std::filesystem::remove_all(tmp, ec);
+}
+
+TEST(GiriShellCoreTest, UpdateClientFlagsInsecureAptOptions) {
+    const auto tmp = std::filesystem::temp_directory_path() / "giri_test_apt_audit";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp, ec);
+    std::filesystem::create_directories(tmp / "etc/apt", ec);
+    {
+        std::ofstream ofs(tmp / "etc/apt/sources.list");
+        ofs << "deb [trusted=yes] http://deb.debian.org/debian bookworm main\n";
+    }
+    girishell::UpdateClient uc(tmp.string());
+    const auto audit = uc.inspectAptSources();
+    EXPECT_NE(audit.summary.find("WARNING: Insecure APT option"), std::string::npos);
+    EXPECT_NE(audit.summary.find("NOTE: Plain HTTP mirror"), std::string::npos);
     std::filesystem::remove_all(tmp, ec);
 }

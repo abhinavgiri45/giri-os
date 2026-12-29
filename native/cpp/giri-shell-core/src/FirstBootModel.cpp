@@ -215,6 +215,7 @@ const char* FirstBootModel::stepTitle(std::size_t index) {
         "User Setup",
         "Appearance",
         "Desktop Profile",
+        "Accessibility",
         "Privacy",
         "Summary"
     };
@@ -330,6 +331,9 @@ std::string FirstBootModel::toJson(const FirstBootConfig& cfg) {
         << "  \"desktop_profile\": \"" << jsonEscape(cfg.desktopProfile) << "\",\n"
         << "  \"wallpaper_choice\": \"" << jsonEscape(cfg.wallpaperChoice) << "\",\n"
         << "  \"reduced_motion\": " << (cfg.reducedMotion ? "true" : "false") << ",\n"
+        << "  \"a11y_high_contrast\": " << (cfg.a11yHighContrast ? "true" : "false") << ",\n"
+        << "  \"a11y_screen_reader\": " << (cfg.a11yScreenReader ? "true" : "false") << ",\n"
+        << "  \"a11y_osk\": " << (cfg.a11yOsk ? "true" : "false") << ",\n"
         << "  \"last_completed_step\": " << cfg.lastCompletedStep << "\n"
         << "}\n";
     return oss.str();
@@ -358,6 +362,9 @@ bool FirstBootModel::loadFromFile(const std::string& path, FirstBootConfig& outC
     (void)extractJsonString(raw, "desktop_profile", parsed.desktopProfile);
     (void)extractJsonString(raw, "wallpaper_choice", parsed.wallpaperChoice);
     (void)extractJsonBool(raw, "reduced_motion", parsed.reducedMotion);
+    (void)extractJsonBool(raw, "a11y_high_contrast", parsed.a11yHighContrast);
+    (void)extractJsonBool(raw, "a11y_screen_reader", parsed.a11yScreenReader);
+    (void)extractJsonBool(raw, "a11y_osk", parsed.a11yOsk);
     (void)extractJsonInt(raw, "last_completed_step", parsed.lastCompletedStep);
     if (!validate(parsed).ok) {
         return false;
