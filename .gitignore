@@ -1,21 +1,56 @@
-# Python bytecode & cache
+# Python bytecode and caches
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
-# Build artifacts & ISOs
+# Build artifacts and generated images
 build/live-build/.build/
 build/live-build/chroot/
 build/live-build/binary/
+build-native/
+build-san/
+build-ci/
+build-r2/
+dist/
+out/
 releases/*.iso
 *.iso
 *.squashfs
 
-# Environment & temporary files
+# Local environments, secrets, keys, and VM artifacts (never commit)
 .env
+.env.*
 venv/
+.venv/
 ENV/
+*.pem
+*.key
+*.p12
+*.pfx
+*.gpg
+id_rsa
+id_ed25519
+vmkey*
+*.vdi
+*.vmdk
+*.vbox
+*.vbox-prev
+*.qcow2
+*.vhd
+*.vhdx
+secrets/
+private/
+credentials/
+
+# Local/editor/OS files
 .DS_Store
 Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
