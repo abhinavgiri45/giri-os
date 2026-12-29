@@ -33,6 +33,7 @@ jobs:
   build-and-unit-test:
     name: Debian 12 C17/C++20 Build & CTest
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     container:
       image: debian:bookworm
 
@@ -171,6 +172,7 @@ jobs:
   x11-compositor-visual-verification:
     name: Debian 12 Xvfb + Openbox + Picom Verification
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     container:
       image: debian:bookworm
 
@@ -917,31 +919,33 @@ jobs:
           # Fail-closed wrapper checks (does NOT replace live PAM authentication validation)
           LOCK_TEST_HOME="$TMP_CI_DIR/lock-test-home"
           mkdir -p "$LOCK_TEST_HOME"
+          chmod 0700 "$LOCK_TEST_HOME"
+          # GIRI-SEC-001: giri-lock must never honor user-controlled GIRI_LOCKER_BIN overrides.
+          ! grep -q 'GIRI_LOCKER_BIN=' desktop/giri-space/session/giri-lock
+          grep -q 'LOCKER_BIN="/usr/bin/i3lock"' desktop/giri-space/session/giri-lock
           set +e
-          HOME="$LOCK_TEST_HOME" XDG_RUNTIME_DIR="$LOCK_TEST_HOME" GIRI_LOCKER_BIN=/nonexistent/i3lock sh desktop/giri-space/session/giri-lock >/dev/null 2>&1
-          LOCK_MISSING_RC=$?
           HOME="$LOCK_TEST_HOME" XDG_RUNTIME_DIR="$LOCK_TEST_HOME" env -u DISPLAY sh desktop/giri-space/session/giri-lock >/dev/null 2>&1
           LOCK_NODISPLAY_RC=$?
+          LOCK_UID="$(id -u)"
+          ln -s "$TMP_CI_DIR/nonexistent-lock-target" "$LOCK_TEST_HOME/giri-lock-${LOCK_UID}.lock"
+          HOME="$LOCK_TEST_HOME" XDG_RUNTIME_DIR="$LOCK_TEST_HOME" sh desktop/giri-space/session/giri-lock >/dev/null 2>&1
+          LOCK_SYMLINK_RC=$?
+          rm -f "$LOCK_TEST_HOME/giri-lock-${LOCK_UID}.lock"
           set -e
-          test "$LOCK_MISSING_RC" -eq 127
           test "$LOCK_NODISPLAY_RC" -eq 2
+          test "$LOCK_SYMLINK_RC" -eq 3
           {
-            echo "GIRI_LOCK_MISSING_BINARY_RC=${LOCK_MISSING_RC}"
+            echo "GIRI_LOCK_OVERRIDE_REJECTED=true"
             echo "GIRI_LOCK_UNSET_DISPLAY_RC=${LOCK_NODISPLAY_RC}"
+            echo "GIRI_LOCK_SYMLINK_RC=${LOCK_SYMLINK_RC}"
             cat "$LOCK_TEST_HOME/.local/share/giri/logs/lock.log" 2>/dev/null || true
           } > artifacts/ci-screenshots/giri-lock-failclosed.txt
-          # Duplicate concurrent lock guard check via flock -n with harmless sleep stub
-          cat << 'EOF' > "$TMP_CI_DIR/fake_locker.sh"
-          #!/bin/sh
-          sleep 1
-          exit 0
-          EOF
-          chmod +x "$TMP_CI_DIR/fake_locker.sh"
-          HOME="$LOCK_TEST_HOME" XDG_RUNTIME_DIR="$LOCK_TEST_HOME" GIRI_LOCKER_BIN="$TMP_CI_DIR/fake_locker.sh" sh desktop/giri-space/session/giri-lock &
-          FAKE_LOCK_PID=$!
+          # Duplicate concurrent lock guard check: pre-hold the exact per-UID lock file with flock.
+          flock -x "$LOCK_TEST_HOME/giri-lock-${LOCK_UID}.lock" sleep 2 &
+          FLOCK_HOLDER_PID=$!
           sleep 0.2
-          HOME="$LOCK_TEST_HOME" XDG_RUNTIME_DIR="$LOCK_TEST_HOME" GIRI_LOCKER_BIN="$TMP_CI_DIR/fake_locker.sh" sh desktop/giri-space/session/giri-lock
-          wait "$FAKE_LOCK_PID"
+          HOME="$LOCK_TEST_HOME" XDG_RUNTIME_DIR="$LOCK_TEST_HOME" sh desktop/giri-space/session/giri-lock
+          wait "$FLOCK_HOLDER_PID" || true
           grep -q 'ignoring duplicate lock request' "$LOCK_TEST_HOME/.local/share/giri/logs/lock.log"
           if grep -q "No digits found" artifacts/ci-screenshots/dunst.log 2>/dev/null; then
             echo "ERROR: Dunst 1.9 emitted config parse warning:" >&2
