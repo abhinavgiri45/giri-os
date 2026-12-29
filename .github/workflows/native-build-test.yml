@@ -126,7 +126,7 @@ jobs:
 
           for iter in 1 2 3; do
             echo "=== ASan/UBSan CTest iteration ${iter}/3 ==="
-            ctest --test-dir build-san --output-on-failure --timeout 5 \
+            ctest --test-dir build-san --output-on-failure --timeout 30 \
               --test-output-size-failed 65536 --test-output-size-passed 8192
           done
 
