@@ -54,7 +54,8 @@ Recommends:
  speech-dispatcher,
  sane-utils,
  xdg-desktop-portal,
- xdg-desktop-portal-gtk
+ xdg-desktop-portal-gtk,
+ curl
 Description: Native C17/C++20 desktop shell and system components for Giri OS
  Provides Giri OS core native libraries (libgirihw, libgirisys,
  libgiriaccounts, libgiriglass) and native Qt6 desktop applications
