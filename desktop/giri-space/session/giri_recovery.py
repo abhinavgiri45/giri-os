@@ -30,7 +30,7 @@ def get_recent_log_lines(log_file, n=20):
 class GiriRecoveryDialog(tk.Tk):
     def __init__(self, log_path=None):
         super().__init__()
-        self.title("Giri Space — Session Recovery")
+        self.title("Giri Horizon — Session Recovery")
         self.geometry("680x480")
         self.minsize(560, 400)
         self.configure(bg="#0a0e1a")
@@ -57,7 +57,7 @@ class GiriRecoveryDialog(tk.Tk):
 
         title_lbl = tk.Label(
             header,
-            text="Giri Space — Session Recovery",
+            text="Giri Horizon — Session Recovery",
             font=("DejaVu Sans", 14, "bold"),
             fg="#00d2ff",
             bg="#121829"

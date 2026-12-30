@@ -259,7 +259,8 @@ fi
 mkdir -p "${INCLUDES_CHROOT}/etc/default/grub.d"
 cat << 'EOF' > "${INCLUDES_CHROOT}/etc/default/grub.d/90-giri-splash.cfg"
 GRUB_DISTRIBUTOR="Giri OS"
-GRUB_TIMEOUT=5
+GRUB_TIMEOUT_STYLE=hidden
+GRUB_TIMEOUT=2
 GRUB_DISABLE_RECOVERY=false
 GRUB_BACKGROUND=""
 GRUB_CMDLINE_LINUX_DEFAULT="quiet splash loglevel=3 udev.log_priority=3 vt.global_cursor_default=0"
@@ -371,7 +372,7 @@ if [ -f "${PROJECT_ROOT}/system/bin/giri-pkg-helper" ]; then
     cp -f "${PROJECT_ROOT}/system/bin/giri-pkg-helper" "${INCLUDES_CHROOT}/usr/bin/giri-pkg-helper"
     chmod 0755 "${INCLUDES_CHROOT}/usr/bin/giri-pkg-helper"
 fi
-for upd_wrap in giri-update-refresh giri-update-apply giri-migrate-helper giri-update-migrate giri-update-rollback giri-account-helper giri-welcome-cleanup; do
+for upd_wrap in giri-update-refresh giri-update-apply giri-migrate-helper giri-update-migrate giri-update-rollback giri-account-helper giri-welcome-cleanup giri-install-launch giri-installer-create-user; do
     if [ -f "${PROJECT_ROOT}/system/bin/${upd_wrap}" ]; then
         mkdir -p "${INCLUDES_CHROOT}/usr/bin"
         cp -f "${PROJECT_ROOT}/system/bin/${upd_wrap}" "${INCLUDES_CHROOT}/usr/bin/${upd_wrap}"
@@ -592,7 +593,7 @@ if [[ -z "${ISO_OUTPUT}" || ! -f "${ISO_OUTPUT}" ]]; then
 fi
 
 mkdir -p "${RELEASES_DIR}"
-ISO_FILENAME="${ISO_FILENAME:-giri-os-0.1-genesis-v6-amd64.iso}"
+ISO_FILENAME="${ISO_FILENAME:-giri-os-0.1.0-beta.1-amd64.iso}"
 TARGET_ISO="${RELEASES_DIR}/${ISO_FILENAME}"
 mv -f "${ISO_OUTPUT}" "${TARGET_ISO}"
 

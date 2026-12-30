@@ -508,7 +508,7 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertTrue(os.path.isfile(session_desktop), "giri-space-classic.desktop missing")
         with open(session_desktop, "r", encoding="utf-8") as f:
             content = f.read()
-        self.assertIn("Name=Giri Space (Classic)", content)
+        self.assertIn("Name=Giri Horizon (Classic)", content)
         self.assertIn("Exec=/usr/bin/giri-session --profile classic", content)
         self.assertIn("TryExec=/usr/bin/giri-session", content)
         self.assertIn("Icon=giri-os-icon", content)
@@ -516,7 +516,7 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertTrue(os.path.isfile(modern_desktop), "giri-space-modern.desktop missing")
         with open(modern_desktop, "r", encoding="utf-8") as f:
             mod_content = f.read()
-        self.assertIn("Name=Giri Space (Modern)", mod_content)
+        self.assertIn("Name=Giri Horizon (Modern)", mod_content)
         self.assertIn("Exec=/usr/bin/giri-session --profile modern", mod_content)
 
         # 2. Verify session entrypoint script contents and referenced files
@@ -588,7 +588,7 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertIn("/usr/lib/syslinux/modules/bios", build_content)
         self.assertIn("*efi*", build_content)
         self.assertIn("ei_class == 2", build_content)
-        self.assertIn("giri-os-0.1-genesis-v6-amd64.iso", build_content)
+        self.assertIn("giri-os-0.1.0-beta.1-amd64.iso", build_content)
 
         # 2. Test ELF architecture discrimination logic
         elf32_header = b"\x7fELF\x01\x01\x01\x00" + b"\x00" * 8
@@ -771,7 +771,7 @@ class TestGiriOSCore(unittest.TestCase):
         with open(recovery_py, "r", encoding="utf-8") as f:
             rec_content = f.read()
         self.assertIn("GiriRecoveryDialog", rec_content)
-        self.assertIn("Giri Space — Session Recovery", rec_content)
+        self.assertIn("Giri Horizon — Session Recovery", rec_content)
         self.assertIn("Open Terminal", rec_content)
         self.assertIn("Retry (Safe Graphics)", rec_content)
 
@@ -787,7 +787,7 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertTrue(os.path.isfile(openbox_menu), "Openbox menu.xml missing")
         with open(openbox_menu, "r", encoding="utf-8") as f:
             menu_content = f.read()
-        self.assertIn("Giri OS 0.1 Genesis", menu_content)
+        self.assertIn("Giri OS 0.1.0-beta.1 — Giri Horizon", menu_content)
         self.assertIn("Session Recovery &amp; Diagnostics", menu_content)
         self.assertIn("giri_recovery.py", menu_content)
 
@@ -817,6 +817,26 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertIn("! grep -qE", clean_txt)
         self.assertIn("passwd -l giri", clean_txt)
         self.assertIn("passwd -l user", clean_txt)
+
+        # Passwordless installer contract (zero password fields, locked shadow, SSH hardened, no NOPASSWD)
+        settings_path = os.path.join(ROOT_DIR, "installer", "calamares", "settings.conf")
+        with open(settings_path, "r", encoding="utf-8") as f:
+            s_txt = f.read()
+        self.assertNotIn("- users\n", s_txt)
+        self.assertIn("shellprocess@giri-user-setup", s_txt)
+        user_ui = os.path.join(ROOT_DIR, "native", "cpp", "giri-install-user-native", "src", "main.cpp")
+        with open(user_ui, "r", encoding="utf-8") as f:
+            ui_txt = f.read()
+        self.assertNotIn("QLineEdit::Password", ui_txt)
+        creator = os.path.join(ROOT_DIR, "system", "bin", "giri-installer-create-user")
+        with open(creator, "r", encoding="utf-8") as f:
+            cr_txt = f.read()
+        self.assertIn("passwd -l -- \"$USERNAME\"", cr_txt)
+        self.assertIn("passwd -l root", cr_txt)
+        self.assertIn("PasswordAuthentication no", cr_txt)
+        self.assertIn("PermitRootLogin no", cr_txt)
+        self.assertNotIn("NOPASSWD", cr_txt)
+        self.assertIn("autologin-user=(giri|user|root)", clean_txt)
 
         with open(switcher_cpp, "r", encoding="utf-8") as f:
             sw_txt = f.read()

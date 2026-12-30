@@ -198,8 +198,8 @@ std::vector<SessionOption> LightDmBridge::sessions() const {
     }
 #endif
     if (out.empty()) {
-        out.push_back({"giri-space-classic", "Giri Space (Classic)"});
-        out.push_back({"giri-space-modern", "Giri Space (Modern)"});
+        out.push_back({"giri-space-classic", "Giri Horizon (Classic)"});
+        out.push_back({"giri-space-modern", "Giri Horizon (Modern)"});
     }
     return out;
 }

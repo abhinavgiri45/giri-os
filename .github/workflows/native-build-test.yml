@@ -1069,7 +1069,7 @@ jobs:
             fi
             # Discover SHELL_WID via wmctrl (_NET_WM_NAME UTF-8) matching exact PID + title
             # because Tk 8.6 writes mojibake to legacy WM_NAME(STRING) for U+2014 em-dash.
-            SHELL_WID="$(wmctrl -lpG 2>/dev/null | awk -v pid="$SHELL_PID" '$3 == pid && $0 ~ /Giri Space — Desktop Environment$/ {print $1; exit}' || true)"
+            SHELL_WID="$(wmctrl -lpG 2>/dev/null | awk -v pid="$SHELL_PID" '$3 == pid && $0 ~ /Giri Horizon — Desktop Environment$/ {print $1; exit}' || true)"
             TOPBAR_WID="$(xdotool search --onlyvisible --name "^Giri Top Bar$" 2>/dev/null | head -n1 || true)"
             DOCK_WID="$(xdotool search --onlyvisible --name "^Giri Floating Dock$" 2>/dev/null | head -n1 || true)"
             POLL_LAST_STATE="iter=${poll_i} SHELL_WID=${SHELL_WID:-<empty>} TOPBAR_WID=${TOPBAR_WID:-<empty>} DOCK_WID=${DOCK_WID:-<empty>}"
@@ -1437,7 +1437,7 @@ jobs:
             if ! kill -0 "$NSPACE_PID" 2>/dev/null; then
               break
             fi
-            N_DESK_WID="$(xdotool search --onlyvisible --name "Giri Space" 2>/dev/null | head -n1 || true)"
+            N_DESK_WID="$(xdotool search --onlyvisible --name "Giri Horizon" 2>/dev/null | head -n1 || true)"
             N_TOP_WID="$(xdotool search --onlyvisible --name "Giri Top Bar" 2>/dev/null | head -n1 || true)"
             N_DOCK_WID="$(xdotool search --onlyvisible --name "Giri Floating Dock" 2>/dev/null | head -n1 || true)"
             if [ -n "$N_DESK_WID" ] && [ -n "$N_TOP_WID" ] && [ -n "$N_DOCK_WID" ]; then

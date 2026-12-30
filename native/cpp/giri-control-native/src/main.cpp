@@ -961,7 +961,7 @@ private:
         QWidget* page = makePageShell(QStringLiteral("Customize Giri OS theme, glass material, corners, and accent colour."), body);
 
         QFormLayout* themeForm = nullptr;
-        body->addWidget(makeCard(QStringLiteral("Theme & Accent"), QStringLiteral("Controls apply across Giri Space and native Qt6 apps."), themeForm));
+        body->addWidget(makeCard(QStringLiteral("Theme & Accent"), QStringLiteral("Controls apply across Giri Horizon and native Qt6 apps."), themeForm));
 
         m_themeBox = new QComboBox;
         m_themeBox->addItems({QStringLiteral("dark"), QStringLiteral("light"), QStringLiteral("auto")});
@@ -1956,13 +1956,17 @@ private:
                     }
                 });
 
+                auto* btnRow2 = new QHBoxLayout;
+                btnRow2->setSpacing(6);
                 btnRow->addWidget(nameBtn);
                 btnRow->addWidget(renameBtn);
-                btnRow->addWidget(picBtn);
-                btnRow->addWidget(clrPicBtn);
-                btnRow->addWidget(autoBtn);
                 btnRow->addStretch();
+                btnRow2->addWidget(picBtn);
+                btnRow2->addWidget(clrPicBtn);
+                btnRow2->addWidget(autoBtn);
+                btnRow2->addStretch();
                 info->addLayout(btnRow);
+                info->addLayout(btnRow2);
                 h->addLayout(info, 1);
                 form->addRow(rowWrap);
             }
@@ -1985,7 +1989,9 @@ private:
         });
         form->addRow(QStringLiteral("Switch User:"), switchBtn);
         form->addRow(QStringLiteral("Password:"), passwdBtn);
-        form->addRow(QStringLiteral("Note:"), new QLabel(QStringLiteral("Password changes run interactively via PAM (current password required; never logged).")));
+        auto* noteLbl = new QLabel(QStringLiteral("Password changes run interactively via PAM (current password required; never logged)."));
+        noteLbl->setWordWrap(true);
+        form->addRow(QStringLiteral("Note:"), noteLbl);
         form->addRow(QStringLiteral("Status:"), statusLbl);
         body->addStretch();
         return page;

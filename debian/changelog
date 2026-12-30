@@ -1,8 +1,9 @@
-giri-os-native (0.1.0-1) bookworm; urgency=medium
+giri-os-native (0.1.0~beta.1-1) bookworm; urgency=medium
 
-  * Initial Debian 12 Bookworm native C17/C++20 package definition.
-  * Includes icon-first 3-zone Topbar, deterministic clock/date formatting,
-    EWMH Dock strut reservation, Hardware & Drivers advisor, updater
-    read-only/dry-run foundation, and Polkit updater action policy.
+  * Giri OS 0.1.0-beta.1 private beta release package (Giri Horizon desktop).
+  * Adds passwordless first-user setup (giri-install-user-native), hardened
+    local account & avatar helper, one-time Welcome cleanup helper, Openbox
+    window/resize controls, Start Menu click-outside dismissal, libinput
+    defaults, scrollable Control Center, Wi-Fi/BT firmware, and CUPS.
 
- -- Abhinav Giri <abhinavgiri370@gmail.com>  Fri, 25 Dec 2026 23:04:00 +0530
+ -- Abhinav Giri <abhinavgiri370@gmail.com>  Wed, 30 Dec 2026 23:00:00 +0530

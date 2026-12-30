@@ -271,7 +271,7 @@ private:
         hdr->addWidget(m_logoLabel);
         hdr->addSpacing(12);
         auto* hdrTxt = new QVBoxLayout;
-        m_titleLabel = new QLabel(QStringLiteral("FIRST BOOT SETUP  •  GIRI OS 0.1 GENESIS"));
+        m_titleLabel = new QLabel(QStringLiteral("FIRST BOOT SETUP  •  GIRI OS 0.1.0-BETA.1"));
         m_titleLabel->setStyleSheet(QStringLiteral("font-size: 12px; font-weight: 700; color: #0EA5E9; letter-spacing: 1px;"));
         m_subtitleLabel = new QLabel(m_liveSession
             ? QStringLiteral("Live Session Mode — Preferences remain local and will not lock system-wide setup.")
@@ -457,7 +457,7 @@ private:
                     body->addStretch();
                     break;
                 case FirstBootStep::Summary:
-                    p = makePage(QStringLiteral("Ready to Launch Giri Space"),
+                    p = makePage(QStringLiteral("Ready to Launch Giri Horizon"),
                                  QStringLiteral("Review your selections below and click Finish to save."), body);
                     m_summaryLabel = new QLabel;
                     m_summaryLabel->setWordWrap(true);

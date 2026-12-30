@@ -449,7 +449,8 @@ TEST(ReleaseSecurityTest, DisposableEd25519KeyVerificationAndTamperRejection) {
         GTEST_SKIP() << "gpg/gpgv unavailable on this host";
     }
     const fs::path tmp = fs::temp_directory_path() / ("giri_relsec_" + std::to_string(::getpid()));
-    fs::remove_all(tmp);
+    std::error_code ecClean1;
+    fs::remove_all(tmp, ecClean1);
     const fs::path gpgHome = tmp / "gnupg";
     const fs::path relDir = tmp / "release";
     fs::create_directories(gpgHome);
@@ -546,14 +547,16 @@ TEST(ReleaseSecurityTest, DisposableEd25519KeyVerificationAndTamperRejection) {
     EXPECT_FALSE(sigRes.ok);
     EXPECT_EQ(sigRes.code, girishell::ReleaseVerifyError::InvalidSignature);
 
-    fs::remove_all(tmp);
+    std::error_code ecCleanEnd1;
+    fs::remove_all(tmp, ecCleanEnd1);
 }
 
 TEST(DualStorageBackendTest, GitHubReleasesDefaultB2OptionalAndSelectionFallback) {
     DualMockServer srv;
     ASSERT_GT(srv.port(), 0);
     const fs::path tmp = fs::temp_directory_path() / ("giri_dual_" + std::to_string(::getpid()));
-    fs::remove_all(tmp);
+    std::error_code ecClean2;
+    fs::remove_all(tmp, ecClean2);
     fs::create_directories(tmp);
 
     const std::string pkgBody = "0123456789ABCDEF-github-pkg";
@@ -808,7 +811,8 @@ TEST(DualStorageBackendTest, GitHubReleasesDefaultB2OptionalAndSelectionFallback
     EXPECT_EQ(symRes.errorCode, "SYMLINK_REFUSED");
     EXPECT_EQ(readAllFile(symTarget), "victim");
 
-    fs::remove_all(tmp);
+    std::error_code ecCleanEnd2;
+    fs::remove_all(tmp, ecCleanEnd2);
     srv.stop();
 }
 

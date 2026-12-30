@@ -22,7 +22,7 @@ build_pkg() {
     cp -a "${REPO_ROOT}" "${src_dir}"
     rm -rf "${src_dir}/.git" "${src_dir}/build" "${src_dir}/build-"* "${src_dir}/releases" 2>/dev/null || true
     if [ -n "${override_ver}" ]; then
-        sed -i "1s/(0\.1\.0-1)/(${override_ver})/" "${src_dir}/debian/changelog"
+        sed -i "1s/([^)]*)/(${override_ver})/" "${src_dir}/debian/changelog"
     fi
     (
         cd "${src_dir}"
@@ -36,9 +36,9 @@ build_pkg "old" "0.0.9-1"
 OLD_DEB="$(find "${WORK_DIR}" -maxdepth 1 -name 'giri-os-native_0.0.9-1_*.deb' | head -n 1)"
 test -n "${OLD_DEB}" && test -s "${OLD_DEB}"
 
-echo "[+] Building current package (0.1.0-1)..."
+echo "[+] Building current package (0.1.0~beta.1-1)..."
 build_pkg "cur"
-NEW_DEB="$(find "${WORK_DIR}" -maxdepth 1 -name 'giri-os-native_0.1.0-1_*.deb' | head -n 1)"
+NEW_DEB="$(find "${WORK_DIR}" -maxdepth 1 -name 'giri-os-native_0.1.0~beta.1-1_*.deb' | head -n 1)"
 test -n "${NEW_DEB}" && test -s "${NEW_DEB}"
 echo "[+] Built packages: ${OLD_DEB} -> ${NEW_DEB}"
 
@@ -63,9 +63,9 @@ echo "[+] Installing older 0.0.9-1 .deb..."
 dpkg -i "${OLD_DEB}"
 dpkg -s giri-os-native | grep -q 'Version: 0.0.9-1'
 
-echo "[+] Upgrading 0.0.9-1 -> 0.1.0-1..."
+echo "[+] Upgrading 0.0.9-1 -> 0.1.0~beta.1-1..."
 dpkg -i "${NEW_DEB}"
-dpkg -s giri-os-native | grep -q 'Version: 0.1.0-1'
+dpkg -s giri-os-native | grep -q 'Version: 0.1.0~beta.1-1'
 test -x /usr/bin/giri-space-native
 test -x /usr/bin/giri-control-native
 test -x /usr/bin/giri-update-native
@@ -92,7 +92,7 @@ HOME="${TMP_HOME}" QT_QPA_PLATFORM=offscreen /usr/bin/giri-control-native --veri
 HOME="${TMP_HOME}" QT_QPA_PLATFORM=offscreen /usr/bin/giri-update-native --verify
 HOME="${TMP_HOME}" QT_QPA_PLATFORM=offscreen /usr/bin/giri-greeter-native --verify
 
-echo "[+] Testing reinstall (0.1.0-1)..."
+echo "[+] Testing reinstall (0.1.0~beta.1-1)..."
 dpkg -i "${NEW_DEB}"
 grep -q 'preserve-me' "${SENTINEL}"
 
@@ -113,4 +113,4 @@ test -x /usr/bin/giri-update-helper
 grep -q 'preserve-me' "${SENTINEL}"
 dpkg -s giri-os-native | grep -q 'Status: install ok installed'
 
-echo "GIRI_DEB_LIFECYCLE_OK pkg=$(basename "${NEW_DEB}") upgrade=0.0.9-1->0.1.0-1 purge_preserved=true"
+echo "GIRI_DEB_LIFECYCLE_OK pkg=$(basename "${NEW_DEB}") upgrade=0.0.9-1->0.1.0~beta.1-1 purge_preserved=true"

@@ -61,7 +61,7 @@ public:
         const QString panelBd = light ? QStringLiteral("#CBD5E1") : QStringLiteral("#22365c");
         const QString btnBg = light ? QStringLiteral("#E2E8F0") : QStringLiteral("#101a30");
         const QString priBg = light ? QStringLiteral("#DBEAFE") : QStringLiteral("#1a3363");
-        setWindowTitle(QStringLiteral("Giri Space — Account Switcher"));
+        setWindowTitle(QStringLiteral("Giri Horizon — Account Switcher"));
         setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
         setStyleSheet(QStringLiteral("background: %1; color: %2;").arg(bgHex, fgHex));
 

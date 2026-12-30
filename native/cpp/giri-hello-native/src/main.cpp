@@ -50,7 +50,7 @@ struct HelloSlide {
 };
 
 constexpr HelloSlide kSlides[] = {
-    {"Hello", "Giri OS 0.1 Genesis", false},
+    {"Hello", "Giri OS 0.1.0-beta.1 — Giri Horizon", false},
     {"नमस्ते", "गिरि ओएस में आपका स्वागत है", false},
     {"নমস্কার", "গিরি ওএসে স্বাগতম", false},
     {"வணக்கம்", "கிரி ஓஎஸ்-க்கு வரவேற்கிறோம்", false},

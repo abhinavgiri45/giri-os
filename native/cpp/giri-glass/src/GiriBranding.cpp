@@ -64,7 +64,7 @@ QString GiriBranding::productName() {
 }
 
 QString GiriBranding::productVersion() {
-    return QStringLiteral("Giri OS 0.1 Genesis");
+    return QStringLiteral("Giri OS 0.1.0-beta.1");
 }
 
 QString GiriBranding::officialTagline() {

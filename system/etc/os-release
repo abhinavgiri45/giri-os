@@ -1,9 +1,9 @@
 NAME="Giri OS"
-VERSION="0.1 (Genesis)"
+VERSION="0.1.0-beta.1 (Genesis)"
 ID=giri
 ID_LIKE=debian
-PRETTY_NAME="Giri OS 0.1 Genesis (Debian Bookworm Based)"
-VERSION_ID="0.1"
+PRETTY_NAME="Giri OS 0.1.0-beta.1 — Giri Horizon (Debian Bookworm Based)"
+VERSION_ID="0.1.0-beta.1"
 VERSION_CODENAME=genesis
 DEBIAN_CODENAME=bookworm
 HOME_URL="https://giri-os.pages.dev"

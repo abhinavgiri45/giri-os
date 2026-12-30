@@ -1,0 +1,25 @@
+#!/bin/sh
+# Launches passwordless Giri OS first-account setup, then Calamares.
+set -eu
+
+HANDOFF_DIR="/run/giri-install"
+HANDOFF_JSON="${HANDOFF_DIR}/user.json"
+HANDOFF_AVATAR="${HANDOFF_DIR}/avatar.png"
+
+if [ ! -d "${HANDOFF_DIR}" ]; then
+    sudo -n mkdir -p "${HANDOFF_DIR}" 2>/dev/null || mkdir -p "${HANDOFF_DIR}"
+    sudo -n chmod 0700 "${HANDOFF_DIR}" 2>/dev/null || chmod 0700 "${HANDOFF_DIR}"
+    sudo -n chown "$(id -u):$(id -g)" "${HANDOFF_DIR}" 2>/dev/null || true
+fi
+
+if [ -x /usr/bin/giri-install-user-native ]; then
+    if ! /usr/bin/giri-install-user-native --out-json "${HANDOFF_JSON}" --out-avatar "${HANDOFF_AVATAR}"; then
+        exit 0
+    fi
+else
+    echo "giri-install-launch: missing /usr/bin/giri-install-user-native" >&2
+    exit 1
+fi
+
+test -f "${HANDOFF_JSON}" || exit 1
+exec sudo -H env -u XDG_RUNTIME_DIR calamares

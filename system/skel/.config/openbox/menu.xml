@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_menu xmlns="http://openbox.org/3.4/menu">
   <menu id="root-menu" label="Giri OS">
-    <separator label="Giri OS 0.1 Genesis"/>
+    <separator label="Giri OS 0.1.0-beta.1 — Giri Horizon"/>
     <item label="Web Browser (Brave)">
       <action name="Execute">
         <command>brave-browser</command>
@@ -24,7 +24,7 @@
     </item>
     <item label="Install Giri OS">
       <action name="Execute">
-        <command>pkexec calamares</command>
+        <command>/usr/bin/giri-install-launch</command>
       </action>
     </item>
     <separator label="Recovery &amp; System"/>
@@ -38,7 +38,7 @@
         <command>python3 /usr/share/giri-space/session/giri_recovery.py</command>
       </action>
     </item>
-    <item label="Restart Giri Space Desktop">
+    <item label="Restart Giri Horizon Desktop">
       <action name="Execute">
         <command>/usr/bin/giri-session</command>
       </action>

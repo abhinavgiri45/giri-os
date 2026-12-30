@@ -572,6 +572,7 @@ bool shouldExcludeOwnWindow(const giri_sys_window_info_t& w) {
            title == "Giri Calendar" ||
            title == "Giri Notifications" ||
            title == "Session Actions" ||
+           title == "Giri Horizon — Desktop Environment" ||
            title == "Giri Space — Desktop Environment";
 }
 
@@ -1328,7 +1329,7 @@ public:
     };
 
     explicit DesktopSurface(const QRect& geom) : QWidget(nullptr) {
-        setWindowTitle(QStringLiteral("Giri Space — Desktop Environment"));
+        setWindowTitle(QStringLiteral("Giri Horizon — Desktop Environment"));
         setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnBottomHint);
         setAttribute(Qt::WA_X11NetWmWindowTypeDesktop, true);
         setFocusPolicy(Qt::ClickFocus);
@@ -4195,7 +4196,12 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         scroll->setWidgetResizable(true);
         scroll->setFrameShape(QFrame::NoFrame);
         scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        scroll->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; } QWidget { background: transparent; }"));
+        scroll->setStyleSheet(QStringLiteral(
+            "QScrollArea { background: transparent; border: none; }"
+            "QWidget { background: transparent; }"
+            "QScrollBar:vertical { width: 4px; background: transparent; margin: 2px 0px; }"
+            "QScrollBar::handle:vertical { background: rgba(148,163,184,120); border-radius: 2px; min-height: 24px; }"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"));
         auto* content = new QWidget(scroll);
         auto* lay = new QVBoxLayout(content);
         lay->setContentsMargins(12, 10, 12, 12);

@@ -801,7 +801,7 @@ class GiriSpaceDesktop(tk.Tk):
 
         # Withdraw root before WM maps it so Openbox reads _NET_WM_WINDOW_TYPE_DESKTOP at MapRequest.
         self.withdraw()
-        self.title("Giri Space — Desktop Environment")
+        self.title("Giri Horizon — Desktop Environment")
         try:
             self.wm_attributes("-type", "desktop")
         except tk.TclError:
@@ -3196,7 +3196,7 @@ class GiriSpaceDesktop(tk.Tk):
     def get_shell_surfaces(self):
         """Returns independent shell window descriptors for verification and EWMH tests."""
         return {
-            "desktop": {"title": "Giri Space — Desktop Environment", "role": "desktop", "window": self},
+            "desktop": {"title": "Giri Horizon — Desktop Environment", "role": "desktop", "window": self},
             "topbar": {"title": "Giri Top Bar", "role": "topbar", "window": self.topbar_win},
             "dock": {"title": "Giri Floating Dock", "role": "dock", "window": self.dock_win},
             "launcher": {"title": "Giri Launcher", "role": "launcher", "window": self.launcher_win},

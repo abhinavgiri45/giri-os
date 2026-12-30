@@ -1,0 +1,162 @@
+#!/bin/sh
+# Calamares target-system passwordless first-user creator for Giri OS 0.1.0-beta.1.
+# Reads /run/giri-install/user.json (NO password fields allowed), creates the
+# local account with a locked shadow entry (`!`), enables LightDM automatic local
+# login for that account only, locks root, hardens SSH, and syncs optional avatar.
+set -eu
+umask 077
+PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+LC_ALL="C.UTF-8"
+export PATH LC_ALL
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "giri-installer-create-user: must run as root" >&2
+    exit 1
+fi
+
+if [ "$#" -ne 1 ]; then
+    echo "Usage: giri-installer-create-user <target-root>" >&2
+    exit 2
+fi
+
+TARGET_ROOT="$1"
+case "$TARGET_ROOT" in
+    /*) ;;
+    *)
+        echo "giri-installer-create-user: target root must be an absolute path" >&2
+        exit 2
+        ;;
+esac
+if [ "$TARGET_ROOT" = "/" ] || [ -L "$TARGET_ROOT" ] || [ ! -d "$TARGET_ROOT" ]; then
+    echo "giri-installer-create-user: unsafe or missing target root '$TARGET_ROOT'" >&2
+    exit 2
+fi
+if [ ! -f "${TARGET_ROOT}/etc/passwd" ] || [ ! -x "${TARGET_ROOT}/usr/sbin/useradd" ]; then
+    echo "giri-installer-create-user: target root does not look like an installed Debian system" >&2
+    exit 2
+fi
+
+HANDOFF_DIR="/run/giri-install"
+HANDOFF_JSON="${HANDOFF_DIR}/user.json"
+HANDOFF_AVATAR="${HANDOFF_DIR}/avatar.png"
+
+if [ ! -f "${HANDOFF_JSON}" ] || [ -L "${HANDOFF_JSON}" ]; then
+    echo "giri-installer-create-user: missing or unsafe ${HANDOFF_JSON}; run Install Giri OS launcher" >&2
+    exit 3
+fi
+
+# Strictly validate JSON schema and forbid any password field (zero secrets ever read/written).
+PARSED="$(python3 - "${HANDOFF_JSON}" << 'PYEOF'
+import json, os, re, sys
+p = sys.argv[1]
+if os.path.islink(p) or os.path.getsize(p) > 4096:
+    sys.exit("unsafe handoff json")
+with open(p, "r", encoding="utf-8") as f:
+    d = json.load(f)
+if not isinstance(d, dict):
+    sys.exit("json not object")
+for k in d.keys():
+    if "pass" in k.lower():
+        sys.exit("forbidden password key in handoff json")
+user = str(d.get("username", "")).strip()
+host = str(d.get("hostname", "")).strip()
+name = re.sub(r"[\x00-\x1f\x7f:,=]", "", str(d.get("display_name", "")).strip())[:64]
+reserved = {"root","giri","user","nobody","daemon","bin","sys","sync","mail","www-data","backup","lightdm","messagebus","sshd","sudo"}
+if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", user) or user in reserved:
+    sys.exit("invalid username")
+if not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", host):
+    sys.exit("invalid hostname")
+if not name:
+    sys.exit("empty display_name")
+has_av = "1" if bool(d.get("has_avatar", False)) else "0"
+print(user)
+print(host)
+print(name)
+print(has_av)
+PYEOF
+)"
+
+USERNAME="$(printf '%s\n' "$PARSED" | sed -n '1p')"
+HOSTNAME_NEW="$(printf '%s\n' "$PARSED" | sed -n '2p')"
+DISPLAY_NAME="$(printf '%s\n' "$PARSED" | sed -n '3p')"
+HAS_AVATAR="$(printf '%s\n' "$PARSED" | sed -n '4p')"
+
+# Create autologin group and the passwordless local account (locked shadow entry `!`).
+chroot "$TARGET_ROOT" /usr/sbin/groupadd -f -r autologin
+if chroot "$TARGET_ROOT" /usr/bin/id "$USERNAME" >/dev/null 2>&1; then
+    echo "giri-installer-create-user: user '$USERNAME' already exists in target" >&2
+    exit 4
+fi
+chroot "$TARGET_ROOT" /usr/sbin/useradd -m -s /bin/bash -c "$DISPLAY_NAME" \
+    -G sudo,audio,video,netdev,plugdev,users,cdrom,games,autologin -- "$USERNAME"
+chroot "$TARGET_ROOT" /usr/bin/passwd -l -- "$USERNAME" >/dev/null
+chroot "$TARGET_ROOT" /usr/bin/passwd -l root >/dev/null
+
+# Ensure private home dir (0700)
+TARGET_HOME="${TARGET_ROOT}/home/${USERNAME}"
+if [ -d "$TARGET_HOME" ] && [ ! -L "$TARGET_HOME" ]; then
+    chmod 0700 "$TARGET_HOME"
+fi
+
+# Hostname & /etc/hosts
+printf '%s\n' "$HOSTNAME_NEW" > "${TARGET_ROOT}/etc/hostname"
+chmod 0644 "${TARGET_ROOT}/etc/hostname"
+if [ -f "${TARGET_ROOT}/etc/hosts" ] && [ ! -L "${TARGET_ROOT}/etc/hosts" ]; then
+    if grep -q '^127\.0\.1\.1' "${TARGET_ROOT}/etc/hosts"; then
+        sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t${HOSTNAME_NEW}/" "${TARGET_ROOT}/etc/hosts"
+    else
+        printf '127.0.1.1\t%s\n' "$HOSTNAME_NEW" >> "${TARGET_ROOT}/etc/hosts"
+    fi
+fi
+
+# Optional profile picture (magic-byte PNG/JPEG + <= 4 MiB + non-symlink)
+if [ "$HAS_AVATAR" = "1" ] && [ -f "$HANDOFF_AVATAR" ] && [ ! -L "$HANDOFF_AVATAR" ]; then
+    IMG_SIZE="$(wc -c < "$HANDOFF_AVATAR" | tr -d ' ')"
+    IMG_HDR="$(od -An -tx1 -N8 "$HANDOFF_AVATAR" 2>/dev/null | tr -d ' \n' || true)"
+    case "$IMG_HDR" in
+        89504e470d0a1a0a|ffd8ff*)
+            if [ -n "$IMG_SIZE" ] && [ "$IMG_SIZE" -gt 0 ] && [ "$IMG_SIZE" -le 4194304 ]; then
+                mkdir -p "${TARGET_ROOT}/var/lib/AccountsService/icons" "${TARGET_ROOT}/var/lib/AccountsService/users"
+                cp -f "$HANDOFF_AVATAR" "${TARGET_ROOT}/var/lib/AccountsService/icons/${USERNAME}"
+                chmod 0644 "${TARGET_ROOT}/var/lib/AccountsService/icons/${USERNAME}"
+                printf '[User]\nRealName=%s\nIcon=/var/lib/AccountsService/icons/%s\n' "$DISPLAY_NAME" "$USERNAME" \
+                    > "${TARGET_ROOT}/var/lib/AccountsService/users/${USERNAME}"
+                chmod 0644 "${TARGET_ROOT}/var/lib/AccountsService/users/${USERNAME}"
+                if [ -d "$TARGET_HOME" ] && [ ! -L "$TARGET_HOME" ]; then
+                    cp -f "$HANDOFF_AVATAR" "${TARGET_HOME}/.face"
+                    U_UID="$(chroot "$TARGET_ROOT" /usr/bin/id -u "$USERNAME")"
+                    U_GID="$(chroot "$TARGET_ROOT" /usr/bin/id -g "$USERNAME")"
+                    chroot "$TARGET_ROOT" /bin/chown "${U_UID}:${U_GID}" "/home/${USERNAME}/.face"
+                    chmod 0644 "${TARGET_HOME}/.face"
+                fi
+            fi
+            ;;
+    esac
+fi
+
+# Configure LightDM automatic local login strictly for the first user (NEVER root/giri/user)
+mkdir -p "${TARGET_ROOT}/etc/lightdm/lightdm.conf.d"
+cat << EOF > "${TARGET_ROOT}/etc/lightdm/lightdm.conf.d/01-giri-defaults.conf"
+[Seat:*]
+greeter-session=giri-greeter-native
+user-session=giri-space-modern
+autologin-user=${USERNAME}
+autologin-user-timeout=0
+display-setup-script=/usr/bin/giri-display-setup
+EOF
+chmod 0644 "${TARGET_ROOT}/etc/lightdm/lightdm.conf.d/01-giri-defaults.conf"
+
+# Harden SSH against empty/password logins if sshd is ever installed
+mkdir -p "${TARGET_ROOT}/etc/ssh/sshd_config.d"
+cat << 'EOF' > "${TARGET_ROOT}/etc/ssh/sshd_config.d/99-giri-hardening.conf"
+PermitRootLogin no
+PasswordAuthentication no
+PermitEmptyPasswords no
+KbdInteractiveAuthentication no
+EOF
+chmod 0644 "${TARGET_ROOT}/etc/ssh/sshd_config.d/99-giri-hardening.conf"
+
+# Remove handoff artifacts from live RAM
+rm -f "${HANDOFF_JSON}" "${HANDOFF_AVATAR}"
+
+echo "OK:giri-installer-create-user:${USERNAME}"

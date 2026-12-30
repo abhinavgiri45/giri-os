@@ -153,7 +153,7 @@ class TestGraphicsAndBootStabilization(unittest.TestCase):
         with open(hook_path, "r", encoding="utf-8") as f:
             content = f.read()
         self.assertIn("autologin-user=giri", content)
-        self.assertIn("user-session=giri-space-classic", content)
+        self.assertIn("user-session=giri-space-modern", content)
         self.assertIn("display-setup-script=/usr/bin/giri-display-setup", content)
 
     def test_08_live_user_consistency(self):
@@ -436,7 +436,7 @@ class TestGraphicsAndBootStabilization(unittest.TestCase):
         calls.clear()
         helper.apply_role(fw, "dock", screen_w=1920)
         self.assertIn(("atom", 2001, "_NET_WM_WINDOW_TYPE", ["_NET_WM_WINDOW_TYPE_DOCK"]), calls)
-        self.assertIn(("del", 2001, "_NET_WM_STRUT_PARTIAL"), calls)
+        self.assertIn(("card", 2001, "_NET_WM_STRUT_PARTIAL", [0, 0, 0, 76, 0, 0, 0, 0, 0, 0, 0, 1919]), calls)
 
         calls.clear()
         helper.enforce_post_map_stacking(fw, "desktop")

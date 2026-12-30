@@ -360,7 +360,7 @@ jobs:
           echo "[+] PASSED: All 3 live-build hooks executed, giri-genesis Plymouth configured, live user 'giri' exists, canonical /live/vmlinuz & /live/initrd.img present!"
 
           echo "[+] Verifying native C++20/Qt6 executables and Calamares security cleanup in final SquashFS..."
-          for bin in giri-space-native giri-lock-ui-native giri-greeter-native giri-control-native giri-account-switcher-native giri-firstboot-native giri-welcome-native giri-update-native giri-search-native giri-recovery-native giri-nightlight-native giri-hello-native giri-files-native giri-hw-native giri-osk-native giri-store-native; do
+          for bin in giri-space-native giri-lock-ui-native giri-greeter-native giri-control-native giri-account-switcher-native giri-firstboot-native giri-welcome-native giri-update-native giri-search-native giri-recovery-native giri-nightlight-native giri-hello-native giri-files-native giri-hw-native giri-osk-native giri-store-native giri-install-user-native; do
             if [ ! -x "/mnt/giri_squashfs_audit/usr/bin/${bin}" ]; then
               echo "[-] CRITICAL AUDIT FAILURE: /usr/bin/${bin} is missing or not executable in SquashFS!"
               sudo umount /mnt/giri_squashfs_audit || true
@@ -392,7 +392,10 @@ jobs:
             /etc/X11/xorg.conf.d/40-libinput.conf \
             /etc/calamares/branding/giri/show.qml \
             /usr/share/polkit-1/actions/com.girios.accounts.policy \
-            /usr/share/polkit-1/actions/com.girios.welcome.policy; do
+            /usr/share/polkit-1/actions/com.girios.welcome.policy \
+            /etc/calamares/modules/shellprocess-giri-user-setup.conf \
+            /usr/bin/giri-install-launch \
+            /usr/bin/giri-installer-create-user; do
             if [ ! -f "/mnt/giri_squashfs_audit${req_cfg}" ]; then
               echo "[-] CRITICAL AUDIT FAILURE: ${req_cfg} is missing from SquashFS!"
               sudo umount /mnt/giri_squashfs_audit || true
@@ -406,6 +409,9 @@ jobs:
             sudo umount /mnt/giri_iso_audit || true
             exit 1
           fi
+          # Verify SquashFS release metadata matches 0.1.0-beta.1 + Giri Horizon
+          grep -q '0.1.0-beta.1' /mnt/giri_squashfs_audit/etc/os-release
+          grep -q 'Giri Horizon' /mnt/giri_squashfs_audit/etc/os-release
           echo "[+] Capturing binary+source SBOM (TSV + CycloneDX 1.5 JSON) from built SquashFS..."
           mkdir -p releases
           if [ -d /mnt/giri_squashfs_audit/var/lib/dpkg ]; then
@@ -467,12 +473,12 @@ jobs:
 
           **Build Platform:** GitHub Actions (Ubuntu 24.04 LTS Runner)  
           **Operating System:** Giri OS  
-          **Release:** 0.1 Genesis  
+          **Release:** 0.1.0-beta.1 (Giri Horizon)  
           **Tagline:** A new way to experience computing.  
           **Founder & Lead Architect:** Abhinav Giri  
           **Base Distribution:** Debian 12 (Bookworm) amd64  
           **Kernel Flavour:** Linux amd64  
-          **Desktop Environment:** Giri Space (Classic / Modern profile via Openbox)  
+          **Desktop Environment:** Giri Horizon (Classic / Modern profile via Openbox)  
           **Target Testing Medium:** VirtualBox VM on \`F:\GiriOS-M1.5-VM\`
 
           ---

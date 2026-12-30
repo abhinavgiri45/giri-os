@@ -58,7 +58,8 @@ fi
 mkdir -p /etc/default/grub.d
 cat << 'EOF' > /etc/default/grub.d/90-giri-splash.cfg
 GRUB_DISTRIBUTOR="Giri OS"
-GRUB_TIMEOUT=5
+GRUB_TIMEOUT_STYLE=hidden
+GRUB_TIMEOUT=2
 GRUB_DISABLE_RECOVERY=false
 GRUB_BACKGROUND=""
 GRUB_CMDLINE_LINUX_DEFAULT="quiet splash loglevel=3 udev.log_priority=3 vt.global_cursor_default=0"
@@ -232,8 +233,8 @@ mkdir -p /usr/share/xsessions/
 
 cat << 'EOF' > /usr/share/xsessions/giri-space-classic.desktop
 [Desktop Entry]
-Name=Giri Space (Classic)
-Comment=Lightweight Giri OS Desktop Environment optimized for Intel HD 2000 and legacy hardware
+Name=Giri Horizon (Classic)
+Comment=Lightweight Giri OS Desktop Environment (Giri Horizon) optimized for Intel HD 2000 and legacy hardware
 Exec=/usr/bin/giri-session --profile classic
 TryExec=/usr/bin/giri-session
 Icon=giri-os-icon
@@ -245,8 +246,8 @@ chmod 0644 /usr/share/xsessions/giri-space-classic.desktop
 
 cat << 'EOF' > /usr/share/xsessions/giri-space-modern.desktop
 [Desktop Entry]
-Name=Giri Space (Modern)
-Comment=Modern Giri OS Desktop Environment with hardware acceleration and fluid visual effects
+Name=Giri Horizon (Modern)
+Comment=Modern Giri OS Desktop Environment (Giri Horizon) with hardware acceleration and fluid visual effects
 Exec=/usr/bin/giri-session --profile modern
 TryExec=/usr/bin/giri-session
 Icon=giri-os-icon

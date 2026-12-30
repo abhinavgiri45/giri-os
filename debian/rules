@@ -74,6 +74,14 @@ override_dh_auto_install:
 		install -D -m 0755 $(CURDIR)/system/bin/giri-welcome-cleanup \
 			$(CURDIR)/debian/giri-os-native/usr/bin/giri-welcome-cleanup; \
 	fi
+	if [ -f $(CURDIR)/system/bin/giri-install-launch ]; then \
+		install -D -m 0755 $(CURDIR)/system/bin/giri-install-launch \
+			$(CURDIR)/debian/giri-os-native/usr/bin/giri-install-launch; \
+	fi
+	if [ -f $(CURDIR)/system/bin/giri-installer-create-user ]; then \
+		install -D -m 0755 $(CURDIR)/system/bin/giri-installer-create-user \
+			$(CURDIR)/debian/giri-os-native/usr/bin/giri-installer-create-user; \
+	fi
 	if [ -f $(CURDIR)/system/etc/40-libinput.conf ]; then \
 		install -D -m 0644 $(CURDIR)/system/etc/40-libinput.conf \
 			$(CURDIR)/debian/giri-os-native/etc/X11/xorg.conf.d/40-libinput.conf; \
