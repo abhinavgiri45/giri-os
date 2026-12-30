@@ -956,7 +956,8 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertIn("layoutTopbarZones", sp)
         self.assertIn("QEvent::Resize", sp)
         self.assertIn("topbar-pins.json", sp)
-        self.assertIn("stopActiveRecording", sp)
+        self.assertIn("giri_sys_query_recording_state", sp)
+        self.assertIn("giri-sharing.state", sp)
         self.assertIn("giri_sys_query_mic", sp)
         self.assertIn("giri_sys_query_bluetooth", sp)
         self.assertIn("giri_sys_query_backlight", sp)
@@ -966,7 +967,7 @@ class TestGiriOSCore(unittest.TestCase):
 
         with open(ctrl_cpp_path, "r", encoding="utf-8") as f:
             cc = f.read()
-        self.assertIn("constexpr int kTotalSections = 15;", cc)
+        self.assertIn("constexpr int kTotalSections = 17;", cc)
         self.assertIn("Hardware & Drivers", cc)
         self.assertIn("buildDriversPage()", cc)
         self.assertIn("validateDriverInstallSafety", cc)
@@ -1074,11 +1075,15 @@ class TestGiriOSCore(unittest.TestCase):
             menu = f.read()
         self.assertIn("Web Browser (Brave)", menu)
 
-        # 7. Polkit updater policy enforces auth_admin_keep (never passwordless) with split wrappers
+        # 7. Polkit updater policy enforces strict auth_admin (never passwordless or cached) with split wrappers
         with open(os.path.join(ROOT_DIR, "system", "polkit", "com.girios.updater.policy"), "r", encoding="utf-8") as f:
             pol = f.read()
         self.assertIn("com.girios.updater.apply", pol)
-        self.assertIn("auth_admin_keep", pol)
+        self.assertIn("com.girios.updater.migrate", pol)
+        self.assertIn("com.girios.updater.rollback", pol)
+        self.assertIn("<allow_active>auth_admin</allow_active>", pol)
+        self.assertNotIn("auth_admin_keep", pol)
+        self.assertNotIn('<annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>', pol)
         self.assertIn("org.freedesktop.policykit.exec.path", pol)
         self.assertIn("/usr/bin/giri-update-refresh", pol)
         self.assertIn("/usr/bin/giri-update-apply", pol)
