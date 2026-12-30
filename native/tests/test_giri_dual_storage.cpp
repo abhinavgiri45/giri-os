@@ -51,6 +51,47 @@ std::string lowAscii(std::string s) {
     return s;
 }
 
+int hexNibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
+}
+
+std::string queryParamDecoded(const std::string& query, const std::string& key) {
+    const std::string needle = key + "=";
+    std::size_t pos = 0;
+    while (pos <= query.size()) {
+        const std::size_t amp = query.find('&', pos);
+        const std::size_t end = (amp == std::string::npos) ? query.size() : amp;
+        const std::string part = query.substr(pos, end - pos);
+        if (part.rfind(needle, 0) == 0) {
+            const std::string raw = part.substr(needle.size());
+            std::string out;
+            out.reserve(raw.size());
+            for (std::size_t i = 0; i < raw.size(); ++i) {
+                if (raw[i] == '%' && i + 2 < raw.size()) {
+                    const int hi = hexNibble(raw[i + 1]);
+                    const int lo = hexNibble(raw[i + 2]);
+                    if (hi >= 0 && lo >= 0) {
+                        out.push_back(static_cast<char>(static_cast<unsigned char>((hi << 4) | lo)));
+                        i += 2;
+                        continue;
+                    }
+                } else if (raw[i] == '+') {
+                    out.push_back(' ');
+                    continue;
+                }
+                out.push_back(raw[i]);
+            }
+            return out;
+        }
+        if (amp == std::string::npos) break;
+        pos = amp + 1;
+    }
+    return {};
+}
+
 std::string readAllFile(const fs::path& p) {
     std::ifstream ifs(p, std::ios::binary);
     std::ostringstream oss;
@@ -221,9 +262,11 @@ private:
 
         // B2 ListObjectsV2
         if (req.method == "GET" && path == "/b2-bucket" && query.find("list-type=2") != std::string::npos) {
+            const std::string listPrefix = queryParamDecoded(query, "prefix");
             std::ostringstream xml;
             xml << "<ListBucketResult><IsTruncated>false</IsTruncated>";
             for (const auto& kv : objects) {
+                if (!listPrefix.empty() && kv.first.rfind(listPrefix, 0) != 0) continue;
                 xml << "<Contents><Key>" << kv.first << "</Key></Contents>";
             }
             xml << "</ListBucketResult>";
@@ -617,6 +660,9 @@ TEST(DualStorageBackendTest, GitHubReleasesDefaultB2OptionalAndSelectionFallback
     auto listRes = b2.listObjects("iso/");
     EXPECT_TRUE(listRes.ok);
     EXPECT_EQ(listRes.keys.size(), 1u);
+    if (listRes.keys.size() == 1u) {
+        EXPECT_EQ(listRes.keys[0], "iso/big.bin");
+    }
 
     auto abortRes = b2.abortMultipartUpload("iso/orphaned.bin", "mp-orphan-1");
     EXPECT_TRUE(abortRes.ok);
