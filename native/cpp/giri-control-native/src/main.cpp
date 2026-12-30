@@ -1995,6 +1995,7 @@ private:
             ? QStringLiteral("No password is set yet (passwordless local setup). Set one now to unlock Screen Lock, sudo, updates, and account changes.")
             : QStringLiteral("Password changes run interactively via PAM (current password required; never logged)."));
         noteLbl->setWordWrap(true);
+        noteLbl->setMinimumHeight(52);
         connect(passwdBtn, &QPushButton::clicked, this, [this, termBin, initPwMarker, passwdBtn, noteLbl, statusLbl]() {
             if (!QFileInfo::exists(initPwMarker)) {
                 if (!termBin.isEmpty()) {

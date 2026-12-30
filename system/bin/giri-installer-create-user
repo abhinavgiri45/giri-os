@@ -158,6 +158,7 @@ chmod 0644 "${TARGET_ROOT}/etc/lightdm/lightdm.conf.d/01-giri-defaults.conf"
 
 # Harden SSH against empty/password logins if sshd is ever installed
 mkdir -p "${TARGET_ROOT}/etc/ssh/sshd_config.d"
+chmod 0755 "${TARGET_ROOT}/etc/ssh/sshd_config.d"
 cat << 'EOF' > "${TARGET_ROOT}/etc/ssh/sshd_config.d/99-giri-hardening.conf"
 PermitRootLogin no
 PasswordAuthentication no

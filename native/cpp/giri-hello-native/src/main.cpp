@@ -363,7 +363,7 @@ private:
         }
         const std::string uFlag = userFlagPath();
         const bool completed = FirstBootModel::isCompleted(uFlag, "/var/lib/giri/first-boot-done");
-        if (!completed && !m_previewMode) {
+        if (!completed && !m_previewMode && !qEnvironmentVariableIsSet("GIRI_SESSION_FIRSTBOOT")) {
             const QString sibling = QCoreApplication::applicationDirPath() + QStringLiteral("/giri-firstboot-native");
             const QString bin = QFileInfo::exists(sibling) ? sibling : QStringLiteral("/usr/bin/giri-firstboot-native");
             if (QFileInfo::exists(bin) && QProcess::startDetached(bin, {})) {

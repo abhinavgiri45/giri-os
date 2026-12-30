@@ -62,6 +62,7 @@ if [ "$ACTION" = "install" ]; then
         echo "giri-pkg-helper: insufficient free disk space (${FREE_MIB:-unknown} MiB; minimum 512 MiB)" >&2
         exit 5
     fi
+    umask 022
     exec /usr/bin/apt-get install -y --no-install-recommends -- "$PKG"
 else
     case "$PKG" in
@@ -70,5 +71,6 @@ else
             exit 6
             ;;
     esac
+    umask 022
     exec /usr/bin/apt-get remove -y -- "$PKG"
 fi

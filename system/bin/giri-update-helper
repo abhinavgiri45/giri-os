@@ -106,18 +106,18 @@ chmod 0600 "$LOG_FILE" 2>/dev/null || true
 set +e
 case "$ACTION" in
     refresh)
-        apt-get -o APT::Update::Error-Mode=any update
+        (umask 022; apt-get -o APT::Update::Error-Mode=any update)
         RC=$?
         ;;
     simulate)
-        apt-get -s upgrade
+        (umask 022; apt-get -s upgrade)
         RC=$?
         ;;
     apply-safe)
-        apt-get -y \
+        (umask 022; apt-get -y \
             -o Dpkg::Options::="--force-confdef" \
             -o Dpkg::Options::="--force-confold" \
-            upgrade
+            upgrade)
         RC=$?
         ;;
 esac

@@ -515,7 +515,7 @@ FIRST_BOOT_USER_FLAG="${XDG_CONFIG_HOME:-$HOME/.config}/giri/first-boot-done"
 if [ ! -d /run/live ] && [ ! -f /var/lib/giri/first-boot-done ] && [ ! -f "$FIRST_BOOT_USER_FLAG" ]; then
     if command -v giri-hello-native >/dev/null 2>&1; then
         log_session "Launching first-boot greeting (giri-hello-native)..."
-        giri-hello-native >> "$SESSION_LOG" 2>&1 || true
+        GIRI_SESSION_FIRSTBOOT=1 giri-hello-native >> "$SESSION_LOG" 2>&1 || true
     fi
     if [ ! -f /var/lib/giri/first-boot-done ] && [ ! -f "$FIRST_BOOT_USER_FLAG" ]; then
         if command -v giri-firstboot-native >/dev/null 2>&1; then

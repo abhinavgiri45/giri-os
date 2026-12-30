@@ -380,11 +380,11 @@ reinstall_bootloader() {
             fi
         done
         if [ -n "$_efi_id" ]; then
-            if ! grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id="$_efi_id" --recheck; then
+            if ! (umask 022; grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id="$_efi_id" --recheck); then
                 return 1
             fi
         fi
-        if ! grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --recheck; then
+        if ! (umask 022; grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --recheck); then
             return 1
         fi
     else
@@ -392,8 +392,11 @@ reinstall_bootloader() {
             _root_dev="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
             _pk="$(lsblk -no PKNAME "$_root_dev" 2>/dev/null | head -n 1 || true)"
             if [ -n "$_pk" ] && [ -b "/dev/${_pk}" ]; then
-                if ! grub-install --recheck "/dev/${_pk}"; then
-                    return 1
+                if ! (umask 022; grub-install --recheck "/dev/${_pk}"); then
+                    log_msg "WARN: grub-install --recheck /dev/${_pk} failed (e.g. BIOS+GPT without bios_grub); retrying with --force"
+                    if ! (umask 022; grub-install --force --recheck "/dev/${_pk}"); then
+                        return 1
+                    fi
                 fi
             fi
         fi
@@ -516,16 +519,35 @@ do_rollback() {
     rm -rf "$_boot_stage"
     mkdir -p "$_boot_stage"
     chmod 0700 "$_boot_stage"
-    if ! tar -xf "${_sdir}/os-archive.tar" --numeric-owner --xattrs --acls -C "$_boot_stage" boot; then
+    if ! (umask 022; tar -xf "${_sdir}/os-archive.tar" --numeric-owner --xattrs --acls -C "$_boot_stage" boot); then
         rm -rf "$_boot_stage"
         write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "boot staging extract failed"
         log_msg "rollback FAILED: boot staging extract error"
         exit 74
     fi
     rm -rf /etc/apt/sources.list.d/* /var/lib/dpkg/info
-    # Standard GNU tar extraction unlinks existing regular files cleanly (no ETXTBSY) and preserves existing directories.
-    # Do NOT pass --unlink-first (it fails with "Cannot unlink: Directory not empty" on populated dirs).
-    if ! tar -xf "${_sdir}/os-archive.tar" \
+    # Surgically remove only real directories that are symlinks in the snapshot
+    # (e.g. /usr/share/doc/p7zip-full, grub-efi-amd64-bin on Debian 13->12 rollback).
+    # Never use --recursive-unlink on / (it empties whole dirs including excluded files).
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "${_sdir}/os-archive.tar" << 'PYEOF' || true
+import os, shutil, sys, tarfile
+excluded = ("boot", "etc/passwd", "etc/shadow", "etc/group", "etc/gshadow", "etc/subuid", "etc/subgid")
+with tarfile.open(sys.argv[1], "r:") as tf:
+    for m in tf:
+        if not m.issym():
+            continue
+        rel = m.name.lstrip("./")
+        if not rel or ".." in rel.split("/"):
+            continue
+        if any(rel == e or rel.startswith(e + "/") for e in excluded):
+            continue
+        dst = os.path.join("/", rel)
+        if os.path.isdir(dst) and not os.path.islink(dst):
+            shutil.rmtree(dst)
+PYEOF
+    fi
+    if ! (umask 022; tar -xf "${_sdir}/os-archive.tar" \
         --numeric-owner --keep-directory-symlink --xattrs --acls \
         --exclude='etc/passwd' \
         --exclude='etc/shadow' \
@@ -535,7 +557,7 @@ do_rollback() {
         --exclude='etc/subgid' \
         --exclude='boot' \
         --exclude='boot/*' \
-        -C /; then
+        -C /); then
         rm -rf "$_boot_stage"
         write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "tar restore failed"
         log_msg "rollback FAILED: tar restore error"
@@ -555,14 +577,14 @@ do_rollback() {
     rm -rf "$_boot_stage"
     write_state "ROLLBACK_VERIFICATION" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" ""
     if command -v ldconfig >/dev/null 2>&1; then
-        ldconfig || true
+        (umask 022; ldconfig) || true
     fi
     if command -v update-initramfs >/dev/null 2>&1; then
-        update-initramfs -u -k all || true
+        (umask 022; update-initramfs -u -k all) || true
     fi
-    reinstall_bootloader || true
+    (umask 022; reinstall_bootloader) || true
     if command -v update-grub >/dev/null 2>&1; then
-        update-grub || true
+        (umask 022; update-grub) || true
     fi
     if ! run_health_check; then
         write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "Post-rollback health check failed"
@@ -641,16 +663,16 @@ case "$ACTION" in
         log_msg "apt sources backed up to ${_sdir}/apt-sources-backup and transitioned"
         export DEBIAN_FRONTEND=noninteractive
         write_state "PACKAGE_CONFIGURATION" "$_src" "$TARGET" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" ""
-        if ! apt-get -o APT::Update::Error-Mode=any update || \
-           ! apt-get -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" upgrade --without-new-pkgs || \
-           ! apt-get -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" full-upgrade; then
+        if ! (umask 022; apt-get -o APT::Update::Error-Mode=any update) || \
+           ! (umask 022; apt-get -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" upgrade --without-new-pkgs) || \
+           ! (umask 022; apt-get -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" full-upgrade); then
             write_state "FAILURE" "$_src" "$TARGET" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "APT migration stage failed"
             log_msg "migrate FAILED during apt stage -> triggering automatic rollback"
             do_rollback
             exit 1
         fi
         if command -v update-initramfs >/dev/null 2>&1; then
-            if ! update-initramfs -u -k all; then
+            if ! (umask 022; update-initramfs -u -k all); then
                 write_state "FAILURE" "$_src" "$TARGET" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "initramfs rebuild failed"
                 do_rollback
                 exit 1
@@ -658,13 +680,13 @@ case "$ACTION" in
         fi
         write_state "INITRAMFS_REBUILT" "$_src" "$TARGET" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" ""
         # Reinstall EFI/BIOS bootloader so GRUB binaries match upgraded GRUB modules (e.g., 2.06 -> 2.12).
-        if ! reinstall_bootloader; then
+        if ! (umask 022; reinstall_bootloader); then
             write_state "FAILURE" "$_src" "$TARGET" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "GRUB bootloader reinstall failed"
             do_rollback
             exit 1
         fi
         if command -v update-grub >/dev/null 2>&1; then
-            if ! update-grub; then
+            if ! (umask 022; update-grub); then
                 write_state "FAILURE" "$_src" "$TARGET" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "GRUB update failed"
                 do_rollback
                 exit 1
