@@ -388,7 +388,11 @@ jobs:
             /usr/share/giri-space/shell/icons/controls.png \
             /usr/share/giri-space/shell/icons/power.png \
             /etc/lightdm/lightdm-gtk-greeter.conf \
-            /etc/default/grub.d/90-giri-splash.cfg; do
+            /etc/default/grub.d/90-giri-splash.cfg \
+            /etc/X11/xorg.conf.d/40-libinput.conf \
+            /etc/calamares/branding/giri/show.qml \
+            /usr/share/polkit-1/actions/com.girios.accounts.policy \
+            /usr/share/polkit-1/actions/com.girios.welcome.policy; do
             if [ ! -f "/mnt/giri_squashfs_audit${req_cfg}" ]; then
               echo "[-] CRITICAL AUDIT FAILURE: ${req_cfg} is missing from SquashFS!"
               sudo umount /mnt/giri_squashfs_audit || true

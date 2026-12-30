@@ -187,6 +187,12 @@ GIRI_SYS_API giri_sys_status_t giri_sys_query_backlight(
     giri_sys_backlight_t *out
 );
 
+/* Set panel backlight percentage (1..100) via /sys/class/backlight/<dev>/brightness. */
+GIRI_SYS_API giri_sys_status_t giri_sys_set_backlight(
+    const giri_sys_options_t *opts,
+    uint32_t percent
+);
+
 /* Query NetworkManager state via sd-bus + getifaddrs(). Never fabricates connectivity. */
 GIRI_SYS_API giri_sys_status_t giri_sys_query_network(giri_sys_network_t *out);
 
@@ -234,6 +240,9 @@ GIRI_SYS_API giri_sys_status_t giri_sys_delete_connection(
 
 /* Query BlueZ adapters and connected devices via sd-bus ObjectManager. */
 GIRI_SYS_API giri_sys_status_t giri_sys_query_bluetooth(giri_sys_bluetooth_t *out);
+
+/* Toggle first BlueZ adapter Powered state via sd-bus (never spawns a shell). */
+GIRI_SYS_API giri_sys_status_t giri_sys_set_bluetooth_powered(bool powered, char *err_buf, size_t err_sz);
 
 /* Query systemd-logind power capabilities via sd-bus (CanPowerOff/CanReboot/CanSuspend). */
 GIRI_SYS_API giri_sys_status_t giri_sys_query_power_caps(giri_sys_power_caps_t *out);

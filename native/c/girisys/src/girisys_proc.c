@@ -3,10 +3,12 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static void sys_copy(char *dst, size_t dst_sz, const char *src) {
     giri_bounded_copy(dst, dst_sz, src);
@@ -302,6 +304,75 @@ giri_sys_status_t giri_sys_query_backlight(const giri_sys_options_t *opts, giri_
         sys_copy(out->controller, sizeof(out->controller), de->d_name);
         closedir(dir);
         return GIRI_SYS_OK;
+    }
+
+    closedir(dir);
+    return GIRI_SYS_ERR_UNAVAILABLE;
+}
+
+giri_sys_status_t giri_sys_set_backlight(const giri_sys_options_t *opts, uint32_t percent) {
+    const char *sysroot = opts ? opts->sysroot : NULL;
+    char bl_dir[PATH_MAX];
+    DIR *dir;
+    struct dirent *de;
+
+    if (percent < 1U || percent > 100U) {
+        return GIRI_SYS_ERR_INVALID_ARG;
+    }
+    if (!sys_join(sysroot, "/sys/class/backlight", bl_dir, sizeof(bl_dir))) {
+        return GIRI_SYS_ERR_IO;
+    }
+    dir = opendir(bl_dir);
+    if (!dir) {
+        return GIRI_SYS_ERR_UNAVAILABLE;
+    }
+
+    while ((de = readdir(dir)) != NULL) {
+        char val_path[PATH_MAX];
+        char max_path[PATH_MAX];
+        char max_buf[32];
+        char out_buf[32];
+        unsigned long long max_val = 0;
+        unsigned long long target = 0;
+        int fd = -1;
+        int len = 0;
+        ssize_t wr = -1;
+
+        if (de->d_name[0] == '.') {
+            continue;
+        }
+        if (!sys_join3(bl_dir, de->d_name, "brightness", val_path, sizeof(val_path)) ||
+            !sys_join3(bl_dir, de->d_name, "max_brightness", max_path, sizeof(max_path))) {
+            continue;
+        }
+        if (!read_text_bounded(max_path, max_buf, sizeof(max_buf))) {
+            continue;
+        }
+        max_val = strtoull(max_buf, NULL, 10);
+        if (max_val == 0ULL) {
+            continue;
+        }
+        target = (unsigned long long)(((double)percent / 100.0) * (double)max_val + 0.5);
+        if (target < 1ULL) {
+            target = 1ULL;
+        }
+        if (target > max_val) {
+            target = max_val;
+        }
+        len = snprintf(out_buf, sizeof(out_buf), "%llu\n", target);
+        if (len <= 0 || (size_t)len >= sizeof(out_buf)) {
+            closedir(dir);
+            return GIRI_SYS_ERR_IO;
+        }
+        fd = open(val_path, O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0) {
+            closedir(dir);
+            return GIRI_SYS_ERR_UNAVAILABLE;
+        }
+        wr = write(fd, out_buf, (size_t)len);
+        close(fd);
+        closedir(dir);
+        return (wr == (ssize_t)len) ? GIRI_SYS_OK : GIRI_SYS_ERR_IO;
     }
 
     closedir(dir);

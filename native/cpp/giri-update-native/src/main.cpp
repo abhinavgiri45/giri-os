@@ -40,6 +40,7 @@
 #include <QScreen>
 #include <QStackedWidget>
 #include <QStandardPaths>
+#include <QSysInfo>
 #include <QTabWidget>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -892,9 +893,23 @@ private:
         if (sp > 0) rawTarget = rawTarget.left(sp);
 
         girishell::PreflightSnapshot snap;
-        snap.cpuArch = "amd64";
+        snap.cpuArch = QSysInfo::currentCpuArchitecture().toStdString();
+        if (snap.cpuArch == "x86_64") {
+            snap.cpuArch = "amd64";
+        }
         snap.freeMiB = disk.freeMiB;
-        snap.dpkgClean = true;
+        {
+            QProcess dpkgAudit;
+            dpkgAudit.start(QStringLiteral("dpkg"), {QStringLiteral("--audit")});
+            if (dpkgAudit.waitForFinished(2500)) {
+                snap.dpkgClean = (dpkgAudit.exitCode() == 0 &&
+                                  dpkgAudit.readAllStandardOutput().trimmed().isEmpty());
+            } else {
+                dpkgAudit.kill();
+                (void)dpkgAudit.waitForFinished(200);
+                snap.dpkgClean = false;
+            }
+        }
         UpdateOperationLock probeLock(StoreModel::sharedUserLockPath());
         snap.aptLockClear = probeLock.acquire();
         if (snap.aptLockClear) probeLock.release();

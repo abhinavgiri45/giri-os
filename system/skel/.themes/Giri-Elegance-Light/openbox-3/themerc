@@ -5,12 +5,12 @@
 # ====================================================================
 
 # Window Geometry & Borders
-border.width: 1
+border.width: 2
 padding.width: 8
 padding.height: 6
 window.client.padding.width: 0
 window.client.padding.height: 0
-window.handle.width: 0
+window.handle.width: 4
 
 window.active.border.color: #2563EB
 window.inactive.border.color: #CBD5E1

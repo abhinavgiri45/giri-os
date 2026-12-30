@@ -61,7 +61,9 @@ at-spi2-core
 libatk-adaptor
 libxtst6
 xinput
+cups
 cups-client
+cups-filters
 sane-utils
 simple-scan
 flatpak

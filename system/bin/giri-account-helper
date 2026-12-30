@@ -1,0 +1,280 @@
+#!/bin/sh
+# Privileged local account management helper for Giri Settings (invoked via pkexec).
+# Enforces strict validation, symlink refusal, active-session checks, and atomic writes.
+set -eu
+umask 077
+PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+LC_ALL="C.UTF-8"
+export PATH LC_ALL
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "giri-account-helper: must run as root via pkexec" >&2
+    exit 1
+fi
+
+if [ "$#" -lt 2 ]; then
+    echo "Usage: giri-account-helper <set-display-name|rename-user|set-avatar|clear-avatar|set-autologin> ..." >&2
+    exit 2
+fi
+
+ACTION="$1"
+shift
+
+valid_username() {
+    case "$1" in
+        ""|[0-9-]*|*[!a-z0-9_-]*)
+            return 1
+            ;;
+    esac
+    [ "${#1}" -le 32 ] || return 1
+    case "$1" in
+        root|giri|user|nobody|daemon|bin|sys|sync|mail|www-data|backup|lightdm|messagebus)
+            return 1
+            ;;
+    esac
+    return 0
+}
+
+get_uid_bounds() {
+    UID_MIN="$(awk '$1=="UID_MIN"{print $2; exit}' /etc/login.defs 2>/dev/null || true)"
+    UID_MAX="$(awk '$1=="UID_MAX"{print $2; exit}' /etc/login.defs 2>/dev/null || true)"
+    [ -n "$UID_MIN" ] || UID_MIN=1000
+    [ -n "$UID_MAX" ] || UID_MAX=60000
+}
+
+require_interactive_user() {
+    _u="$1"
+    valid_username "$_u" || {
+        echo "giri-account-helper: invalid or protected username" >&2
+        exit 2
+    }
+    _entry="$(getent passwd "$_u" || true)"
+    [ -n "$_entry" ] || {
+        echo "giri-account-helper: user does not exist" >&2
+        exit 3
+    }
+    get_uid_bounds
+    _uid="$(printf '%s' "$_entry" | cut -d: -f3)"
+    if [ "$_uid" -lt "$UID_MIN" ] || [ "$_uid" -gt "$UID_MAX" ]; then
+        echo "giri-account-helper: refusing to modify non-interactive system account" >&2
+        exit 4
+    fi
+}
+
+update_as_user_kv() {
+    _user="$1"
+    _key="$2"
+    _val="$3"
+    _dir="/var/lib/AccountsService/users"
+    [ -d "$_dir" ] && [ ! -L "$_dir" ] || return 0
+    _file="${_dir}/${_user}"
+    [ ! -L "$_file" ] || return 0
+    _tmp="$(mktemp "${_dir}/.giri-as.XXXXXX")"
+    if [ -f "$_file" ]; then
+        awk -v k="$_key" -v v="$_val" '
+            BEGIN { found=0; in_user=0 }
+            /^\[User\]/ { in_user=1; print; next }
+            /^\[/ {
+                if (in_user && !found && v != "") { print k "=" v; found=1 }
+                in_user=0; print; next
+            }
+            {
+                if (in_user && index($0, k "=") == 1) {
+                    if (v != "") { print k "=" v; found=1 }
+                    next
+                }
+                print
+            }
+            END {
+                if (!found && v != "") {
+                    if (!in_user) print "[User]"
+                    print k "=" v
+                }
+            }
+        ' "$_file" > "$_tmp"
+    else
+        printf '[User]\n' > "$_tmp"
+        if [ -n "$_val" ]; then
+            printf '%s=%s\n' "$_key" "$_val" >> "$_tmp"
+        fi
+    fi
+    chmod 0644 "$_tmp"
+    mv -f "$_tmp" "$_file"
+}
+
+check_magic_image() {
+    _p="$1"
+    _hdr="$(od -An -tx1 -N8 "$_p" 2>/dev/null | tr -d ' \n' || true)"
+    case "$_hdr" in
+        89504e470d0a1a0a) return 0 ;;
+        ffd8ff*) return 0 ;;
+    esac
+    return 1
+}
+
+case "$ACTION" in
+    set-display-name)
+        [ "$#" -eq 2 ] || { echo "Usage: set-display-name <user> <display-name>" >&2; exit 2; }
+        TARGET="$1"
+        RAW_NAME="$2"
+        require_interactive_user "$TARGET"
+        CLEAN_NAME="$(printf '%s' "$RAW_NAME" | tr -d '\000-\037\177:,=' | cut -c1-64)"
+        [ -n "$CLEAN_NAME" ] || { echo "giri-account-helper: display name cannot be empty" >&2; exit 2; }
+        usermod -c "$CLEAN_NAME" -- "$TARGET"
+        update_as_user_kv "$TARGET" "RealName" "$CLEAN_NAME"
+        echo "OK:display-name:${TARGET}"
+        ;;
+
+    rename-user)
+        [ "$#" -eq 2 ] || { echo "Usage: rename-user <old-user> <new-user>" >&2; exit 2; }
+        OLD_U="$1"
+        NEW_U="$2"
+        require_interactive_user "$OLD_U"
+        valid_username "$NEW_U" || { echo "giri-account-helper: invalid target username" >&2; exit 2; }
+        [ "$OLD_U" != "$NEW_U" ] || { echo "giri-account-helper: new username matches current username" >&2; exit 2; }
+        if getent passwd "$NEW_U" >/dev/null 2>&1; then
+            echo "giri-account-helper: username already exists" >&2
+            exit 5
+        fi
+        NEW_HOME="/home/${NEW_U}"
+        if [ -e "$NEW_HOME" ] || [ -L "$NEW_HOME" ]; then
+            echo "giri-account-helper: target home directory already exists" >&2
+            exit 5
+        fi
+        # Refuse renaming an actively logged-in user so sessions and home ownership cannot corrupt.
+        if command -v loginctl >/dev/null 2>&1; then
+            if loginctl list-sessions --no-legend 2>/dev/null | awk '{print $3}' | grep -Fxq "$OLD_U"; then
+                echo "giri-account-helper: user has an active session; sign out and run from another administrator account" >&2
+                exit 10
+            fi
+        fi
+        if who 2>/dev/null | awk '{print $1}' | grep -Fxq "$OLD_U"; then
+            echo "giri-account-helper: user is currently logged in; sign out first" >&2
+            exit 10
+        fi
+        OLD_ICON="/var/lib/AccountsService/icons/${OLD_U}"
+        NEW_ICON="/var/lib/AccountsService/icons/${NEW_U}"
+        OLD_AS="/var/lib/AccountsService/users/${OLD_U}"
+        NEW_AS="/var/lib/AccountsService/users/${NEW_U}"
+        usermod -l "$NEW_U" -d "$NEW_HOME" -m -- "$OLD_U"
+        if [ -f "$OLD_ICON" ] && [ ! -L "$OLD_ICON" ] && [ ! -e "$NEW_ICON" ]; then
+            mv -f "$OLD_ICON" "$NEW_ICON"
+            chmod 0644 "$NEW_ICON"
+        fi
+        if [ -f "$OLD_AS" ] && [ ! -L "$OLD_AS" ] && [ ! -e "$NEW_AS" ]; then
+            mv -f "$OLD_AS" "$NEW_AS"
+            chmod 0644 "$NEW_AS"
+            if [ -f "$NEW_ICON" ] && [ ! -L "$NEW_ICON" ]; then
+                update_as_user_kv "$NEW_U" "Icon" "$NEW_ICON"
+            fi
+        fi
+        LDM_CFG="/etc/lightdm/lightdm.conf.d/01-giri-defaults.conf"
+        if [ -f "$LDM_CFG" ] && [ ! -L "$LDM_CFG" ]; then
+            if grep -qx "autologin-user=${OLD_U}" "$LDM_CFG"; then
+                _tmp="$(mktemp /etc/lightdm/lightdm.conf.d/.giri-ldm.XXXXXX)"
+                sed "s/^autologin-user=${OLD_U}$/autologin-user=${NEW_U}/" "$LDM_CFG" > "$_tmp"
+                chmod 0644 "$_tmp"
+                mv -f "$_tmp" "$LDM_CFG"
+            fi
+        fi
+        echo "OK:rename-user:${OLD_U}->${NEW_U}"
+        ;;
+
+    set-avatar)
+        [ "$#" -eq 2 ] || { echo "Usage: set-avatar <user> <image-path>" >&2; exit 2; }
+        TARGET="$1"
+        SRC_IMG="$2"
+        require_interactive_user "$TARGET"
+        [ -f "$SRC_IMG" ] && [ ! -L "$SRC_IMG" ] || {
+            echo "giri-account-helper: image path must be a regular non-symlink file" >&2
+            exit 6
+        }
+        IMG_SIZE="$(wc -c < "$SRC_IMG" | tr -d ' ')"
+        if [ -z "$IMG_SIZE" ] || [ "$IMG_SIZE" -le 0 ] || [ "$IMG_SIZE" -gt 4194304 ]; then
+            echo "giri-account-helper: image size must be between 1 byte and 4 MiB" >&2
+            exit 6
+        fi
+        check_magic_image "$SRC_IMG" || {
+            echo "giri-account-helper: only PNG and JPEG images are supported" >&2
+            exit 6
+        }
+        ICON_DIR="/var/lib/AccountsService/icons"
+        mkdir -p "$ICON_DIR"
+        [ ! -L "$ICON_DIR" ] || { echo "giri-account-helper: unsafe AccountsService icon dir" >&2; exit 6; }
+        chmod 0755 "$ICON_DIR"
+        DEST_ICON="${ICON_DIR}/${TARGET}"
+        [ ! -L "$DEST_ICON" ] || { echo "giri-account-helper: refusing symlink destination" >&2; exit 6; }
+        _tmp="$(mktemp "${ICON_DIR}/.giri-icon.XXXXXX")"
+        cp -f "$SRC_IMG" "$_tmp"
+        chmod 0644 "$_tmp"
+        mv -f "$_tmp" "$DEST_ICON"
+        update_as_user_kv "$TARGET" "Icon" "$DEST_ICON"
+        _entry="$(getent passwd "$TARGET")"
+        _uid="$(printf '%s' "$_entry" | cut -d: -f3)"
+        _gid="$(printf '%s' "$_entry" | cut -d: -f4)"
+        _home="$(printf '%s' "$_entry" | cut -d: -f6)"
+        if [ -d "$_home" ] && [ ! -L "$_home" ] && [ ! -L "${_home}/.face" ]; then
+            _htmp="$(mktemp "${_home}/.face.XXXXXX")"
+            cp -f "$SRC_IMG" "$_htmp"
+            chown "${_uid}:${_gid}" "$_htmp"
+            chmod 0644 "$_htmp"
+            mv -f "$_htmp" "${_home}/.face"
+        fi
+        echo "OK:set-avatar:${TARGET}"
+        ;;
+
+    clear-avatar)
+        [ "$#" -eq 1 ] || { echo "Usage: clear-avatar <user>" >&2; exit 2; }
+        TARGET="$1"
+        require_interactive_user "$TARGET"
+        DEST_ICON="/var/lib/AccountsService/icons/${TARGET}"
+        if [ -e "$DEST_ICON" ] && [ ! -L "$DEST_ICON" ]; then
+            rm -f "$DEST_ICON"
+        fi
+        update_as_user_kv "$TARGET" "Icon" ""
+        _home="$(getent passwd "$TARGET" | cut -d: -f6)"
+        if [ -d "$_home" ] && [ ! -L "$_home" ] && [ -e "${_home}/.face" ] && [ ! -L "${_home}/.face" ]; then
+            rm -f "${_home}/.face"
+        fi
+        echo "OK:clear-avatar:${TARGET}"
+        ;;
+
+    set-autologin)
+        [ "$#" -eq 1 ] || { echo "Usage: set-autologin <user|__off__>" >&2; exit 2; }
+        TARGET="$1"
+        if [ "$TARGET" != "__off__" ]; then
+            require_interactive_user "$TARGET"
+        fi
+        LDM_DIR="/etc/lightdm/lightdm.conf.d"
+        LDM_CFG="${LDM_DIR}/01-giri-defaults.conf"
+        mkdir -p "$LDM_DIR"
+        [ ! -L "$LDM_DIR" ] && [ ! -L "$LDM_CFG" ] || {
+            echo "giri-account-helper: unsafe LightDM config symlink" >&2
+            exit 7
+        }
+        _tmp="$(mktemp "${LDM_DIR}/.giri-ldm.XXXXXX")"
+        if [ -f "$LDM_CFG" ]; then
+            awk '!/^autologin-(user|user-timeout|group)=/' "$LDM_CFG" > "$_tmp"
+        else
+            printf '[Seat:*]\ngreeter-session=giri-greeter-native\nuser-session=giri-space-modern\ndisplay-setup-script=/usr/bin/giri-display-setup\n' > "$_tmp"
+        fi
+        if ! grep -qx '\[Seat:\*\]' "$_tmp"; then
+            printf '[Seat:*]\n' > "${_tmp}.hdr"
+            cat "$_tmp" >> "${_tmp}.hdr"
+            mv -f "${_tmp}.hdr" "$_tmp"
+        fi
+        if [ "$TARGET" != "__off__" ]; then
+            groupadd -f -r autologin
+            usermod -aG autologin "$TARGET"
+            printf 'autologin-user=%s\nautologin-user-timeout=0\n' "$TARGET" >> "$_tmp"
+        fi
+        chmod 0644 "$_tmp"
+        mv -f "$_tmp" "$LDM_CFG"
+        echo "OK:set-autologin:${TARGET}"
+        ;;
+
+    *)
+        echo "giri-account-helper: unsupported action '$ACTION'" >&2
+        exit 2
+        ;;
+esac

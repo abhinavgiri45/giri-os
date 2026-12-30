@@ -600,6 +600,21 @@ private:
         }
 
         (void)FirstBootModel::writeCompletionFlag(m_userFlag, m_sysFlag, m_liveSession);
+        if (!m_liveSession) {
+            const QString home = QString::fromLocal8Bit(std::getenv("HOME"));
+            if (!home.isEmpty()) {
+                QFile::remove(home + QStringLiteral("/.config/autostart/giri-welcome.desktop"));
+                QFile::remove(home + QStringLiteral("/Desktop/giri-welcome.desktop"));
+                QFile::remove(home + QStringLiteral("/.config/giri/logs/welcome.log"));
+                const QString appsDir = home + QStringLiteral("/.local/share/applications");
+                QDir().mkpath(appsDir);
+                QFile hideDesk(appsDir + QStringLiteral("/giri-welcome.desktop"));
+                if (hideDesk.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+                    hideDesk.write("[Desktop Entry]\nType=Application\nName=Giri Welcome\nHidden=true\nNoDisplay=true\n");
+                    hideDesk.close();
+                }
+            }
+        }
         close();
     }
 };

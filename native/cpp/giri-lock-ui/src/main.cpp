@@ -21,6 +21,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QPainter>
+#include <QPainterPath>
 #include <QRectF>
 #include <QScreen>
 #include <QString>
@@ -78,21 +79,28 @@ QString resolveWallpaperPath() {
     return {};
 }
 
-std::pair<QString, QString> resolveIdentity() {
+struct LockIdentity {
+    QString displayName;
+    QString username;
+    QString avatarPath;
+};
+
+LockIdentity resolveIdentity() {
     giri_accounts_list_t list{};
     if (giri_accounts_discover(nullptr, &list) == GIRI_ACCOUNTS_OK) {
         for (std::size_t i = 0; i < list.count; ++i) {
             if (list.entries[i].is_current) {
                 return {
                     QString::fromUtf8(list.entries[i].display_name),
-                    QString::fromUtf8(list.entries[i].username)
+                    QString::fromUtf8(list.entries[i].username),
+                    QString::fromUtf8(list.entries[i].avatar_path)
                 };
             }
         }
     }
     const char* envUser = std::getenv("USER");
     const QString u = (envUser && envUser[0] != '\0') ? QString::fromUtf8(envUser) : QStringLiteral("user");
-    return {u, u};
+    return {u, u, {}};
 }
 
 QImage renderLockImage(int width, int height, const QColor& accent, bool reducedMotion) {
@@ -167,19 +175,47 @@ QImage renderLockImage(int width, int height, const QColor& accent, bool reduced
     p.drawLine(QPointF(g.cardX0 + g.cardRadius, g.cardY0 + 1), QPointF(g.cardX1 - g.cardRadius, g.cardY0 + 1));
 
     // Rounded-square identity badge (zero circular avatar ring)
-    const auto [dispName, userName] = resolveIdentity();
+    const auto ident = resolveIdentity();
+    const QString dispName = ident.displayName;
+    const QString userName = ident.username;
     const QRectF badgeRect(g.cx - g.badgeSize / 2.0, g.badgeY0, g.badgeSize, g.badgeSize);
-    QColor badgeRim = accent;
-    badgeRim.setAlpha(190);
-    p.setBrush(QColor(18, 39, 74, 242));
-    p.setPen(QPen(badgeRim, 2.0));
-    p.drawRoundedRect(badgeRect, g.badgeRadius, g.badgeRadius);
+    bool drewAvatar = false;
+    if (!ident.avatarPath.isEmpty()) {
+        const QFileInfo afi(ident.avatarPath);
+        if (afi.exists() && afi.isFile() && !afi.isSymLink() && afi.isReadable() && afi.size() <= 4 * 1024 * 1024) {
+            QImage rawAv(ident.avatarPath);
+            if (!rawAv.isNull()) {
+                QImage scaled = rawAv.scaled(g.badgeSize, g.badgeSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+                const int sx = std::max(0, (scaled.width() - g.badgeSize) / 2);
+                const int sy = std::max(0, (scaled.height() - g.badgeSize) / 2);
+                p.save();
+                QPainterPath clipPath;
+                clipPath.addRoundedRect(badgeRect, g.badgeRadius, g.badgeRadius);
+                p.setClipPath(clipPath);
+                p.drawImage(badgeRect, scaled.copy(sx, sy, g.badgeSize, g.badgeSize));
+                p.restore();
+                QColor badgeRim = accent;
+                badgeRim.setAlpha(190);
+                p.setBrush(Qt::NoBrush);
+                p.setPen(QPen(badgeRim, 2.0));
+                p.drawRoundedRect(badgeRect, g.badgeRadius, g.badgeRadius);
+                drewAvatar = true;
+            }
+        }
+    }
+    if (!drewAvatar) {
+        QColor badgeRim = accent;
+        badgeRim.setAlpha(190);
+        p.setBrush(QColor(18, 39, 74, 242));
+        p.setPen(QPen(badgeRim, 2.0));
+        p.drawRoundedRect(badgeRect, g.badgeRadius, g.badgeRadius);
 
-    QFont initFont(QStringLiteral("Inter"), std::max(14, g.badgeSize / 2), QFont::Bold);
-    p.setFont(initFont);
-    p.setPen(QColor(241, 245, 249, 248));
-    const QString initial = dispName.isEmpty() ? QStringLiteral("U") : dispName.left(1).toUpper();
-    p.drawText(badgeRect, Qt::AlignCenter, initial);
+        QFont initFont(QStringLiteral("Inter"), std::max(14, g.badgeSize / 2), QFont::Bold);
+        p.setFont(initFont);
+        p.setPen(QColor(241, 245, 249, 248));
+        const QString initial = dispName.isEmpty() ? QStringLiteral("U") : dispName.left(1).toUpper();
+        p.drawText(badgeRect, Qt::AlignCenter, initial);
+    }
 
     // Display name & @username
     QFont nameFont(QStringLiteral("Inter"), g.compact ? 14 : 17, QFont::Bold);

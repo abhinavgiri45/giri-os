@@ -58,10 +58,34 @@ fi
 mkdir -p /etc/default/grub.d
 cat << 'EOF' > /etc/default/grub.d/90-giri-splash.cfg
 GRUB_DISTRIBUTOR="Giri OS"
+GRUB_TIMEOUT=5
+GRUB_DISABLE_RECOVERY=false
+GRUB_BACKGROUND=""
 GRUB_CMDLINE_LINUX_DEFAULT="quiet splash loglevel=3 udev.log_priority=3 vt.global_cursor_default=0"
 GRUB_THEME="/usr/share/grub/themes/giri/theme.txt"
 EOF
 chmod 0644 /etc/default/grub.d/90-giri-splash.cfg
+if [ -f /usr/share/desktop-base/grub_background.sh ]; then
+    chmod 0644 /usr/share/desktop-base/grub_background.sh
+    printf '#!/bin/sh\nWALLPAPER=\n' > /usr/share/desktop-base/grub_background.sh
+fi
+if [ -d /usr/share/grub/themes/giri ]; then
+    if [ -f /usr/share/grub/unicode.pf2 ] && [ ! -f /usr/share/grub/themes/giri/unicode.pf2 ]; then
+        cp -f /usr/share/grub/unicode.pf2 /usr/share/grub/themes/giri/unicode.pf2 || true
+    fi
+    if command -v grub-mkfont >/dev/null 2>&1; then
+        if [ -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ]; then
+            grub-mkfont --output=/usr/share/grub/themes/giri/dejavu-sans-bold-16.pf2 --name="DejaVu Sans Bold 16" --size=16 /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf || true
+        fi
+        if [ -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
+            grub-mkfont --output=/usr/share/grub/themes/giri/dejavu-sans-13.pf2 --name="DejaVu Sans Regular 13" --size=13 /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf || true
+            grub-mkfont --output=/usr/share/grub/themes/giri/dejavu-sans-12.pf2 --name="DejaVu Sans Regular 12" --size=12 /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf || true
+        fi
+        if [ -f /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf ]; then
+            grub-mkfont --output=/usr/share/grub/themes/giri/unifont-16.pf2 --name="Unifont Regular 16" --size=16 /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf || true
+        fi
+    fi
+fi
 
 # 4. Configure Default Live User Privileges (giri & autologin)
 groupadd -f -r autologin
@@ -158,7 +182,7 @@ Hidden=true
 EOF
     chmod 0644 "/usr/local/share/applications/${desk_id}.desktop"
 done
-rm -rf /etc/calamares/branding/debian
+rm -rf /etc/calamares/branding/debian /usr/share/calamares/branding/debian
 rm -f /usr/share/applications/install-debian.desktop
 
 # 6. Ensure Giri Space Desktop & Session Executables are Linked

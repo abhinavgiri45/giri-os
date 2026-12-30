@@ -58,6 +58,26 @@ override_dh_auto_install:
 		install -D -m 0755 $(CURDIR)/system/bin/giri-pkg-helper \
 			$(CURDIR)/debian/giri-os-native/usr/bin/giri-pkg-helper; \
 	fi
+	if [ -f $(CURDIR)/system/polkit/com.girios.accounts.policy ]; then \
+		install -D -m 0644 $(CURDIR)/system/polkit/com.girios.accounts.policy \
+			$(CURDIR)/debian/giri-os-native/usr/share/polkit-1/actions/com.girios.accounts.policy; \
+	fi
+	if [ -f $(CURDIR)/system/bin/giri-account-helper ]; then \
+		install -D -m 0755 $(CURDIR)/system/bin/giri-account-helper \
+			$(CURDIR)/debian/giri-os-native/usr/bin/giri-account-helper; \
+	fi
+	if [ -f $(CURDIR)/system/polkit/com.girios.welcome.policy ]; then \
+		install -D -m 0644 $(CURDIR)/system/polkit/com.girios.welcome.policy \
+			$(CURDIR)/debian/giri-os-native/usr/share/polkit-1/actions/com.girios.welcome.policy; \
+	fi
+	if [ -f $(CURDIR)/system/bin/giri-welcome-cleanup ]; then \
+		install -D -m 0755 $(CURDIR)/system/bin/giri-welcome-cleanup \
+			$(CURDIR)/debian/giri-os-native/usr/bin/giri-welcome-cleanup; \
+	fi
+	if [ -f $(CURDIR)/system/etc/40-libinput.conf ]; then \
+		install -D -m 0644 $(CURDIR)/system/etc/40-libinput.conf \
+			$(CURDIR)/debian/giri-os-native/etc/X11/xorg.conf.d/40-libinput.conf; \
+	fi
 	if [ -f $(CURDIR)/desktop/giri-space/shortcuts/giri-store.desktop ]; then \
 		install -D -m 0644 $(CURDIR)/desktop/giri-space/shortcuts/giri-store.desktop \
 			$(CURDIR)/debian/giri-os-native/usr/share/applications/giri-store.desktop; \

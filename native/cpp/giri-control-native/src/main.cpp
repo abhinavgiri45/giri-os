@@ -23,8 +23,11 @@
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QFormLayout>
@@ -33,6 +36,7 @@
 #include <QIcon>
 #include <QImage>
 #include <QImageReader>
+#include <QInputDialog>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -40,7 +44,9 @@
 #include <QListWidget>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QMessageBox>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPen>
 #include <QPixmap>
 #include <QPolygonF>
@@ -53,6 +59,7 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QTemporaryFile>
 #include <QTimeZone>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
@@ -304,13 +311,201 @@ QIcon renderSectionIcon(const QString& key, int size = 18) {
     return QIcon(pm);
 }
 
+class WheelGuardFilter final : public QObject {
+public:
+    explicit WheelGuardFilter(QObject* parent = nullptr) : QObject(parent) {}
+protected:
+    bool eventFilter(QObject* watched, QEvent* ev) override {
+        if (ev->type() == QEvent::Wheel) {
+            if (auto* w = qobject_cast<QWidget*>(watched); w && !w->hasFocus()) {
+                ev->ignore();
+                return true;
+            }
+        }
+        return QObject::eventFilter(watched, ev);
+    }
+};
+
 QWidget* wrapScrollable(QWidget* inner) {
     auto* scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setFrameShape(QFrame::NoFrame);
+    auto* guard = new WheelGuardFilter(scroll);
+    for (QComboBox* cb : inner->findChildren<QComboBox*>()) {
+        cb->setFocusPolicy(Qt::StrongFocus);
+        cb->installEventFilter(guard);
+    }
+    for (QSlider* sl : inner->findChildren<QSlider*>()) {
+        sl->setFocusPolicy(Qt::StrongFocus);
+        sl->installEventFilter(guard);
+    }
     scroll->setWidget(inner);
     return scroll;
+}
+
+QPixmap renderAccountAvatar(const QString& avatarPath, const QString& fallbackInitial, int size) {
+    QPixmap pm(size, size);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    const QRectF r(1.0, 1.0, static_cast<qreal>(size - 2), static_cast<qreal>(size - 2));
+    QPainterPath clip;
+    clip.addRoundedRect(r, std::max(8.0, size * 0.22), std::max(8.0, size * 0.22));
+    bool drew = false;
+    if (!avatarPath.isEmpty()) {
+        const QFileInfo fi(avatarPath);
+        if (fi.exists() && fi.isFile() && !fi.isSymLink() && fi.isReadable() && fi.size() <= 4 * 1024 * 1024) {
+            QImage raw(avatarPath);
+            if (!raw.isNull()) {
+                QImage sc = raw.scaled(size, size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+                const int sx = std::max(0, (sc.width() - size) / 2);
+                const int sy = std::max(0, (sc.height() - size) / 2);
+                p.save();
+                p.setClipPath(clip);
+                p.drawImage(r, sc.copy(sx, sy, size, size));
+                p.restore();
+                drew = true;
+            }
+        }
+    }
+    if (!drew) {
+        p.fillPath(clip, QColor(18, 39, 74));
+        QFont f = p.font();
+        f.setBold(true);
+        f.setPixelSize(std::max(14, size / 2));
+        p.setFont(f);
+        p.setPen(QColor(241, 245, 249));
+        p.drawText(r, Qt::AlignCenter, fallbackInitial.isEmpty() ? QStringLiteral("U") : fallbackInitial.left(1).toUpper());
+    }
+    p.setPen(QPen(QColor(56, 189, 248, 175), 1.5));
+    p.drawPath(clip);
+    return pm;
+}
+
+bool runAccountHelper(const QStringList& helperArgs, QString& outMessage) {
+    const QString pkexec = QStandardPaths::findExecutable(QStringLiteral("pkexec"));
+    const QString helper = QStringLiteral("/usr/bin/giri-account-helper");
+    if (pkexec.isEmpty() || !QFileInfo::exists(helper)) {
+        outMessage = QStringLiteral("Account helper (/usr/bin/giri-account-helper) or pkexec is unavailable.");
+        return false;
+    }
+    QProcess proc;
+    QStringList args;
+    args << helper;
+    args.append(helperArgs);
+    proc.start(pkexec, args);
+    if (!proc.waitForFinished(60000)) {
+        proc.kill();
+        (void)proc.waitForFinished(500);
+        outMessage = QStringLiteral("Account operation timed out waiting for authentication.");
+        return false;
+    }
+    const QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+    const QString out = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+        outMessage = !err.isEmpty() ? err : (!out.isEmpty() ? out : QStringLiteral("Operation cancelled or denied."));
+        return false;
+    }
+    outMessage = out;
+    return true;
+}
+
+bool pickAndCropAvatar(QWidget* parent, const QString& filePath, QImage& outCropped) {
+    const QFileInfo fi(filePath);
+    if (!fi.exists() || !fi.isFile() || fi.isSymLink() || fi.size() <= 0 || fi.size() > 4 * 1024 * 1024) {
+        QMessageBox::warning(parent, QStringLiteral("Invalid Image"),
+                             QStringLiteral("Please choose a regular PNG or JPEG file under 4 MiB."));
+        return false;
+    }
+    QImageReader reader(filePath);
+    const QByteArray fmt = reader.format().toLower();
+    if (fmt != "png" && fmt != "jpeg" && fmt != "jpg") {
+        QMessageBox::warning(parent, QStringLiteral("Unsupported Format"),
+                             QStringLiteral("Only PNG and JPEG profile pictures are supported."));
+        return false;
+    }
+    const QImage src = reader.read();
+    if (src.isNull() || src.width() < 16 || src.height() < 16) {
+        QMessageBox::warning(parent, QStringLiteral("Unreadable Image"),
+                             QStringLiteral("The selected image could not be decoded safely."));
+        return false;
+    }
+
+    QDialog dlg(parent);
+    dlg.setWindowTitle(QStringLiteral("Position & Crop Profile Picture"));
+    auto* lay = new QVBoxLayout(&dlg);
+    auto* preview = new QLabel(&dlg);
+    preview->setFixedSize(220, 220);
+    preview->setAlignment(Qt::AlignCenter);
+    lay->addWidget(preview, 0, Qt::AlignHCenter);
+
+    auto* form = new QFormLayout;
+    auto* zoom = new QSlider(Qt::Horizontal, &dlg);
+    zoom->setRange(100, 250);
+    zoom->setValue(100);
+    auto* offX = new QSlider(Qt::Horizontal, &dlg);
+    offX->setRange(-100, 100);
+    offX->setValue(0);
+    auto* offY = new QSlider(Qt::Horizontal, &dlg);
+    offY->setRange(-100, 100);
+    offY->setValue(0);
+    form->addRow(QStringLiteral("Zoom:"), zoom);
+    form->addRow(QStringLiteral("Horizontal:"), offX);
+    form->addRow(QStringLiteral("Vertical:"), offY);
+    lay->addLayout(form);
+
+    auto makeCrop = [&src, zoom, offX, offY]() -> QImage {
+        const double z = static_cast<double>(zoom->value()) / 100.0;
+        const int baseSide = std::min(src.width(), src.height());
+        const int cropSide = std::max(16, static_cast<int>(baseSide / z));
+        const int maxDx = std::max(0, src.width() - cropSide);
+        const int maxDy = std::max(0, src.height() - cropSide);
+        const int x = std::clamp(maxDx / 2 + (maxDx * offX->value()) / 200, 0, maxDx);
+        const int y = std::clamp(maxDy / 2 + (maxDy * offY->value()) / 200, 0, maxDy);
+        return src.copy(x, y, cropSide, cropSide).scaled(256, 256, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    };
+    auto refresh = [preview, &makeCrop]() {
+        const QImage c = makeCrop();
+        QPixmap pm(220, 220);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QPainterPath clip;
+        clip.addRoundedRect(QRectF(2, 2, 216, 216), 36, 36);
+        p.setClipPath(clip);
+        p.drawImage(QRectF(2, 2, 216, 216), c);
+        preview->setPixmap(pm);
+    };
+    QObject::connect(zoom, &QSlider::valueChanged, &dlg, refresh);
+    QObject::connect(offX, &QSlider::valueChanged, &dlg, refresh);
+    QObject::connect(offY, &QSlider::valueChanged, &dlg, refresh);
+    refresh();
+
+    auto* btns = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dlg);
+    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(btns);
+    if (dlg.exec() != QDialog::Accepted) {
+        return false;
+    }
+    outCropped = makeCrop();
+    return !outCropped.isNull();
+}
+
+QString readConfiguredAutologinUser() {
+    QFile f(QStringLiteral("/etc/lightdm/lightdm.conf.d/01-giri-defaults.conf"));
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return {};
+    }
+    while (!f.atEnd()) {
+        const QString line = QString::fromUtf8(f.readLine()).trimmed();
+        if (line.startsWith(QStringLiteral("autologin-user="))) {
+            return line.mid(15).trimmed();
+        }
+    }
+    return {};
 }
 
 QWidget* makeCard(const QString& title, const QString& subtitle, QFormLayout*& outForm) {
@@ -1622,22 +1817,159 @@ private:
 
     QWidget* buildUsersPage() {
         QVBoxLayout* body = nullptr;
-        QWidget* page = makePageShell(QStringLiteral("Real interactive local user accounts discovered via libgiriaccounts."), body);
+        QWidget* page = makePageShell(QStringLiteral("Manage display name, Linux username, profile picture, password, and automatic login."), body);
 
         QFormLayout* form = nullptr;
-        body->addWidget(makeCard(QStringLiteral("Local Accounts"), QString(), form));
+        body->addWidget(makeCard(QStringLiteral("Local Accounts"),
+            QStringLiteral("Administrative changes authenticate via Polkit (/usr/bin/giri-account-helper)."), form));
+        const QString currentAutoUser = readConfiguredAutologinUser();
+        auto* statusLbl = new QLabel(QStringLiteral("Ready."));
+        statusLbl->setObjectName(QStringLiteral("Muted"));
+        statusLbl->setWordWrap(true);
+
         giri_accounts_list_t list{};
         if (giri_accounts_discover(nullptr, &list) == GIRI_ACCOUNTS_OK && list.count > 0) {
             for (std::size_t i = 0; i < list.count; ++i) {
                 const auto& u = list.entries[i];
-                const QString detail = QStringLiteral("UID %1  •  %2%3")
-                    .arg(u.uid).arg(QString::fromUtf8(u.shell))
-                    .arg(u.is_current ? QStringLiteral(" (current session)") : QString());
-                form->addRow(QString::fromUtf8(u.username) + QLatin1Char(':'), new QLabel(detail));
+                const QString uName = QString::fromUtf8(u.username);
+                const QString dName = QString::fromUtf8(u.display_name).trimmed().isEmpty()
+                    ? uName : QString::fromUtf8(u.display_name);
+                const QString avPath = QString::fromUtf8(u.avatar_path);
+                const bool isAuto = (!currentAutoUser.isEmpty() && currentAutoUser == uName);
+
+                auto* rowWrap = new QWidget;
+                auto* h = new QHBoxLayout(rowWrap);
+                h->setContentsMargins(0, 4, 0, 4);
+                h->setSpacing(12);
+                auto* avLbl = new QLabel;
+                avLbl->setFixedSize(52, 52);
+                avLbl->setPixmap(renderAccountAvatar(avPath, dName.left(1), 52));
+                h->addWidget(avLbl);
+
+                auto* info = new QVBoxLayout;
+                info->setSpacing(2);
+                auto* titleLbl = new QLabel(QStringLiteral("%1  (@%2)").arg(dName, uName));
+                titleLbl->setStyleSheet(QStringLiteral("font-weight: 700;"));
+                const QString meta = QStringLiteral("UID %1  •  %2%3%4")
+                    .arg(u.uid)
+                    .arg(QString::fromUtf8(u.shell))
+                    .arg(u.is_current ? QStringLiteral("  •  current session") : QString())
+                    .arg(isAuto ? QStringLiteral("  •  autologin enabled") : QString());
+                auto* metaLbl = new QLabel(meta);
+                metaLbl->setObjectName(QStringLiteral("Muted"));
+                info->addWidget(titleLbl);
+                info->addWidget(metaLbl);
+
+                auto* btnRow = new QHBoxLayout;
+                btnRow->setSpacing(6);
+                auto* nameBtn = new QPushButton(QStringLiteral("Display Name..."));
+                connect(nameBtn, &QPushButton::clicked, this, [this, uName, dName, titleLbl, statusLbl]() {
+                    bool ok = false;
+                    const QString next = QInputDialog::getText(this, QStringLiteral("Change Display Name"),
+                        QStringLiteral("Display name for @%1 (does not change Linux login username):").arg(uName),
+                        QLineEdit::Normal, dName, &ok).trimmed();
+                    if (!ok || next.isEmpty() || next == dName) return;
+                    QString msg;
+                    if (runAccountHelper({QStringLiteral("set-display-name"), uName, next}, msg)) {
+                        titleLbl->setText(QStringLiteral("%1  (@%2)").arg(next, uName));
+                        statusLbl->setText(QStringLiteral("Updated display name for @%1.").arg(uName));
+                    } else {
+                        statusLbl->setText(msg);
+                    }
+                });
+
+                auto* renameBtn = new QPushButton(QStringLiteral("Linux Username..."));
+                connect(renameBtn, &QPushButton::clicked, this, [this, uName, statusLbl]() {
+                    const auto ans = QMessageBox::warning(this, QStringLiteral("Change Linux Login Username"),
+                        QStringLiteral("Renaming @%1 changes the system login name, moves /home/%1, and preserves UID/ownership/groups.\n\n"
+                                       "For safety, the account must NOT have an active session (sign out and use another administrator account). Continue?").arg(uName),
+                        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+                    if (ans != QMessageBox::Yes) return;
+                    bool ok = false;
+                    const QString nextU = QInputDialog::getText(this, QStringLiteral("New Linux Username"),
+                        QStringLiteral("Enter new Linux username for @%1:").arg(uName),
+                        QLineEdit::Normal, uName, &ok).trimmed();
+                    if (!ok || nextU.isEmpty() || nextU == uName) return;
+                    QString msg;
+                    if (runAccountHelper({QStringLiteral("rename-user"), uName, nextU}, msg)) {
+                        statusLbl->setText(QStringLiteral("Renamed @%1 to @%2. Reopen Settings to refresh list.").arg(uName, nextU));
+                    } else {
+                        statusLbl->setText(msg);
+                    }
+                });
+
+                auto* picBtn = new QPushButton(QStringLiteral("Picture..."));
+                connect(picBtn, &QPushButton::clicked, this, [this, uName, dName, avLbl, statusLbl]() {
+                    const QString file = QFileDialog::getOpenFileName(this, QStringLiteral("Choose Profile Picture"),
+                        QDir::homePath(), QStringLiteral("Images (*.png *.jpg *.jpeg)"));
+                    if (file.isEmpty()) return;
+                    QImage cropped;
+                    if (!pickAndCropAvatar(this, file, cropped)) return;
+                    QTemporaryFile tmp(QDir::tempPath() + QStringLiteral("/giri-avatar-XXXXXX.png"));
+                    tmp.setAutoRemove(true);
+                    if (!tmp.open() || !cropped.save(&tmp, "PNG")) {
+                        statusLbl->setText(QStringLiteral("Failed to write temporary cropped PNG."));
+                        return;
+                    }
+                    tmp.flush();
+                    QString msg;
+                    if (runAccountHelper({QStringLiteral("set-avatar"), uName, tmp.fileName()}, msg)) {
+                        avLbl->setPixmap(renderAccountAvatar(tmp.fileName(), dName.left(1), 52));
+                        statusLbl->setText(QStringLiteral("Updated profile picture for @%1 (greeter, lock screen, switcher).").arg(uName));
+                    } else {
+                        statusLbl->setText(msg);
+                    }
+                });
+
+                auto* clrPicBtn = new QPushButton(QStringLiteral("Default Pic"));
+                connect(clrPicBtn, &QPushButton::clicked, this, [uName, dName, avLbl, statusLbl]() {
+                    QString msg;
+                    if (runAccountHelper({QStringLiteral("clear-avatar"), uName}, msg)) {
+                        avLbl->setPixmap(renderAccountAvatar({}, dName.left(1), 52));
+                        statusLbl->setText(QStringLiteral("Restored default avatar for @%1.").arg(uName));
+                    } else {
+                        statusLbl->setText(msg);
+                    }
+                });
+
+                auto* autoBtn = new QPushButton(isAuto ? QStringLiteral("Disable Autologin") : QStringLiteral("Enable Autologin"));
+                autoBtn->setProperty("giriAutoOn", isAuto);
+                connect(autoBtn, &QPushButton::clicked, this, [this, uName, autoBtn, statusLbl]() {
+                    const bool curAuto = autoBtn->property("giriAutoOn").toBool();
+                    if (!curAuto) {
+                        const auto warn = QMessageBox::warning(this, QStringLiteral("Enable Automatic Login?"),
+                            QStringLiteral("Automatic login signs into @%1 WITHOUT asking for a password when this computer turns on.\n\n"
+                                           "Anyone with physical access can use this account immediately. Enable automatic login?").arg(uName),
+                            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+                        if (warn != QMessageBox::Yes) return;
+                    }
+                    QString msg;
+                    if (runAccountHelper({QStringLiteral("set-autologin"), curAuto ? QStringLiteral("__off__") : uName}, msg)) {
+                        const bool nextAuto = !curAuto;
+                        autoBtn->setProperty("giriAutoOn", nextAuto);
+                        autoBtn->setText(nextAuto ? QStringLiteral("Disable Autologin") : QStringLiteral("Enable Autologin"));
+                        statusLbl->setText(nextAuto
+                            ? QStringLiteral("Automatic login enabled for @%1.").arg(uName)
+                            : QStringLiteral("Automatic login disabled. Password required at next boot."));
+                    } else {
+                        statusLbl->setText(msg);
+                    }
+                });
+
+                btnRow->addWidget(nameBtn);
+                btnRow->addWidget(renameBtn);
+                btnRow->addWidget(picBtn);
+                btnRow->addWidget(clrPicBtn);
+                btnRow->addWidget(autoBtn);
+                btnRow->addStretch();
+                info->addLayout(btnRow);
+                h->addLayout(info, 1);
+                form->addRow(rowWrap);
             }
         } else {
             form->addRow(QStringLiteral("Accounts:"), new QLabel(QStringLiteral("Unable to enumerate local interactive users.")));
         }
+
         const QString swBin = findFirstExecutable({QStringLiteral("giri-account-switcher-native")});
         auto* switchBtn = new QPushButton(swBin.isEmpty() ? QStringLiteral("Account Switcher (Unavailable)") : QStringLiteral("Open Account Switcher"));
         switchBtn->setMinimumHeight(32);
@@ -1645,7 +1977,7 @@ private:
         connect(switchBtn, &QPushButton::clicked, this, [swBin]() { (void)QProcess::startDetached(swBin, {}); });
 
         const QString termBin = findFirstExecutable({QStringLiteral("kitty"), QStringLiteral("xfce4-terminal"), QStringLiteral("xterm")});
-        auto* passwdBtn = new QPushButton(termBin.isEmpty() ? QStringLiteral("Change Password (No Terminal)") : QStringLiteral("Change Password (Terminal)"));
+        auto* passwdBtn = new QPushButton(termBin.isEmpty() ? QStringLiteral("Change Password (No Terminal)") : QStringLiteral("Change Password (PAM Terminal)"));
         passwdBtn->setMinimumHeight(32);
         passwdBtn->setEnabled(!termBin.isEmpty());
         connect(passwdBtn, &QPushButton::clicked, this, [termBin]() {
@@ -1653,6 +1985,8 @@ private:
         });
         form->addRow(QStringLiteral("Switch User:"), switchBtn);
         form->addRow(QStringLiteral("Password:"), passwdBtn);
+        form->addRow(QStringLiteral("Note:"), new QLabel(QStringLiteral("Password changes run interactively via PAM (current password required; never logged).")));
+        form->addRow(QStringLiteral("Status:"), statusLbl);
         body->addStretch();
         return page;
     }
@@ -2215,14 +2549,26 @@ private:
             cpuRow.notes = hw.cpu.sse4_2_supported ? "SSE4.2 supported." : "Legacy CPU instruction set.";
             addRow(cpuRow, 0x0000U);
 
-            const auto gpuRow = giri::shell::DriverCatalogModel::classifyGpuDriver(
+            bool hasFwHint = true;
+            if (hw.gpu.vendor_id == 0x1002U) {
+                hasFwHint = QDir(QStringLiteral("/lib/firmware/amdgpu")).exists()
+                         || QDir(QStringLiteral("/lib/firmware/radeon")).exists();
+            } else if (hw.gpu.vendor_id == 0x8086U && !hw.gpu.is_intel_hd_2000 && !hw.gpu.is_intel_legacy) {
+                hasFwHint = QDir(QStringLiteral("/lib/firmware/i915")).exists();
+            }
+            auto gpuRow = giri::shell::DriverCatalogModel::classifyGpuDriver(
                 hw.gpu.vendor_id,
                 hw.gpu.device_id,
                 hw.gpu.model,
                 hw.gpu.driver,
                 hw.gpu.drm_kms_active,
-                true,
+                hasFwHint,
                 hw.gpu.vulkan_hardware_supported);
+            if (hw.gpu.is_intel_hd_2000 || (hw.gpu.vendor_id == 0x8086U && hw.gpu.device_id == 0x0102U)) {
+                gpuRow.notes += " [Driver loaded: " + std::string(hw.gpu.driver[0] ? hw.gpu.driver : "none") + " | Hardware: NOT TESTED on bare-metal HD 2000]";
+            } else if (!gpuRow.activeDriver.empty() && gpuRow.activeDriver != "none") {
+                gpuRow.notes += " [Driver loaded: " + gpuRow.activeDriver + " | Hardware: Not independently tested]";
+            }
             addRow(gpuRow, hw.gpu.vendor_id);
         }
 

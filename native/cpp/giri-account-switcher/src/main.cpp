@@ -11,9 +11,13 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QFile>
+#include <QFileInfo>
 #include <QHBoxLayout>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QPainter>
+#include <QPainterPath>
 #include <QProcess>
 #include <QPushButton>
 #include <QScreen>
@@ -245,7 +249,36 @@ private:
             const QString userSub = mu.disambiguateUsername
                 ? QStringLiteral("\n@") + QString::fromStdString(mu.username)
                 : QStringLiteral("");
-            card->setText(QStringLiteral("[%1]  %2%3\n%4").arg(badge, shownName, userSub, role));
+            bool paintedAvatar = false;
+            if (!mu.avatarPath.empty()) {
+                const QString ap = QString::fromStdString(mu.avatarPath);
+                const QFileInfo fi(ap);
+                if (fi.exists() && fi.isFile() && !fi.isSymLink() && fi.isReadable() && fi.size() <= 4 * 1024 * 1024) {
+                    QImage rawImg(ap);
+                    if (!rawImg.isNull()) {
+                        const int sz = 44;
+                        QImage scaled = rawImg.scaled(sz, sz, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+                        const int sx = std::max(0, (scaled.width() - sz) / 2);
+                        const int sy = std::max(0, (scaled.height() - sz) / 2);
+                        QImage cropped = scaled.copy(sx, sy, sz, sz);
+                        QPixmap rounded(sz, sz);
+                        rounded.fill(Qt::transparent);
+                        QPainter apPainter(&rounded);
+                        apPainter.setRenderHint(QPainter::Antialiasing, true);
+                        QPainterPath apPath;
+                        apPath.addRoundedRect(QRectF(0, 0, sz, sz), 10.0, 10.0);
+                        apPainter.setClipPath(apPath);
+                        apPainter.drawImage(0, 0, cropped);
+                        card->setIcon(QIcon(rounded));
+                        card->setIconSize(QSize(sz, sz));
+                        card->setText(QStringLiteral("%1%2\n%3").arg(shownName, userSub, role));
+                        paintedAvatar = true;
+                    }
+                }
+            }
+            if (!paintedAvatar) {
+                card->setText(QStringLiteral("[%1]  %2%3\n%4").arg(badge, shownName, userSub, role));
+            }
             card->setAccessibleName(QStringLiteral("%1, %2").arg(shownName, role));
             card->setMinimumSize(172, 128);
             // Rounded-square card styling — zero circular badges

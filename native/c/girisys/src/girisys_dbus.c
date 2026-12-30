@@ -615,6 +615,75 @@ giri_sys_status_t giri_sys_set_wifi_enabled(bool enabled, char *err_buf, size_t 
 #endif
 }
 
+giri_sys_status_t giri_sys_set_bluetooth_powered(bool powered, char *err_buf, size_t err_sz) {
+#ifdef GIRI_HAVE_SDBUS
+    sd_bus *bus = NULL;
+    sd_bus_error err = SD_BUS_ERROR_NULL;
+    sd_bus_message *reply = NULL;
+    sd_bus_message *call_msg = NULL;
+    char adapter_path[256] = {0};
+    int rc;
+
+    if (sd_bus_open_system(&bus) < 0 || !bus) {
+        set_err_msg(err_buf, err_sz, "System D-Bus is unavailable.");
+        return GIRI_SYS_ERR_UNAVAILABLE;
+    }
+    (void)sd_bus_set_method_call_timeout(bus, 1500000ULL);
+    rc = sd_bus_message_new_method_call(
+        bus, &call_msg, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects");
+    if (rc >= 0 && call_msg) {
+        (void)sd_bus_message_set_auto_start(call_msg, 0);
+        rc = sd_bus_call(bus, call_msg, 1500000ULL, &err, &reply);
+        sd_bus_message_unref(call_msg);
+    } else {
+        rc = -1;
+    }
+    if (rc >= 0 && reply && sd_bus_message_enter_container(reply, SD_BUS_TYPE_ARRAY, "{oa{sa{sv}}}") >= 0) {
+        while (adapter_path[0] == '\0' && sd_bus_message_enter_container(reply, SD_BUS_TYPE_DICT_ENTRY, "oa{sa{sv}}") > 0) {
+            const char *obj_path = NULL;
+            if (sd_bus_message_read(reply, "o", &obj_path) >= 0 &&
+                sd_bus_message_enter_container(reply, SD_BUS_TYPE_ARRAY, "{sa{sv}}") >= 0) {
+                while (sd_bus_message_enter_container(reply, SD_BUS_TYPE_DICT_ENTRY, "sa{sv}") > 0) {
+                    const char *iface = NULL;
+                    if (sd_bus_message_read(reply, "s", &iface) >= 0 && iface &&
+                        strcmp(iface, "org.bluez.Adapter1") == 0 && obj_path && obj_path[0] != '\0') {
+                        sys_copy(adapter_path, sizeof(adapter_path), obj_path);
+                    }
+                    (void)sd_bus_message_skip(reply, "a{sv}");
+                    (void)sd_bus_message_exit_container(reply);
+                }
+                (void)sd_bus_message_exit_container(reply);
+            }
+            (void)sd_bus_message_exit_container(reply);
+        }
+        (void)sd_bus_message_exit_container(reply);
+    }
+    if (reply) sd_bus_message_unref(reply);
+    sd_bus_error_free(&err);
+
+    if (adapter_path[0] == '\0') {
+        sd_bus_unref(bus);
+        set_err_msg(err_buf, err_sz, "No Bluetooth adapter found.");
+        return GIRI_SYS_ERR_UNAVAILABLE;
+    }
+    rc = sd_bus_set_property(
+        bus, "org.bluez", adapter_path, "org.bluez.Adapter1", "Powered", &err, "b", powered ? 1 : 0);
+    if (rc < 0) {
+        set_err_msg(err_buf, err_sz, err.message ? err.message : "Failed to toggle Bluetooth adapter.");
+        sd_bus_error_free(&err);
+        sd_bus_unref(bus);
+        return GIRI_SYS_ERR_IO;
+    }
+    sd_bus_error_free(&err);
+    sd_bus_unref(bus);
+    return GIRI_SYS_OK;
+#else
+    (void)powered;
+    set_err_msg(err_buf, err_sz, "Bluetooth D-Bus support is not built in.");
+    return GIRI_SYS_ERR_UNAVAILABLE;
+#endif
+}
+
 giri_sys_status_t giri_sys_set_airplane_mode(bool enabled, char *err_buf, size_t err_sz) {
 #ifdef GIRI_HAVE_SDBUS
     sd_bus *bus = NULL;

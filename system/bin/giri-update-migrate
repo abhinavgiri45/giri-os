@@ -1,3 +1,11 @@
 #!/bin/sh
 set -eu
-exec /usr/bin/giri-migrate-helper snapshot-and-migrate trixie
+TARGET="${1:-trixie}"
+case "$TARGET" in
+    trixie) ;;
+    *)
+        echo "giri-update-migrate: unsupported target release '$TARGET' (allowed: trixie)" >&2
+        exit 2
+        ;;
+esac
+exec /usr/bin/giri-migrate-helper snapshot-and-migrate "$TARGET"

@@ -19,6 +19,7 @@
 #include <QCalendarWidget>
 #include <QComboBox>
 #include <QColor>
+#include <QCursor>
 #include <QDateTime>
 #include <QLocale>
 #include "girishell/GiriLocale.hpp"
@@ -29,6 +30,7 @@
 #include <QDragLeaveEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QEvent>
 #include <QFile>
@@ -69,6 +71,7 @@
 #include <QSaveFile>
 #include <QRubberBand>
 #include <QScreen>
+#include <QScrollArea>
 #include <QSet>
 #include <QShowEvent>
 #include <QSlider>
@@ -783,6 +786,10 @@ public:
         m_onEscape = std::move(cb);
     }
 
+    void setDeactivateCallback(std::function<void()> cb) {
+        m_onDeactivate = std::move(cb);
+    }
+
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
@@ -834,7 +841,26 @@ protected:
 
     void showEvent(QShowEvent* ev) override {
         QWidget::showEvent(ev);
+        m_shownTimer.restart();
         updateRoundedMask();
+    }
+
+    void changeEvent(QEvent* ev) override {
+        QWidget::changeEvent(ev);
+        if (ev->type() == QEvent::ActivationChange && !isActiveWindow() && m_onDeactivate && isVisible()) {
+            if (m_shownTimer.isValid() && m_shownTimer.elapsed() < 180) {
+                return;
+            }
+            if (QApplication::activePopupWidget() != nullptr) {
+                return;
+            }
+            if (const QWidget* fw = QApplication::focusWidget()) {
+                if (fw == this || isAncestorOf(fw)) {
+                    return;
+                }
+            }
+            m_onDeactivate();
+        }
     }
 
     void keyPressEvent(QKeyEvent* ev) override {
@@ -864,6 +890,8 @@ private:
     bool m_light{false};
     QColor m_borderColor;
     std::function<void()> m_onEscape;
+    std::function<void()> m_onDeactivate;
+    QElapsedTimer m_shownTimer;
 };
 
 // Translucent RGBA Topbar container driven directly by GiriGlassKit tokens:
@@ -1329,6 +1357,7 @@ public:
     void setRenameCallback(std::function<void(const DesktopItem&)> cb) { m_onRename = std::move(cb); }
     void setRefreshCallback(std::function<void()> cb) { m_onRefresh = std::move(cb); }
     void setContextMenuCallback(std::function<void(const QPoint&, const QString&)> cb) { m_onContextMenu = std::move(cb); }
+    void setOutsideClickCallback(std::function<void()> cb) { m_onOutsideClick = std::move(cb); }
     void setErrorCallback(std::function<void(const QString&, const QString&)> cb) { m_onError = std::move(cb); }
 
     QString desktopDir() const {
@@ -1627,6 +1656,9 @@ protected:
     }
 
     void mousePressEvent(QMouseEvent* ev) override {
+        if (m_onOutsideClick) {
+            m_onOutsideClick();
+        }
         setFocus();
         const QPoint pos = ev->position().toPoint();
         const QString hit = itemKeyAt(pos);
@@ -2044,6 +2076,7 @@ private:
     std::function<void()> m_onRefresh;
     std::function<void(const QPoint&, const QString&)> m_onContextMenu;
     std::function<void(const QString&, const QString&)> m_onError;
+    std::function<void()> m_onOutsideClick;
 };
 
 class GiriSpaceNative final : public QObject {
@@ -2085,6 +2118,28 @@ public:
         setupSessionDialog();
         setupCalendarPopup();
         setupAudioPopup();
+        m_launcher.setDeactivateCallback([this]() {
+            if (m_overlays.state() == giri::shell::OverlayState::Launcher) {
+                m_overlays.closeAll();
+            }
+        });
+        m_quickSettings.setDeactivateCallback([this]() {
+            if (m_overlays.state() == giri::shell::OverlayState::QuickSettings) {
+                m_overlays.closeAll();
+            }
+        });
+        m_networkPopup.setDeactivateCallback([this]() {
+            if (m_overlays.state() == giri::shell::OverlayState::Network) {
+                m_overlays.closeAll();
+            }
+        });
+        m_notifPanel.setDeactivateCallback([this]() {
+            if (m_overlays.state() == giri::shell::OverlayState::Notifications) {
+                m_overlays.closeAll();
+            }
+        });
+        m_calendarPopup.setDeactivateCallback([this]() { m_calendarPopup.hide(); });
+        m_audioPopup.setDeactivateCallback([this]() { m_audioPopup.hide(); });
         applyShellTheme();
 
         refreshWindows(true);
@@ -2157,6 +2212,20 @@ public:
             m_telemetryTimer.start(3000);
             connect(&m_wmTimer, &QTimer::timeout, this, [this]() { refreshWindows(false); });
             m_wmTimer.start(1000);
+            connect(&m_dockHoverTimer, &QTimer::timeout, this, [this]() {
+                if (!m_cfg.desktop().dockAutoHide || m_overlays.state() != giri::shell::OverlayState::Idle) {
+                    return;
+                }
+                const QRect g = primaryGeom();
+                const int cy = QCursor::pos().y();
+                if (!m_dock.isVisible() && cy >= g.bottom() - 4) {
+                    m_dock.show();
+                    m_dock.raise();
+                } else if (m_dock.isVisible() && cy < g.bottom() - m_dock.height() - 48) {
+                    m_dock.hide();
+                }
+            });
+            m_dockHoverTimer.start(150);
         }
     }
 
@@ -2165,6 +2234,7 @@ public:
         m_clockTimer.stop();
         m_telemetryTimer.stop();
         m_wmTimer.stop();
+        m_dockHoverTimer.stop();
         m_launcherSyncTimer.stop();
         m_configReloadTimer.stop();
         if (m_telemWorker.joinable()) {
@@ -3084,6 +3154,13 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         m_desktop.setContextMenuCallback([this](const QPoint& globalPos, const QString& hitKey) {
             showDesktopContextMenu(globalPos, hitKey);
         });
+        m_desktop.setOutsideClickCallback([this]() {
+            if (m_overlays.state() != giri::shell::OverlayState::Idle) {
+                m_overlays.closeAll();
+            }
+            if (m_calendarPopup.isVisible()) m_calendarPopup.hide();
+            if (m_audioPopup.isVisible()) m_audioPopup.hide();
+        });
     }
 
     void showDesktopContextMenu(const QPoint& globalPos, const QString& hitKey) {
@@ -3641,6 +3718,9 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
             const std::vector<std::uint64_t> wids = slot.wids;
 
             connect(btn, &QPushButton::clicked, this, [this, appId, appName]() {
+                if (m_overlays.state() == giri::shell::OverlayState::Launcher) {
+                    m_overlays.closeAll();
+                }
                 const auto dec = m_dockModel.decideClick(appId, m_windows);
                 switch (dec.action) {
                     case giri::shell::DockClickAction::Restore:
@@ -4107,24 +4187,35 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         const QRect g = primaryGeom();
         m_quickSettings.setWindowTitle(QStringLiteral("Giri Control Center"));
         m_quickSettings.setEscapeCallback([this]() { m_overlays.closeAll(); });
-        m_quickSettings.setGeometry(g.x() + g.width() - 376, g.y() + kTopbarHeight + 8, 360, std::min(620, g.height() - 140));
-        auto* lay = new QVBoxLayout(&m_quickSettings);
-        lay->setContentsMargins(18, 16, 18, 16);
-        lay->setSpacing(9);
+        m_quickSettings.setGeometry(g.x() + g.width() - 376, g.y() + kTopbarHeight + 8, 360, std::min(620, g.height() - 100));
+        auto* outerLay = new QVBoxLayout(&m_quickSettings);
+        outerLay->setContentsMargins(6, 6, 6, 6);
+        outerLay->setSpacing(0);
+        auto* scroll = new QScrollArea(&m_quickSettings);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; } QWidget { background: transparent; }"));
+        auto* content = new QWidget(scroll);
+        auto* lay = new QVBoxLayout(content);
+        lay->setContentsMargins(12, 10, 12, 12);
+        lay->setSpacing(8);
+        scroll->setWidget(content);
+        outerLay->addWidget(scroll);
 
-        auto* title = new QLabel(QStringLiteral("Control Center"), &m_quickSettings);
+        auto* title = new QLabel(QStringLiteral("Control Center"), content);
         title->setStyleSheet(QStringLiteral("font-size: 16px; font-weight: 700;"));
         lay->addWidget(title);
 
         auto* netCard = new QHBoxLayout;
         netCard->setSpacing(6);
-        m_qsWifiToggleBtn = new QPushButton(QStringLiteral("Wi-Fi / Network"), &m_quickSettings);
+        m_qsWifiToggleBtn = new QPushButton(QStringLiteral("Wi-Fi / Network"), content);
         m_qsWifiToggleBtn->setIcon(giri::glass::icons::symbolicIcon(
             giri::glass::SymbolicIconId::NetworkWifi, QColor(56, 189, 248), 16));
         connect(m_qsWifiToggleBtn, &QPushButton::clicked, this, [this]() {
             m_overlays.transition(giri::shell::OverlayState::Network);
         });
-        m_qsAirplaneBtn = new QPushButton(QStringLiteral("Airplane"), &m_quickSettings);
+        m_qsAirplaneBtn = new QPushButton(QStringLiteral("Airplane"), content);
         m_qsAirplaneBtn->setIcon(giri::glass::icons::symbolicIcon(
             giri::glass::SymbolicIconId::AirplaneMode, QColor(148, 163, 184), 14));
         connect(m_qsAirplaneBtn, &QPushButton::clicked, this, [this]() {
@@ -4140,20 +4231,32 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         netCard->addWidget(m_qsAirplaneBtn);
         lay->addLayout(netCard);
 
-        m_qsStatusLabel = new QLabel(&m_quickSettings);
+        m_qsBtToggleBtn = new QPushButton(QStringLiteral("Bluetooth: Checking..."), content);
+        m_qsBtToggleBtn->setEnabled(false);
+        connect(m_qsBtToggleBtn, &QPushButton::clicked, this, [this]() {
+            giri_sys_bluetooth_t bt{};
+            if (giri_sys_query_bluetooth(&bt) == GIRI_SYS_OK && bt.available) {
+                char err[256] = {0};
+                (void)giri_sys_set_bluetooth_powered(!bt.powered, err, sizeof(err));
+                refreshQuickSettingsState();
+            }
+        });
+        lay->addWidget(m_qsBtToggleBtn);
+
+        m_qsStatusLabel = new QLabel(content);
         m_qsStatusLabel->setStyleSheet(QStringLiteral("font-size: 12px;"));
         m_qsStatusLabel->setWordWrap(true);
         lay->addWidget(m_qsStatusLabel);
 
         auto* volRow = new QHBoxLayout;
-        volRow->addWidget(new QLabel(QStringLiteral("Audio Volume"), &m_quickSettings));
+        volRow->addWidget(new QLabel(QStringLiteral("Audio Volume"), content));
         volRow->addStretch(1);
-        m_qsVolPctLabel = new QLabel(QStringLiteral("N/A"), &m_quickSettings);
+        m_qsVolPctLabel = new QLabel(QStringLiteral("N/A"), content);
         volRow->addWidget(m_qsVolPctLabel);
         lay->addLayout(volRow);
 
         auto* volCtrl = new QHBoxLayout;
-        m_qsVolSlider = new QSlider(Qt::Horizontal, &m_quickSettings);
+        m_qsVolSlider = new QSlider(Qt::Horizontal, content);
         m_qsVolSlider->setRange(0, 100);
         m_qsVolSlider->setAccessibleName(QStringLiteral("Audio Volume Slider"));
         connect(m_qsVolSlider, &QSlider::valueChanged, this, [this](int v) {
@@ -4165,7 +4268,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
             (void)giri_sys_set_audio_volume(static_cast<uint32_t>(m_qsVolSlider->value()));
             refreshTelemetry();
         });
-        m_qsMuteBtn = new QPushButton(QStringLiteral("Mute"), &m_quickSettings);
+        m_qsMuteBtn = new QPushButton(QStringLiteral("Mute"), content);
         connect(m_qsMuteBtn, &QPushButton::clicked, this, [this]() {
             giri_sys_audio_t aud{};
             if (giri_sys_query_audio(&aud) == GIRI_SYS_OK && aud.available) {
@@ -4179,12 +4282,12 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         lay->addLayout(volCtrl);
 
         auto* blRow = new QHBoxLayout;
-        blRow->addWidget(new QLabel(QStringLiteral("Brightness"), &m_quickSettings));
+        blRow->addWidget(new QLabel(QStringLiteral("Brightness"), content));
         blRow->addStretch(1);
-        m_qsBrightLabel = new QLabel(QStringLiteral("N/A"), &m_quickSettings);
+        m_qsBrightLabel = new QLabel(QStringLiteral("N/A"), content);
         blRow->addWidget(m_qsBrightLabel);
         lay->addLayout(blRow);
-        m_qsBrightSlider = new QSlider(Qt::Horizontal, &m_quickSettings);
+        m_qsBrightSlider = new QSlider(Qt::Horizontal, content);
         m_qsBrightSlider->setRange(30, 100);
         m_qsBrightSlider->setValue(100);
         m_qsBrightSlider->setAccessibleName(QStringLiteral("Display Brightness Slider"));
@@ -4194,12 +4297,15 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
             }
         });
         connect(m_qsBrightSlider, &QSlider::sliderReleased, this, [this]() {
-            (void)giri_sys_set_xrandr_brightness(static_cast<double>(m_qsBrightSlider->value()) / 100.0);
+            const int pct = m_qsBrightSlider->value();
+            if (giri_sys_set_backlight(nullptr, static_cast<uint32_t>(pct)) != GIRI_SYS_OK) {
+                (void)giri_sys_set_xrandr_brightness(static_cast<double>(pct) / 100.0);
+            }
         });
         lay->addWidget(m_qsBrightSlider);
 
         auto* togglesRow = new QHBoxLayout;
-        m_qsDndBtn = new QPushButton(QStringLiteral("DND: Off"), &m_quickSettings);
+        m_qsDndBtn = new QPushButton(QStringLiteral("DND: Off"), content);
         connect(m_qsDndBtn, &QPushButton::clicked, this, [this]() {
             const QString dunstctl = QStandardPaths::findExecutable(QStringLiteral("dunstctl"));
             if (!dunstctl.isEmpty()) {
@@ -4209,7 +4315,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
                 refreshQuickSettingsState();
             }
         });
-        m_qsThemeBtn = new QPushButton(isLightMode() ? QStringLiteral("Switch to Dark Mode") : QStringLiteral("Switch to Light Mode"), &m_quickSettings);
+        m_qsThemeBtn = new QPushButton(isLightMode() ? QStringLiteral("Switch to Dark Mode") : QStringLiteral("Switch to Light Mode"), content);
         connect(m_qsThemeBtn, &QPushButton::clicked, this, [this]() {
             m_themeOverride.clear();
             m_cfg.appearance().themeMode = isLightMode() ? giri::shell::ThemeMode::Dark : giri::shell::ThemeMode::Light;
@@ -4222,7 +4328,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         togglesRow->addWidget(m_qsThemeBtn);
         lay->addLayout(togglesRow);
 
-        auto* btnNight = new QPushButton(QStringLiteral("Night Light"), &m_quickSettings);
+        auto* btnNight = new QPushButton(QStringLiteral("Night Light"), content);
         const QString nlBin = QStandardPaths::findExecutable(QStringLiteral("giri-nightlight-native"));
         btnNight->setEnabled(!nlBin.isEmpty());
         if (nlBin.isEmpty()) {
@@ -4236,11 +4342,28 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         });
         lay->addWidget(btnNight);
 
-        auto* btnLock = new QPushButton(QStringLiteral("Lock Session (PAM)"), &m_quickSettings);
+        auto* btnLock = new QPushButton(QStringLiteral("Lock Session (PAM)"), content);
         btnLock->setIcon(giri::glass::icons::symbolicIcon(
             giri::glass::SymbolicIconId::LockPadlock, QColor(56, 189, 248), 15));
         connect(btnLock, &QPushButton::clicked, this, [this]() { engageLock(); });
         lay->addWidget(btnLock);
+
+        auto* pwrRow = new QHBoxLayout;
+        pwrRow->setSpacing(6);
+        auto* btnOut = new QPushButton(QStringLiteral("Log Out"), content);
+        connect(btnOut, &QPushButton::clicked, this, [this]() { confirmAndRunSessionAction(QStringLiteral("Log Out")); });
+        auto* btnRst = new QPushButton(QStringLiteral("Restart"), content);
+        connect(btnRst, &QPushButton::clicked, this, [this]() { confirmAndRunSessionAction(QStringLiteral("Restart")); });
+        auto* btnOff = new QPushButton(QStringLiteral("Shut Down"), content);
+        connect(btnOff, &QPushButton::clicked, this, [this]() { confirmAndRunSessionAction(QStringLiteral("Shut Down")); });
+        pwrRow->addWidget(btnOut);
+        pwrRow->addWidget(btnRst);
+        pwrRow->addWidget(btnOff);
+        lay->addLayout(pwrRow);
+
+        m_qsPinStatusLbl = new QLabel(content);
+        m_qsPinStatusLbl->setStyleSheet(QStringLiteral("font-size: 11px;"));
+        lay->addWidget(m_qsPinStatusLbl);
 
         auto* quickGrid = new QGridLayout;
         quickGrid->setSpacing(6);
@@ -4261,7 +4384,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
             {"All Settings...", 0},
         };
         for (int idx = 0; idx < 14; ++idx) {
-            auto* b = new QPushButton(QString::fromLatin1(kQuickLinks[idx].label), &m_quickSettings);
+            auto* b = new QPushButton(QString::fromLatin1(kQuickLinks[idx].label), content);
             b->setAccessibleName(QString::fromLatin1(kQuickLinks[idx].label).replace(QStringLiteral("&&"), QStringLiteral("&")));
             const int sec = kQuickLinks[idx].section;
             connect(b, &QPushButton::clicked, this, [this, sec]() {
@@ -4273,7 +4396,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         lay->addLayout(quickGrid);
 
         lay->addStretch(1);
-        m_qsCompLabel = new QLabel(honestCompositorBadge(), &m_quickSettings);
+        m_qsCompLabel = new QLabel(honestCompositorBadge(), content);
         m_qsCompLabel->setStyleSheet(QStringLiteral("font-size: 11px; color: %1;")
             .arg(isLightMode() ? QStringLiteral("#0284c7") : QStringLiteral("#38bdf8")));
         lay->addWidget(m_qsCompLabel);
@@ -4300,6 +4423,17 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
             m_qsStatusLabel->setText(
                 QStringLiteral("Network: %1  •  Bluetooth: %2\nAudio: %3  •  Power: %4")
                     .arg(snap.netTxt, snap.btTxt, audTxt, snap.batTxt));
+        }
+        if (m_qsBtToggleBtn) {
+            const bool btAvail = (snap.btTxt == QStringLiteral("On") || snap.btTxt == QStringLiteral("Off"));
+            m_qsBtToggleBtn->setEnabled(btAvail);
+            m_qsBtToggleBtn->setText(QStringLiteral("Bluetooth: %1").arg(snap.btTxt));
+        }
+        if (m_qsPinStatusLbl) {
+            const std::size_t np = m_topbarModel.pins().size();
+            m_qsPinStatusLbl->setText(np == 0
+                ? QStringLiteral("Topbar Pins: none pinned (right-click Topbar to customize)")
+                : QStringLiteral("Topbar Pins: %1 pinned shortcut%2").arg(np).arg(np == 1 ? QString() : QStringLiteral("s")));
         }
         if (m_qsVolSlider) {
             m_qsVolSlider->setEnabled(snap.audOk);
@@ -4951,11 +5085,9 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
                 win.resize(targetSize.width() - 1, targetSize.height());
                 win.resize(targetSize.width(), targetSize.height());
             }
-            win.raise();
-            win.activateWindow();
             win.update();
             win.repaint();
-            if (focusSearch && m_launcherSearch) {
+            if (win.isActiveWindow() && focusSearch && m_launcherSearch && !m_launcherSearch->hasFocus()) {
                 m_launcherSearch->setFocus();
                 m_launcherSearch->selectAll();
             }
@@ -5576,6 +5708,8 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
     RoundedGlassWindow m_quickSettings;
     QPushButton* m_qsWifiToggleBtn{nullptr};
     QPushButton* m_qsAirplaneBtn{nullptr};
+    QPushButton* m_qsBtToggleBtn{nullptr};
+    QLabel* m_qsPinStatusLbl{nullptr};
     QLabel* m_qsStatusLabel{nullptr};
     QLabel* m_qsCompLabel{nullptr};
     QSlider* m_qsVolSlider{nullptr};
@@ -5640,6 +5774,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
     QTimer m_clockTimer;
     QTimer m_telemetryTimer;
     QTimer m_wmTimer;
+    QTimer m_dockHoverTimer;
     QTimer m_launcherSyncTimer;
     QSize m_launcherBaseSize{640, 460};
 };

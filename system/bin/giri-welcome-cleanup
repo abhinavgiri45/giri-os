@@ -1,0 +1,81 @@
+#!/bin/sh
+# Idempotent one-time Giri Welcome cleanup helper (root via Polkit pkexec).
+# Removes only explicit onboarding-only entries/scripts/caches; preserves shared
+# libraries, desktop environment binaries, wallpapers, and branding assets.
+set -eu
+umask 077
+PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+LC_ALL="C.UTF-8"
+export PATH LC_ALL
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "giri-welcome-cleanup: must run as root via pkexec" >&2
+    exit 1
+fi
+
+if [ "$#" -ne 0 ]; then
+    echo "Usage: giri-welcome-cleanup" >&2
+    exit 2
+fi
+
+if [ -d /run/live ]; then
+    echo "giri-welcome-cleanup: refusing cleanup inside a live ISO session" >&2
+    exit 3
+fi
+
+STATE_DIR="/var/lib/giri"
+STATE_FILE="${STATE_DIR}/first-boot-done"
+mkdir -p "$STATE_DIR"
+[ ! -L "$STATE_DIR" ] && [ ! -L "$STATE_FILE" ] || {
+    echo "giri-welcome-cleanup: unsafe state symlink" >&2
+    exit 4
+}
+_tmp="$(mktemp "${STATE_DIR}/.first-boot-done.XXXXXX")"
+printf 'done\n' > "$_tmp"
+chmod 0644 "$_tmp"
+mv -f "$_tmp" "$STATE_FILE"
+
+remove_file_safe() {
+    _p="$1"
+    if [ -L "$_p" ] || [ -f "$_p" ]; then
+        rm -f "$_p"
+        echo "REMOVED:$_p"
+    fi
+}
+
+# Onboarding desktop entries, autostarts, legacy scripts, and standalone binaries
+for p in \
+    /usr/share/applications/giri-welcome.desktop \
+    /etc/xdg/autostart/giri-welcome.desktop \
+    /etc/skel/Desktop/giri-welcome.desktop \
+    /etc/skel/.config/autostart/giri-welcome.desktop \
+    /usr/lib/giri/first-boot/giri_welcome.py \
+    /usr/lib/giri/first-boot/first_boot_wizard.py \
+    /usr/bin/giri-welcome \
+    /usr/bin/giri-firstboot \
+    /usr/bin/giri-hello-native \
+    /usr/bin/giri-welcome-native \
+    /usr/bin/giri-firstboot-native; do
+    remove_file_safe "$p"
+done
+
+for h in /home/*; do
+    [ -d "$h" ] && [ ! -L "$h" ] || continue
+    remove_file_safe "${h}/Desktop/giri-welcome.desktop"
+    remove_file_safe "${h}/.config/autostart/giri-welcome.desktop"
+done
+
+if [ -d /var/cache/giri-welcome ] && [ ! -L /var/cache/giri-welcome ]; then
+    rm -rf /var/cache/giri-welcome
+    echo "REMOVED:/var/cache/giri-welcome"
+fi
+
+if [ -d /usr/lib/giri/first-boot ] && [ ! -L /usr/lib/giri/first-boot ]; then
+    rmdir /usr/lib/giri/first-boot 2>/dev/null || true
+fi
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications 2>/dev/null || true
+fi
+
+echo "OK:giri-welcome-cleanup"

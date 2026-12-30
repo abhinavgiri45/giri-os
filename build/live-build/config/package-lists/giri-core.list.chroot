@@ -8,6 +8,10 @@ linux-headers-amd64
 firmware-linux
 firmware-linux-free
 firmware-linux-nonfree
+firmware-iwlwifi
+firmware-realtek
+firmware-atheros
+firmware-brcm80211
 intel-microcode
 amd64-microcode
 

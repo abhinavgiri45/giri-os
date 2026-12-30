@@ -752,7 +752,7 @@ static void evaluate_profiles(const char *sysroot, giri_hw_system_profile_t *pro
         prof->graphics_profile = GIRI_GFX_INTEL_LEGACY;
         safe_copy(prof->profile_code, sizeof(prof->profile_code), "intel_legacy");
         safe_copy(prof->profile_name, sizeof(prof->profile_name), "Legacy Intel Graphics Profile");
-        safe_copy(prof->compositor_hint, sizeof(prof->compositor_hint), "picom-glx-safe");
+        safe_copy(prof->compositor_hint, sizeof(prof->compositor_hint), "picom-xrender");
         safe_copy(prof->xorg_driver_hint, sizeof(prof->xorg_driver_hint), "modesetting");
         safe_copy(prof->wine_backend_hint, sizeof(prof->wine_backend_hint), "wined3d");
         prof->hardware_acceleration = true;

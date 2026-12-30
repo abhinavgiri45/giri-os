@@ -1,5 +1,6 @@
 #include "girishell/AppDiscovery.hpp"
 #include "girishell/DockModel.hpp"
+#include "girishell/FirstBootModel.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -104,6 +105,17 @@ bool isCuratedHiddenSystemUtility(const std::string& desktopIdLower) {
         "pavucontrol",
         "winetricks",
     };
+    if (desktopIdLower == "giri-welcome") {
+        std::string userFlag;
+        if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && xdg[0] != '\0') {
+            userFlag = std::string(xdg) + "/giri/first-boot-done";
+        } else if (const char* home = std::getenv("HOME"); home && home[0] != '\0') {
+            userFlag = std::string(home) + "/.config/giri/first-boot-done";
+        }
+        if (girishell::FirstBootModel::isCompleted(userFlag, "/var/lib/giri/first-boot-done")) {
+            return true;
+        }
+    }
     return kHidden.count(desktopIdLower) > 0U;
 }
 

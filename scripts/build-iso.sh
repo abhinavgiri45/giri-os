@@ -259,6 +259,9 @@ fi
 mkdir -p "${INCLUDES_CHROOT}/etc/default/grub.d"
 cat << 'EOF' > "${INCLUDES_CHROOT}/etc/default/grub.d/90-giri-splash.cfg"
 GRUB_DISTRIBUTOR="Giri OS"
+GRUB_TIMEOUT=5
+GRUB_DISABLE_RECOVERY=false
+GRUB_BACKGROUND=""
 GRUB_CMDLINE_LINUX_DEFAULT="quiet splash loglevel=3 udev.log_priority=3 vt.global_cursor_default=0"
 GRUB_THEME="/usr/share/grub/themes/giri/theme.txt"
 EOF
@@ -343,6 +346,11 @@ cp -f "${PROJECT_ROOT}/system/etc/issue" "${INCLUDES_CHROOT}/etc/issue"
 cp -f "${PROJECT_ROOT}/system/etc/lsb-release" "${INCLUDES_CHROOT}/etc/lsb-release"
 cp -f "${PROJECT_ROOT}/system/etc/giri-wallpaper.json" "${INCLUDES_CHROOT}/etc/giri-wallpaper.json" || true
 cp -f "${PROJECT_ROOT}/system/etc/giri-desktop-prefs.json" "${INCLUDES_CHROOT}/etc/giri-desktop-prefs.json" || true
+if [ -f "${PROJECT_ROOT}/system/etc/40-libinput.conf" ]; then
+    mkdir -p "${INCLUDES_CHROOT}/etc/X11/xorg.conf.d"
+    cp -f "${PROJECT_ROOT}/system/etc/40-libinput.conf" "${INCLUDES_CHROOT}/etc/X11/xorg.conf.d/40-libinput.conf"
+    chmod 0644 "${INCLUDES_CHROOT}/etc/X11/xorg.conf.d/40-libinput.conf"
+fi
 if [ -f "${PROJECT_ROOT}/system/polkit/com.girios.updater.policy" ]; then
     mkdir -p "${INCLUDES_CHROOT}/usr/share/polkit-1/actions"
     cp -f "${PROJECT_ROOT}/system/polkit/com.girios.updater.policy" "${INCLUDES_CHROOT}/usr/share/polkit-1/actions/com.girios.updater.policy"
@@ -363,11 +371,18 @@ if [ -f "${PROJECT_ROOT}/system/bin/giri-pkg-helper" ]; then
     cp -f "${PROJECT_ROOT}/system/bin/giri-pkg-helper" "${INCLUDES_CHROOT}/usr/bin/giri-pkg-helper"
     chmod 0755 "${INCLUDES_CHROOT}/usr/bin/giri-pkg-helper"
 fi
-for upd_wrap in giri-update-refresh giri-update-apply giri-migrate-helper giri-update-migrate giri-update-rollback; do
+for upd_wrap in giri-update-refresh giri-update-apply giri-migrate-helper giri-update-migrate giri-update-rollback giri-account-helper giri-welcome-cleanup; do
     if [ -f "${PROJECT_ROOT}/system/bin/${upd_wrap}" ]; then
         mkdir -p "${INCLUDES_CHROOT}/usr/bin"
         cp -f "${PROJECT_ROOT}/system/bin/${upd_wrap}" "${INCLUDES_CHROOT}/usr/bin/${upd_wrap}"
         chmod 0755 "${INCLUDES_CHROOT}/usr/bin/${upd_wrap}"
+    fi
+done
+for extra_pol in com.girios.accounts.policy com.girios.welcome.policy; do
+    if [ -f "${PROJECT_ROOT}/system/polkit/${extra_pol}" ]; then
+        mkdir -p "${INCLUDES_CHROOT}/usr/share/polkit-1/actions"
+        cp -f "${PROJECT_ROOT}/system/polkit/${extra_pol}" "${INCLUDES_CHROOT}/usr/share/polkit-1/actions/${extra_pol}"
+        chmod 0644 "${INCLUDES_CHROOT}/usr/share/polkit-1/actions/${extra_pol}"
     fi
 done
 if [ -f "${PROJECT_ROOT}/system/systemd/giri-upgrade-recovery.service" ]; then
