@@ -363,13 +363,18 @@ if [ -f "${PROJECT_ROOT}/system/bin/giri-pkg-helper" ]; then
     cp -f "${PROJECT_ROOT}/system/bin/giri-pkg-helper" "${INCLUDES_CHROOT}/usr/bin/giri-pkg-helper"
     chmod 0755 "${INCLUDES_CHROOT}/usr/bin/giri-pkg-helper"
 fi
-for upd_wrap in giri-update-refresh giri-update-apply; do
+for upd_wrap in giri-update-refresh giri-update-apply giri-migrate-helper giri-update-migrate giri-update-rollback; do
     if [ -f "${PROJECT_ROOT}/system/bin/${upd_wrap}" ]; then
         mkdir -p "${INCLUDES_CHROOT}/usr/bin"
         cp -f "${PROJECT_ROOT}/system/bin/${upd_wrap}" "${INCLUDES_CHROOT}/usr/bin/${upd_wrap}"
         chmod 0755 "${INCLUDES_CHROOT}/usr/bin/${upd_wrap}"
     fi
 done
+if [ -f "${PROJECT_ROOT}/system/systemd/giri-upgrade-recovery.service" ]; then
+    mkdir -p "${INCLUDES_CHROOT}/lib/systemd/system"
+    cp -f "${PROJECT_ROOT}/system/systemd/giri-upgrade-recovery.service" "${INCLUDES_CHROOT}/lib/systemd/system/giri-upgrade-recovery.service"
+    chmod 0644 "${INCLUDES_CHROOT}/lib/systemd/system/giri-upgrade-recovery.service"
+fi
 if [ -f "${PROJECT_ROOT}/desktop/giri-space/greeter/giri-greeter-native.desktop" ]; then
     mkdir -p "${INCLUDES_CHROOT}/usr/share/xgreeters"
     cp -f "${PROJECT_ROOT}/desktop/giri-space/greeter/giri-greeter-native.desktop" "${INCLUDES_CHROOT}/usr/share/xgreeters/giri-greeter-native.desktop"

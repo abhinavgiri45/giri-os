@@ -247,6 +247,9 @@ fi
 chown -R giri:users /home/giri/Desktop /home/giri/.config /home/giri/.themes || true
 
 # 9. Ensure Bootloader Compatibility Symlinks & Directories
+if [ -f /lib/systemd/system/giri-upgrade-recovery.service ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl enable giri-upgrade-recovery.service >/dev/null 2>&1 || true
+fi
 mkdir -p /usr/lib/ISOLINUX /usr/lib/syslinux/modules/bios
 if [ -d /usr/lib/syslinux/modules/bios ]; then
     for mod in /usr/lib/syslinux/modules/bios/*; do

@@ -310,8 +310,14 @@ jobs:
             /mnt/giri_squashfs_audit/usr/bin/giri-update-helper \
             /mnt/giri_squashfs_audit/usr/bin/giri-update-refresh \
             /mnt/giri_squashfs_audit/usr/bin/giri-update-apply \
+            /mnt/giri_squashfs_audit/usr/bin/giri-migrate-helper \
+            /mnt/giri_squashfs_audit/usr/bin/giri-update-migrate \
+            /mnt/giri_squashfs_audit/usr/bin/giri-update-rollback \
+            /mnt/giri_squashfs_audit/usr/bin/giri-pkg-helper \
+            /mnt/giri_squashfs_audit/lib/systemd/system/giri-upgrade-recovery.service \
             /mnt/giri_squashfs_audit/usr/share/xgreeters/giri-greeter-native.desktop \
-            /mnt/giri_squashfs_audit/usr/share/polkit-1/actions/com.girios.updater.policy; do
+            /mnt/giri_squashfs_audit/usr/share/polkit-1/actions/com.girios.updater.policy \
+            /mnt/giri_squashfs_audit/usr/share/polkit-1/actions/com.girios.store.policy; do
             if [ ! -e "${req_path}" ]; then
               echo "[-] CRITICAL AUDIT FAILURE: missing ${req_path} in SquashFS!"
               sudo umount /mnt/giri_squashfs_audit || true
