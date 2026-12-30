@@ -647,7 +647,7 @@ giri_sys_status_t giri_sys_set_bluetooth_powered(bool powered, char *err_buf, si
                     const char *iface = NULL;
                     if (sd_bus_message_read(reply, "s", &iface) >= 0 && iface &&
                         strcmp(iface, "org.bluez.Adapter1") == 0 && obj_path && obj_path[0] != '\0') {
-                        sys_copy(adapter_path, sizeof(adapter_path), obj_path);
+                        dbus_safe_copy(adapter_path, sizeof(adapter_path), obj_path);
                     }
                     (void)sd_bus_message_skip(reply, "a{sv}");
                     (void)sd_bus_message_exit_container(reply);
