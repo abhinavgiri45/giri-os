@@ -272,7 +272,7 @@ private:
             std::string merged;
             for (const auto& kv : mpParts[uid]) merged += kv.second;
             mpParts.erase(uid);
-            objects[objKey] = {merged, "application/octet-stream", "mp-etag-done"};
+            objects[objKey] = {merged, "application/octet-stream", "mp-etag-done", ""};
             sendResp(cfd, 200, "OK", "application/xml",
                      "<CompleteMultipartUploadResult><ETag>\"mp-etag-done\"</ETag></CompleteMultipartUploadResult>");
             ::close(cfd);
@@ -517,7 +517,7 @@ TEST(DualStorageBackendTest, GitHubReleasesDefaultB2OptionalAndSelectionFallback
     const std::string pkgSha = girishell::R2UpdateSupport::sha256Hex(pkgBody);
     {
         std::lock_guard<std::mutex> lk(srv.mu);
-        srv.objects["assets/pkg.deb"] = {pkgBody, "application/vnd.debian.binary-package", "gh-etag"};
+        srv.objects["assets/pkg.deb"] = {pkgBody, "application/vnd.debian.binary-package", "gh-etag", ""};
         srv.githubReleasesJson =
             "["
             "{\"tag_name\":\"v0.1.0-beta.1\",\"name\":\"Beta 1\",\"body\":\"Beta release notes\",\"draft\":false,\"prerelease\":true,\"published_at\":\"2026-12-30T10:00:00Z\",\"assets\":["
@@ -729,7 +729,7 @@ TEST(DualStorageBackendTest, GitHubReleasesDefaultB2OptionalAndSelectionFallback
     // Regression: untrusted HTTP 302 redirect rejected & pre-existing .part stays intact
     {
         std::lock_guard<std::mutex> lk(srv.mu);
-        srv.objects["assets/redir.deb"] = {pkgBody, "application/octet-stream", "gh-redir"};
+        srv.objects["assets/redir.deb"] = {pkgBody, "application/octet-stream", "gh-redir", ""};
         srv.redirectPrefix = "/assets/redir.deb";
         srv.redirectLocation = "https://evil.example.com/steal";
         srv.githubReleasesJson =
