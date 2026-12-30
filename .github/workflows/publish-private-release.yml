@@ -1,0 +1,147 @@
+name: Publish Private Release (B2 Primary + Private GitHub Fallback)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Publish destination mode (default: both — B2 first, then private GitHub)'
+        required: true
+        type: choice
+        default: both
+        options:
+          - both
+          - primary-only
+          - secondary-only
+      channel:
+        description: 'Target Giri OS release channel'
+        required: true
+        type: choice
+        default: beta
+        options:
+          - beta
+          - preview
+          - stable
+      release_version:
+        description: 'Release version identifier (for example 0.1.0-beta.1)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Validation and dry-run plan only (no upload)'
+        required: true
+        type: boolean
+        default: true
+      approve_publish:
+        description: 'Explicit owner approval for live private release publication'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-plan:
+    name: Validate Dual Private Publisher & Unit Tests (No Upload)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: debian:bookworm
+
+    steps:
+      - name: Install Debian 12 Validation Dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git build-essential gcc g++ cmake ninja-build pkg-config \
+            libfmt-dev qt6-base-dev qt6-svg-dev libgtest-dev \
+            libsystemd-dev libpulse-dev libx11-dev libxrandr-dev libxcb1-dev \
+            libvulkan-dev libgl1-mesa-dri curl gnupg gpgv jq openssl python3 shellcheck \
+            liblightdm-gobject-dev libglib2.0-dev
+
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Build & Run Dual-Storage Native Tests
+        run: |
+          cmake -S . -B build-dual -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGIRI_WARNINGS_AS_ERRORS=ON \
+            -DGIRI_BUILD_TESTS=ON
+          cmake --build build-dual --parallel --target giri-update-native giri_test_giri_dual_storage
+          ctest --test-dir build-dual -R 'giri_test_giri_dual_storage' --output-on-failure
+
+      - name: Static & Unit Checks on Dual Publisher Scripts
+        run: |
+          sh -n tools/giri-b2-publish.sh tools/giri-sign-release.sh
+          shellcheck -S warning tools/giri-b2-publish.sh tools/giri-sign-release.sh
+          python3 -m py_compile tools/giri-dual-publish.py tests/test_dual_private_publish.py
+          python3 -m unittest tests/test_dual_private_publish.py
+
+      - name: Record Non-Secret Plan Summary
+        run: |
+          echo "### Giri OS Dual Private Release Plan" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Mode: \`${{ inputs.mode }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Channel: \`${{ inputs.channel }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Release Version: \`${{ inputs.release_version }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Dry Run: \`${{ inputs.dry_run }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Explicit Approval: \`${{ inputs.approve_publish }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- PRIMARY: Backblaze B2 private bucket (\`GIRI_B2_BUCKET\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- SECONDARY (emergency fallback): separate private GitHub repository (\`GIRI_GITHUB_FALLBACK_REPOSITORY\`) via GitHub App \`Giri OS Private Release Publisher\`" >> "$GITHUB_STEP_SUMMARY"
+
+  publish-approved-private-release:
+    name: Owner-Approved Dual Private Release Publish
+    needs: validate-and-plan
+    if: inputs.dry_run == false && inputs.approve_publish == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: private-release-publish
+    permissions:
+      contents: read
+    container:
+      image: debian:bookworm
+
+    steps:
+      - name: Install Publisher Verification & Upload Tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl gpgv jq openssl python3 awscli
+
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Verify Canonical Secrets & Variables (Never Prints Values)
+        env:
+          PUBLISH_MODE: ${{ inputs.mode }}
+          GIRI_B2_KEY_ID: ${{ secrets.GIRI_B2_KEY_ID }}
+          GIRI_B2_APPLICATION_KEY: ${{ secrets.GIRI_B2_APPLICATION_KEY }}
+          GIRI_GITHUB_FALLBACK_PRIVATE_KEY: ${{ secrets.GIRI_GITHUB_FALLBACK_PRIVATE_KEY }}
+          GIRI_B2_BUCKET: ${{ vars.GIRI_B2_BUCKET }}
+          GIRI_B2_ENDPOINT: ${{ vars.GIRI_B2_ENDPOINT }}
+          GIRI_B2_REGION: ${{ vars.GIRI_B2_REGION }}
+          GIRI_GITHUB_FALLBACK_APP_ID: ${{ vars.GIRI_GITHUB_FALLBACK_APP_ID }}
+          GIRI_GITHUB_FALLBACK_INSTALLATION_ID: ${{ vars.GIRI_GITHUB_FALLBACK_INSTALLATION_ID }}
+          GIRI_GITHUB_FALLBACK_REPOSITORY: ${{ vars.GIRI_GITHUB_FALLBACK_REPOSITORY }}
+        run: |
+          set -eu
+          umask 077
+          if [ "$PUBLISH_MODE" = "both" ] || [ "$PUBLISH_MODE" = "primary-only" ]; then
+            if [ -z "${GIRI_B2_KEY_ID:-}" ] || [ -z "${GIRI_B2_APPLICATION_KEY:-}" ] || \
+               [ -z "${GIRI_B2_BUCKET:-}" ] || [ -z "${GIRI_B2_ENDPOINT:-}" ] || \
+               [ -z "${GIRI_B2_REGION:-}" ]; then
+              echo "ERROR: Required Backblaze B2 secrets/variables are missing. Aborting safely." >&2
+              exit 78
+            fi
+          fi
+          if [ "$PUBLISH_MODE" = "both" ] || [ "$PUBLISH_MODE" = "secondary-only" ]; then
+            if [ -z "${GIRI_GITHUB_FALLBACK_PRIVATE_KEY:-}" ] || \
+               [ -z "${GIRI_GITHUB_FALLBACK_APP_ID:-}" ] || \
+               [ -z "${GIRI_GITHUB_FALLBACK_INSTALLATION_ID:-}" ] || \
+               [ -z "${GIRI_GITHUB_FALLBACK_REPOSITORY:-}" ]; then
+              echo "ERROR: Required private GitHub fallback App secret/variables are missing. Aborting safely." >&2
+              exit 78
+            fi
+          fi
+          # Intentionally fail closed until signed release bundle & public keyring are attached.
+          echo "ERROR: Attach offline-signed release directory (manifest.json + manifest.json.asc + artifacts) and public keyring before running live publish." >&2
+          exit 64

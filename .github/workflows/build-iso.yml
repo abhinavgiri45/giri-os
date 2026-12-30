@@ -38,7 +38,7 @@ jobs:
             ca-certificates git build-essential gcc g++ cmake ninja-build pkg-config \
             libfmt-dev qt6-base-dev qt6-svg-dev libgtest-dev \
             libsystemd-dev libpulse-dev libx11-dev libxrandr-dev libxcb1-dev \
-            libvulkan-dev libgl1-mesa-dri curl liblightdm-gobject-dev libglib2.0-dev
+            libvulkan-dev libgl1-mesa-dri curl gpgv gnupg liblightdm-gobject-dev libglib2.0-dev
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build & Stage Native Artifacts (Release, Debian 12 ABI)
@@ -354,7 +354,7 @@ jobs:
           echo "[+] PASSED: All 3 live-build hooks executed, giri-genesis Plymouth configured, live user 'giri' exists, canonical /live/vmlinuz & /live/initrd.img present!"
 
           echo "[+] Verifying native C++20/Qt6 executables and Calamares security cleanup in final SquashFS..."
-          for bin in giri-space-native giri-lock-ui-native giri-greeter-native giri-control-native giri-account-switcher-native giri-firstboot-native giri-welcome-native giri-update-native giri-search-native giri-recovery-native giri-nightlight-native giri-hello-native giri-files-native giri-hw-native; do
+          for bin in giri-space-native giri-lock-ui-native giri-greeter-native giri-control-native giri-account-switcher-native giri-firstboot-native giri-welcome-native giri-update-native giri-search-native giri-recovery-native giri-nightlight-native giri-hello-native giri-files-native giri-hw-native giri-osk-native giri-store-native; do
             if [ ! -x "/mnt/giri_squashfs_audit/usr/bin/${bin}" ]; then
               echo "[-] CRITICAL AUDIT FAILURE: /usr/bin/${bin} is missing or not executable in SquashFS!"
               sudo umount /mnt/giri_squashfs_audit || true
@@ -396,7 +396,18 @@ jobs:
             sudo umount /mnt/giri_iso_audit || true
             exit 1
           fi
-          echo "[+] PASSED: All 14 native binaries + desktop/compositor/theme configs + Calamares cleanup verified in final SquashFS!"
+          echo "[+] Capturing binary+source SBOM (TSV + CycloneDX 1.5 JSON) from built SquashFS..."
+          mkdir -p releases
+          if [ -d /mnt/giri_squashfs_audit/var/lib/dpkg ]; then
+            dpkg-query --admindir=/mnt/giri_squashfs_audit/var/lib/dpkg -W \
+              -f='${binary:Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\t${db:Status-Abbrev}\n' \
+              > releases/giri-os-sbom.tsv
+            python3 tools/giri-sbom-cve-scan.py \
+              --sbom-tsv releases/giri-os-sbom.tsv \
+              --distro bookworm \
+              --out-sbom releases/giri-os-cyclonedx-1.5.json
+          fi
+          echo "[+] PASSED: All 16 native binaries + desktop/compositor/theme configs + Calamares cleanup verified in final SquashFS!"
           sudo umount /mnt/giri_squashfs_audit || true
           sudo umount /mnt/giri_iso_audit || true
 
@@ -516,6 +527,8 @@ jobs:
           path: |
             releases/giri-os-*.iso
             releases/SHA256SUMS.txt
+            releases/giri-os-sbom.tsv
+            releases/giri-os-cyclonedx-1.5.json
             releases/BUILD-REPORT.md
             releases/build.log
             releases/qemu-boot.log
