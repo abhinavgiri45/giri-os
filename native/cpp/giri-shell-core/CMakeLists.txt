@@ -15,6 +15,8 @@ add_library(giri_shell_core STATIC
     src/StoreModel.cpp
     src/CalamaresConfigValidator.cpp
     src/R2UpdateBackend.cpp
+    src/ReleaseSecurity.cpp
+    src/DualStorageBackend.cpp
     src/ReleaseMigrationEngine.cpp
     src/OsRollbackManager.cpp
 )

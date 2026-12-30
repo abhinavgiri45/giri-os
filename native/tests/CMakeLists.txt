@@ -164,6 +164,20 @@ target_link_libraries(giri_test_giri_r2_backend
 giri_configure_cxx_target(giri_test_giri_r2_backend)
 add_test(NAME giri_test_giri_r2_backend COMMAND giri_test_giri_r2_backend)
 
+# 2k. C++20 Release signing & dual-backend (Backblaze B2 primary + private GitHub fallback) mock tests
+add_executable(giri_test_giri_dual_storage
+    test_giri_dual_storage.cpp
+)
+target_link_libraries(giri_test_giri_dual_storage
+    PRIVATE
+        GiriOS::shell_core
+        GiriOS::girisys
+        GTest::gtest
+        GTest::gtest_main
+)
+giri_configure_cxx_target(giri_test_giri_dual_storage)
+add_test(NAME giri_test_giri_dual_storage COMMAND giri_test_giri_dual_storage)
+
 # 3. C++20 GiriGlassKit tests (only when Qt6 target exists)
 if(TARGET GiriOS::giriglass)
     add_executable(giri_test_giriglass

@@ -13,7 +13,7 @@ override_dh_auto_configure:
 		-DGIRI_REQUIRE_GLASS=ON \
 		-DGIRI_WARNINGS_AS_ERRORS=ON
 
-# Native CTest (12 suites) and ASan/UBSan/LSan run separately in CI with -DGIRI_BUILD_TESTS=ON.
+# Native CTest (13 suites) and ASan/UBSan/LSan run separately in CI with -DGIRI_BUILD_TESTS=ON.
 override_dh_auto_test:
 
 override_dh_auto_install:

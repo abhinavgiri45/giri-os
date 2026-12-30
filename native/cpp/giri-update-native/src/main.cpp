@@ -12,9 +12,11 @@
 
 #include "giriglass/GiriBranding.hpp"
 #include "girishell/ConfigStore.hpp"
+#include "girishell/DualStorageBackend.hpp"
 #include "girishell/OsRollbackManager.hpp"
 #include "girishell/R2UpdateBackend.hpp"
 #include "girishell/ReleaseMigrationEngine.hpp"
+#include "girishell/ReleaseSecurity.hpp"
 #include "girishell/StoreModel.hpp"
 #include "girishell/UpdateClient.hpp"
 
@@ -811,7 +813,7 @@ private:
         text += QStringLiteral("OS: %1 %2 • Free Disk: %3 MiB\n")
             .arg(QString::fromStdString(os.name), QString::fromStdString(os.version)).arg(disk.freeMiB);
         text += QStringLiteral("Active Local Backend: %1\n").arg(QString::fromStdString(backend ? backend->backendId() : "none"));
-        text += QStringLiteral("Remote Storage Interface: IUpdateStorageBackend (Cloudflare R2 HTTPS signed-repo ready; zero client write secrets; live bucket credentials NOT shipped)\n");
+        text += QStringLiteral("Remote Storage Backends: Backblaze B2 PRIVATE PRIMARY (giri-os-releases, us-west-004) • Private GitHub EMERGENCY FALLBACK (abhinavgiri45/giri-os-private-releases, < 2 GiB/asset) • Cloudflare R2 (inactive legacy adapter; zero client write secrets)\n");
         text += QStringLiteral("Polkit Policy: %1 • Trusted Keyrings: %2\n\n")
             .arg(polkitOk ? QStringLiteral("Installed") : QStringLiteral("Missing")).arg(keys.size());
         text += QString::fromStdString(src.summary) + QStringLiteral("\n");
@@ -971,8 +973,7 @@ private:
                      QString::fromUtf8(girishell::OsRollbackManager::backendName(recMeta.backend)))
                 .arg(recMeta.bootAttempts).arg(recMeta.maxBootAttempts);
         }
-        out += QStringLiteral("Update Storage Backend: Cloudflare R2 S3 adapter — %1 (zero client write secrets; Store apps remain separate via Flathub/APT)\n")
-            .arg(QStringLiteral("disabled locally (live R2 unverified / requires eligible account)"));
+        out += QStringLiteral("Update Storage Backends: Backblaze B2 PRIVATE PRIMARY (unconfigured locally; zero embedded client keys) + Private GitHub EMERGENCY FALLBACK (abhinavgiri45/giri-os-private-releases; zero App keys/tokens) + Cloudflare R2 (legacy/inactive; Store apps remain separate via Flathub/APT)\n");
         out += QStringLiteral("User transaction lock (%1): %2\n")
             .arg(QString::fromStdString(StoreModel::sharedUserLockPath()),
                  QFile::exists(QString::fromStdString(StoreModel::sharedUserLockPath())) ? QStringLiteral("exists") : QStringLiteral("clear"));
@@ -1022,17 +1023,43 @@ int main(int argc, char** argv) {
         girishell::CloudflareR2StorageBackend r2Disabled({});
         const bool r2DisabledOk = !r2Disabled.isConfigured() &&
                                   !r2Disabled.fetchText("giri-os/v1/stable/amd64/manifest.json").ok;
+        girishell::BackblazeB2StorageBackend b2Disabled({});
+        const bool b2DisabledOk = !b2Disabled.isConfigured() &&
+                                  !b2Disabled.fetchText("iso/giri-os.iso").ok;
+        girishell::GitHubReleasesConfig ghCfg;
+        ghCfg.owner = "abhinavgiri45";
+        ghCfg.repo = "giri-os-private-releases";
+        girishell::GitHubReleasesStorageBackend ghFallback(ghCfg);
+        std::string selCode, selErr, normCh, repoErr;
+        const bool defaultFailsClosed =
+            girishell::UpdateStorageSelector::parseBackendKind("") ==
+                girishell::UpdateStorageBackendKind::BackblazeB2 &&
+            girishell::UpdateStorageSelector::selectBackendForArtifact(
+                girishell::UpdateStorageBackendKind::BackblazeB2,
+                1024, &ghFallback, &b2Disabled, selCode, selErr) == nullptr &&
+            selCode == "B2_NOT_CONFIGURED";
+        const bool dualSelOk = defaultFailsClosed &&
+                               ghFallback.isConfigured() &&
+                               girishell::UpdateStorageSelector::selectBackendForArtifact(
+                                   girishell::UpdateStorageBackendKind::GitHubReleases,
+                                   1024, &ghFallback, &b2Disabled, selCode, selErr) == &ghFallback &&
+                               !girishell::GitHubAppAuth::validatePrivateFallbackRepo(
+                                   "abhinavgiri45/giri-os", repoErr) &&
+                               girishell::ReleaseSecurity::normalizeChannel("nightly", normCh) &&
+                               normCh == "preview";
         girishell::ReleaseMigrationEngine engine;
         const bool adapterOk = (engine.findAdapter("bookworm", "trixie") != nullptr) &&
                                (engine.findAdapter("bookworm", "forky") == nullptr);
         const bool rollbackGuardOk = girishell::OsRollbackManager::isProtectedUserDataPath("home/alice/file.txt") &&
                                      girishell::OsRollbackManager::isProtectedUserDataPath("etc/shadow");
-        if (!safeOk || !unsafeBlocked || !r2KeyOk || !r2DisabledOk || !adapterOk || !rollbackGuardOk) {
+        if (!safeOk || !unsafeBlocked || !r2KeyOk || !r2DisabledOk || !b2DisabledOk || !dualSelOk || !adapterOk || !rollbackGuardOk) {
             std::cerr << "GIRI_UPDATE_NATIVE_VERIFY_FAIL\n";
             return 1;
         }
         std::cout << "GIRI_UPDATE_NATIVE_OK id=" << os.id
                   << " debian=" << os.debianCodename
+                  << " default_storage=" << b2Disabled.backendId()
+                  << " secondary_fallback=" << ghFallback.backendId()
                   << " adapters=" << engine.registeredAdapterIds().size()
                   << " reboot_required=" << (client.isRebootRequired() ? "true" : "false") << "\n";
         return 0;
