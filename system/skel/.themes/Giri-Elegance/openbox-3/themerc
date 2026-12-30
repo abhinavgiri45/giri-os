@@ -5,7 +5,7 @@
 # ====================================================================
 
 # Window Geometry & Borders
-border.width: 2
+border.width: 1
 padding.width: 8
 padding.height: 6
 window.client.padding.width: 0
