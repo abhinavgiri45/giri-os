@@ -604,7 +604,10 @@ class TestDualPrivateDistribution(unittest.TestCase):
                 "sys.exit(2)\n",
                 encoding="utf-8",
             )
-            (bin_dir / "aws").write_text(f"#!/bin/sh\nexec '{py_exe}' '{aws_py.as_posix()}' \"$@\"\n", encoding="utf-8")
+            (bin_dir / "aws").write_text(f"#!/bin/sh\nexec '{py_exe}' '{aws_py.as_posix()}' \"$@\"\n", encoding="utf-8", newline="\n")
+            for _shim in ("gpgv", "sha256sum", "jq", "aws"):
+                (_sp := bin_dir / _shim).write_text(_sp.read_text(encoding="utf-8").replace("\r\n", "\n"), encoding="utf-8", newline="\n")
+                _sp.chmod(0o755)
 
             base_env = {
                 **os.environ,
