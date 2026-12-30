@@ -128,4 +128,4 @@ test -f /etc/apt/preferences.d/90-giri-brave-official || { echo "[-] ASSERTION F
 test -f /usr/share/applications/brave-browser.desktop || { echo "[-] ASSERTION FAILED: brave-browser.desktop missing"; exit 1; }
 test -f /var/lib/giri/brave-provenance.txt || { echo "[-] ASSERTION FAILED: Brave provenance record missing"; exit 1; }
 
-echo ">>> [Giri OS Audit] Giri Space session & official Brave Browser verification PASSED."
+echo ">>> [Giri OS Audit] Giri Horizon session & official Brave Browser verification PASSED."
