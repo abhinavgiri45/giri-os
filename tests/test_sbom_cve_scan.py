@@ -63,6 +63,11 @@ class TestSbomAndSourceMapping(unittest.TestCase):
         self.assertEqual(by_bin["brave-browser"].ecosystem, "third-party")
         self.assertFalse(by_bin["mystery-pkg"].source_mapped)
         self.assertEqual(by_bin["mystery-pkg"].mapping_origin, "identity-fallback")
+        # Regression: Debian source package 'codec2' must NOT collide with VS Code 'code' prefix.
+        self.assertFalse(MOD.is_third_party_package("libcodec2-1.0", "codec2"))
+        self.assertTrue(MOD.is_third_party_package("code", "code"))
+        self.assertTrue(MOD.is_third_party_package("code-insiders", "code-insiders"))
+        self.assertTrue(MOD.is_third_party_package("giri-space-native", "giri-os-native"))
 
     def test_extended_6col_dpkg_tsv_preserves_source_version(self):
         lines = [
