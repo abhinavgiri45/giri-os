@@ -26,8 +26,8 @@ if [[ "${EUID}" -ne 0 ]]; then
     exit 1
 fi
 
-# Ensure DEBOOTSTRAP_OPTIONS points to Debian archive keyring when running on Ubuntu
-export DEBOOTSTRAP_OPTIONS="${DEBOOTSTRAP_OPTIONS:---keyring=/usr/share/keyrings/debian-archive-keyring.gpg}"
+# Ensure DEBOOTSTRAP_OPTIONS uses Debian archive keyring and ca-certificates for HTTPS security repo
+export DEBOOTSTRAP_OPTIONS="${DEBOOTSTRAP_OPTIONS:---keyring=/usr/share/keyrings/debian-archive-keyring.gpg --include=ca-certificates}"
 
 # 2. Disk Space Safety Check
 echo "[+] Checking available disk space..."

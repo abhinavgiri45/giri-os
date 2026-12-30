@@ -7,7 +7,7 @@ set -e
 # Founder: Abhinav Giri | Tagline: A new way to experience computing.
 # ====================================================================
 
-export DEBOOTSTRAP_OPTIONS="${DEBOOTSTRAP_OPTIONS:---keyring=/usr/share/keyrings/debian-archive-keyring.gpg}"
+export DEBOOTSTRAP_OPTIONS="${DEBOOTSTRAP_OPTIONS:---keyring=/usr/share/keyrings/debian-archive-keyring.gpg --include=ca-certificates}"
 
 lb config noauto \
     --mode debian \
@@ -33,6 +33,9 @@ lb config noauto \
     --keyring-packages debian-archive-keyring \
     --apt-indices false \
     --apt-recommends true \
-    --security true \
+    --security false \
     --win32-loader false \
     "${@}"
+# Note: Ubuntu live-build 3.0~a57 emits obsolete 'bookworm/updates' (404) when --security true.
+# Official HTTPS 'bookworm-security' is enforced via config/archives/bookworm-security.list.chroot
+# and 01-setup-giri-branding.hook.chroot (with ca-certificates included during debootstrap).
