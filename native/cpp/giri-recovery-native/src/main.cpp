@@ -59,7 +59,7 @@ class RecoveryDialog final : public QWidget {
 public:
     explicit RecoveryDialog(const std::string& logPath, QWidget* parent = nullptr)
         : QWidget(parent) {
-        setWindowTitle(QStringLiteral("Giri Space — Session Recovery"));
+        setWindowTitle(QStringLiteral("Giri Horizon — Session Recovery"));
         setWindowIcon(giri::glass::GiriBranding::brandIcon());
         resize(720, 480);
         setMinimumSize(560, 380);
@@ -88,7 +88,7 @@ public:
         lay->setSpacing(12);
 
         auto* hdr = new QHBoxLayout;
-        auto* title = new QLabel(QStringLiteral("Giri Space — Session Recovery"));
+        auto* title = new QLabel(QStringLiteral("Giri Horizon — Session Recovery"));
         title->setObjectName(QStringLiteral("Title"));
         auto* badge = new QLabel(QStringLiteral("DIAGNOSTIC RESCUE MODE"));
         badge->setObjectName(QStringLiteral("Badge"));
@@ -98,7 +98,7 @@ public:
         lay->addLayout(hdr);
 
         auto* desc = new QLabel(QStringLiteral(
-            "The Giri Space graphical shell stopped unexpectedly. "
+            "The Giri Horizon graphical shell stopped unexpectedly. "
             "This recovery session prevents a black screen and lets you retry safely or inspect logs."));
         desc->setWordWrap(true);
         lay->addWidget(desc);

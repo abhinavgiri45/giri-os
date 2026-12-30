@@ -20,7 +20,7 @@ lb config noauto \
     --bootappend-live "boot=live components quiet splash plymouth.ignore-serial-consoles console=tty0 console=ttyS0,115200n8 username=giri hostname=giri-os" \
     --linux-flavours amd64 \
     --memtest memtest86+ \
-    --iso-application "Giri OS 0.1 Genesis" \
+    --iso-application "Giri OS 0.1.0-beta.1" \
     --iso-preparer "Abhinav Giri (https://github.com/abhinavgiri45/giri-os)" \
     --iso-publisher "Giri OS Open Source Project; https://giri-os.pages.dev" \
     --iso-volume "GIRI_OS_01_GENESIS" \

@@ -131,6 +131,16 @@ if [ -z "${DISPLAY:-}" ]; then
     exit 2
 fi
 
+USER_NAME="$(id -un 2>/dev/null || printf '')"
+if [ -n "$USER_NAME" ] && [ -f "/var/lib/giri/initial-password-unset-${USER_NAME}" ] && [ ! -L "/var/lib/giri/initial-password-unset-${USER_NAME}" ]; then
+    log_lock "ERROR: Refusing to lock passwordless account '${USER_NAME}' (no password set yet)."
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -u normal "Giri OS Security" "Cannot lock screen yet: no password is set. Open Settings → Users & Accounts → Set Initial Password first." >/dev/null 2>&1 || true
+    fi
+    printf 'ERROR: Cannot lock account with no password set. Set a password in Settings -> Users & Accounts first.\n' >&2
+    exit 78
+fi
+
 # Prefer light-locker inside a live LightDM seat so locking presents the native
 # account-card greeter (lock_hint=TRUE) with password-only unlock + Switch user.
 # Fail closed to i3lock if light-locker is absent or returns non-zero.

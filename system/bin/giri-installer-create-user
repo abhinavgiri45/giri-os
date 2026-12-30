@@ -45,7 +45,7 @@ if [ ! -f "${HANDOFF_JSON}" ] || [ -L "${HANDOFF_JSON}" ]; then
     exit 3
 fi
 
-# Strictly validate JSON schema and forbid any password field (zero secrets ever read/written).
+# Strictly validate JSON schema with an explicit allowlist (zero password keys allowed).
 PARSED="$(python3 - "${HANDOFF_JSON}" << 'PYEOF'
 import json, os, re, sys
 p = sys.argv[1]
@@ -55,9 +55,19 @@ with open(p, "r", encoding="utf-8") as f:
     d = json.load(f)
 if not isinstance(d, dict):
     sys.exit("json not object")
-for k in d.keys():
-    if "pass" in k.lower():
-        sys.exit("forbidden password key in handoff json")
+allowed_keys = {
+    "schema_version",
+    "display_name",
+    "username",
+    "hostname",
+    "passwordless_local_autologin",
+    "has_avatar",
+}
+extra = set(d.keys()) - allowed_keys
+if extra:
+    sys.exit(f"forbidden or unknown key in handoff json: {sorted(extra)}")
+if d.get("passwordless_local_autologin") is not True:
+    sys.exit("expected passwordless_local_autologin=true")
 user = str(d.get("username", "")).strip()
 host = str(d.get("hostname", "")).strip()
 name = re.sub(r"[\x00-\x1f\x7f:,=]", "", str(d.get("display_name", "")).strip())[:64]
@@ -155,6 +165,16 @@ PermitEmptyPasswords no
 KbdInteractiveAuthentication no
 EOF
 chmod 0644 "${TARGET_ROOT}/etc/ssh/sshd_config.d/99-giri-hardening.conf"
+
+# Record root-owned marker so Settings offers one-time initial password setup
+# and giri-lock refuses to trap a passwordless account behind PAM unlock.
+mkdir -p "${TARGET_ROOT}/var/lib/giri"
+chmod 0755 "${TARGET_ROOT}/var/lib/giri"
+MARKER_PATH="${TARGET_ROOT}/var/lib/giri/initial-password-unset-${USERNAME}"
+if [ ! -L "$MARKER_PATH" ]; then
+    printf 'passwordless-initial-setup\n' > "$MARKER_PATH"
+    chmod 0644 "$MARKER_PATH"
+fi
 
 # Remove handoff artifacts from live RAM
 rm -f "${HANDOFF_JSON}" "${HANDOFF_AVATAR}"

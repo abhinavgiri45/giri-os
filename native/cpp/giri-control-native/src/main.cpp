@@ -1980,17 +1980,100 @@ private:
         switchBtn->setEnabled(!swBin.isEmpty());
         connect(switchBtn, &QPushButton::clicked, this, [swBin]() { (void)QProcess::startDetached(swBin, {}); });
 
+        const QString curUser = !qEnvironmentVariable("USER").isEmpty()
+            ? qEnvironmentVariable("USER")
+            : QDir::home().dirName();
+        const QString initPwMarker = QStringLiteral("/var/lib/giri/initial-password-unset-") + curUser;
+        const bool initialPwUnset = !curUser.isEmpty() && QFileInfo::exists(initPwMarker);
         const QString termBin = findFirstExecutable({QStringLiteral("kitty"), QStringLiteral("xfce4-terminal"), QStringLiteral("xterm")});
-        auto* passwdBtn = new QPushButton(termBin.isEmpty() ? QStringLiteral("Change Password (No Terminal)") : QStringLiteral("Change Password (PAM Terminal)"));
+        auto* passwdBtn = new QPushButton(initialPwUnset
+            ? QStringLiteral("Set Initial Password...")
+            : (termBin.isEmpty() ? QStringLiteral("Change Password (No Terminal)") : QStringLiteral("Change Password (PAM Terminal)")));
         passwdBtn->setMinimumHeight(32);
-        passwdBtn->setEnabled(!termBin.isEmpty());
-        connect(passwdBtn, &QPushButton::clicked, this, [termBin]() {
-            (void)QProcess::startDetached(termBin, {QStringLiteral("-e"), QStringLiteral("passwd")});
+        passwdBtn->setEnabled(initialPwUnset || !termBin.isEmpty());
+        auto* noteLbl = new QLabel(initialPwUnset
+            ? QStringLiteral("No password is set yet (passwordless local setup). Set one now to unlock Screen Lock, sudo, updates, and account changes.")
+            : QStringLiteral("Password changes run interactively via PAM (current password required; never logged)."));
+        noteLbl->setWordWrap(true);
+        connect(passwdBtn, &QPushButton::clicked, this, [this, termBin, initPwMarker, passwdBtn, noteLbl, statusLbl]() {
+            if (!QFileInfo::exists(initPwMarker)) {
+                if (!termBin.isEmpty()) {
+                    (void)QProcess::startDetached(termBin, {QStringLiteral("-e"), QStringLiteral("passwd")});
+                }
+                return;
+            }
+            const QString pkexec = QStandardPaths::findExecutable(QStringLiteral("pkexec"));
+            const QString helper = QStringLiteral("/usr/bin/giri-set-initial-password");
+            if (pkexec.isEmpty() || !QFileInfo::exists(helper)) {
+                statusLbl->setText(QStringLiteral("Initial password helper is unavailable."));
+                return;
+            }
+            QDialog dlg(this);
+            dlg.setWindowTitle(QStringLiteral("Set Initial Password"));
+            dlg.setMinimumWidth(380);
+            auto* lay = new QVBoxLayout(&dlg);
+            auto* intro = new QLabel(QStringLiteral("Create a password for your local account (8–256 characters, no ':'). Sent securely over stdin and never logged."), &dlg);
+            intro->setWordWrap(true);
+            lay->addWidget(intro);
+            auto* pw1 = new QLineEdit(&dlg);
+            pw1->setEchoMode(QLineEdit::Password);
+            pw1->setPlaceholderText(QStringLiteral("New password"));
+            auto* pw2 = new QLineEdit(&dlg);
+            pw2->setEchoMode(QLineEdit::Password);
+            pw2->setPlaceholderText(QStringLiteral("Confirm new password"));
+            auto* err = new QLabel(&dlg);
+            err->setStyleSheet(QStringLiteral("color:#fca5a5;"));
+            err->setWordWrap(true);
+            lay->addWidget(pw1);
+            lay->addWidget(pw2);
+            lay->addWidget(err);
+            auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+            bb->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Set Password"));
+            lay->addWidget(bb);
+            connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            connect(bb, &QDialogButtonBox::accepted, &dlg, [&]() {
+                QByteArray a = pw1->text().toUtf8();
+                QByteArray b = pw2->text().toUtf8();
+                if (a.size() < 8 || a.size() > 256 || a.contains(':') || a.contains('\n') || a.contains('\0')) {
+                    a.fill('\0'); b.fill('\0');
+                    err->setText(QStringLiteral("Password must be 8–256 characters and cannot contain ':' or newlines."));
+                    return;
+                }
+                if (a != b) {
+                    a.fill('\0'); b.fill('\0');
+                    err->setText(QStringLiteral("Passwords do not match."));
+                    return;
+                }
+                QProcess proc;
+                proc.start(pkexec, {helper});
+                if (!proc.waitForStarted(5000)) {
+                    a.fill('\0'); b.fill('\0');
+                    err->setText(QStringLiteral("Failed to launch pkexec helper."));
+                    return;
+                }
+                a.append('\n');
+                (void)proc.write(a);
+                proc.closeWriteChannel();
+                a.fill('\0');
+                b.fill('\0');
+                pw1->clear();
+                pw2->clear();
+                if (!proc.waitForFinished(30000) || proc.exitCode() != 0) {
+                    const QString eMsg = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+                    err->setText(eMsg.isEmpty() ? QStringLiteral("Failed to set initial password.") : eMsg);
+                    return;
+                }
+                dlg.accept();
+            });
+            if (dlg.exec() == QDialog::Accepted) {
+                passwdBtn->setText(termBin.isEmpty() ? QStringLiteral("Change Password (No Terminal)") : QStringLiteral("Change Password (PAM Terminal)"));
+                passwdBtn->setEnabled(!termBin.isEmpty());
+                noteLbl->setText(QStringLiteral("Password changes run interactively via PAM (current password required; never logged)."));
+                statusLbl->setText(QStringLiteral("Initial password set. Screen Lock, sudo, updates, and account controls are now enabled."));
+            }
         });
         form->addRow(QStringLiteral("Switch User:"), switchBtn);
         form->addRow(QStringLiteral("Password:"), passwdBtn);
-        auto* noteLbl = new QLabel(QStringLiteral("Password changes run interactively via PAM (current password required; never logged)."));
-        noteLbl->setWordWrap(true);
         form->addRow(QStringLiteral("Note:"), noteLbl);
         form->addRow(QStringLiteral("Status:"), statusLbl);
         body->addStretch();
@@ -2003,10 +2086,21 @@ private:
 
         QFormLayout* form = nullptr;
         body->addWidget(makeCard(QStringLiteral("Session & Package Security"), QString(), form));
-        const bool liveSudo = QFileInfo::exists(QStringLiteral("/etc/sudoers.d/giri-live"));
+        const bool liveSudo = QFileInfo::exists(QStringLiteral("/etc/sudoers.d/giri-live")) ||
+                              QFileInfo::exists(QStringLiteral("/etc/sudoers.d/live"));
         const bool autoLogin = fileContainsText(QStringLiteral("/etc/lightdm/lightdm.conf.d/01-giri-defaults.conf"), QStringLiteral("autologin-user="));
+        const QString secUser = !qEnvironmentVariable("USER").isEmpty()
+            ? qEnvironmentVariable("USER")
+            : QDir::home().dirName();
+        const bool pwUnset = !secUser.isEmpty() && QFileInfo::exists(QStringLiteral("/var/lib/giri/initial-password-unset-") + secUser);
         form->addRow(QStringLiteral("Live NOPASSWD Sudo:"), new QLabel(liveSudo ? QStringLiteral("PRESENT (live session only — stripped by installer)") : QStringLiteral("Absent (clean)")));
-        form->addRow(QStringLiteral("LightDM Autologin:"), new QLabel(autoLogin ? QStringLiteral("ENABLED (live session only — stripped by installer)") : QStringLiteral("Disabled (password required)")));
+        form->addRow(QStringLiteral("LightDM Autologin:"), new QLabel(!autoLogin
+            ? QStringLiteral("Disabled (password required)")
+            : (liveSudo
+                ? QStringLiteral("ENABLED (live session only — stripped by installer)")
+                : (pwUnset
+                    ? QStringLiteral("ENABLED (passwordless local setup — set password in Users & Accounts)")
+                    : QStringLiteral("ENABLED (local automatic login)")))));
 
         girishell::FirstBootConfig fb;
         const char* home = std::getenv("HOME");

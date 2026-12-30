@@ -248,6 +248,7 @@ public:
         btns->addWidget(cancelBtn);
         btns->addWidget(nextBtn);
         root->addLayout(btns);
+        m_nameEdit->setFocus();
     }
 
 private:

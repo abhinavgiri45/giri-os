@@ -411,11 +411,11 @@ preserve_giri_os_release() {
     _tgt_cap="$(printf '%s' "$_tgt" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')"
     cat > "$_tmp_os" <<EOF
 NAME="Giri OS"
-VERSION="0.1 (Genesis)"
+VERSION="0.1.0-beta.1 (Giri Horizon)"
 ID=giri
 ID_LIKE=debian
-PRETTY_NAME="Giri OS 0.1 Genesis (Debian ${_tgt_cap} Based)"
-VERSION_ID="0.1"
+PRETTY_NAME="Giri OS 0.1.0-beta.1 • Giri Horizon (Debian ${_tgt_cap} Based)"
+VERSION_ID="0.1.0-beta.1"
 VERSION_CODENAME=genesis
 DEBIAN_CODENAME=${_tgt}
 HOME_URL="https://giri-os.pages.dev"

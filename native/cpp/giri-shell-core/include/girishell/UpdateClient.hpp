@@ -53,10 +53,10 @@ public:
 
 struct OsReleaseInfo {
     std::string name = "Giri OS";
-    std::string version = "0.1 Genesis";
+    std::string version = "0.1.0-beta.1";
     std::string id = "girios";
     std::string idLike = "debian";
-    std::string versionId = "0.1";
+    std::string versionId = "0.1.0-beta.1";
     std::string debianCodename = "bookworm";
 };
 
@@ -90,7 +90,7 @@ struct DiskSpaceStatus {
 
 struct UpdateHistory {
     std::string osName = "Giri OS";
-    std::string version = "0.1 Genesis";
+    std::string version = "0.1.0-beta.1";
     std::string lastCheckedUtc;
     std::string lastResult;
     int upgradableCount = 0;

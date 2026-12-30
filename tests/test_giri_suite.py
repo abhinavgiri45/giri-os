@@ -467,7 +467,7 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertTrue(os.path.isfile(isolinux_path), "isolinux.cfg missing")
         with open(isolinux_path, "r", encoding="utf-8") as f:
             isolinux_content = f.read()
-        self.assertIn("Giri OS 0.1 Genesis", isolinux_content)
+        self.assertIn("Giri OS 0.1.0-beta.1", isolinux_content)
         self.assertIn("KERNEL /live/vmlinuz", isolinux_content)
         self.assertIn("APPEND initrd=/live/initrd.img", isolinux_content)
         self.assertIn("Safe Graphics Mode", isolinux_content)
@@ -477,7 +477,7 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertTrue(os.path.isfile(grub_path), "grub.cfg missing")
         with open(grub_path, "r", encoding="utf-8") as f:
             grub_content = f.read()
-        self.assertIn("Giri OS 0.1 (Genesis) — Standard Session", grub_content)
+        self.assertIn("Giri OS 0.1.0-beta.1 (Giri Horizon) — Standard Session", grub_content)
         self.assertIn("set giri_kernel=", grub_content)
         self.assertIn("set giri_initrd=", grub_content)
         self.assertIn("linux ${giri_kernel}", grub_content)
@@ -1117,6 +1117,76 @@ class TestGiriOSCore(unittest.TestCase):
         with open(os.path.join(ROOT_DIR, "native", "tests", "CMakeLists.txt"), "r", encoding="utf-8") as f:
             tcmake_mu = f.read()
         self.assertIn("giri_test_giri_multiuser", tcmake_mu)
+
+    def test_passwordless_handoff_validator_and_initial_password_contract(self):
+        """End-to-end test: exact giri-install-user-native JSON passes giri-installer-create-user validator."""
+        import json
+        import re
+        import subprocess
+        import tempfile
+
+        create_user_path = os.path.join(ROOT_DIR, "system", "bin", "giri-installer-create-user")
+        with open(create_user_path, "r", encoding="utf-8") as f:
+            script = f.read()
+        m = re.search(r"<< 'PYEOF'\r?\n(.*?)\r?\nPYEOF", script, re.DOTALL)
+        self.assertIsNotNone(m, "Missing embedded JSON validator in giri-installer-create-user")
+        validator_src = m.group(1)
+
+        def run_validator(payload):
+            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+                json.dump(payload, tf)
+                tmp_path = tf.name
+            try:
+                return subprocess.run(
+                    [sys.executable, "-", tmp_path],
+                    input=validator_src,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+            finally:
+                os.unlink(tmp_path)
+
+        # Exact schema emitted by giri-install-user-native::buildPayload()
+        good = run_validator({
+            "schema_version": 1,
+            "display_name": "Abhinav Test",
+            "username": "giribeta",
+            "hostname": "giri-bios-beta",
+            "passwordless_local_autologin": True,
+            "has_avatar": True,
+        })
+        self.assertEqual(good.returncode, 0, msg=good.stderr)
+        self.assertEqual(good.stdout.strip().splitlines(), ["giribeta", "giri-bios-beta", "Abhinav Test", "1"])
+
+        # Reject forbidden password fields, unknown keys, or false autologin flag
+        for bad_payload in (
+            {"schema_version": 1, "display_name": "A", "username": "giribeta", "hostname": "giri", "passwordless_local_autologin": True, "has_avatar": False, "password": "x"},
+            {"schema_version": 1, "display_name": "A", "username": "giribeta", "hostname": "giri", "passwordless_local_autologin": True, "has_avatar": False, "confirm_password": "x"},
+            {"schema_version": 1, "display_name": "A", "username": "giribeta", "hostname": "giri", "passwordless_local_autologin": True, "has_avatar": False, "extra": 1},
+            {"schema_version": 1, "display_name": "A", "username": "giribeta", "hostname": "giri", "passwordless_local_autologin": False, "has_avatar": False},
+        ):
+            r = run_validator(bad_payload)
+            self.assertNotEqual(r.returncode, 0, msg=f"Should reject {bad_payload}")
+
+        # Verify one-time initial password helper & Polkit scope
+        ipw_path = os.path.join(ROOT_DIR, "system", "bin", "giri-set-initial-password")
+        self.assertTrue(os.path.isfile(ipw_path))
+        with open(ipw_path, "r", encoding="utf-8") as f:
+            ipw = f.read()
+        self.assertIn("PKEXEC_UID", ipw)
+        self.assertIn("grep -Fxq sudo", ipw)
+        self.assertIn("/etc/shadow", ipw)
+        self.assertIn("chpasswd", ipw)
+        self.assertNotIn("NOPASSWD", ipw)
+
+        pol_path = os.path.join(ROOT_DIR, "system", "polkit", "com.girios.accounts.policy")
+        with open(pol_path, "r", encoding="utf-8") as f:
+            apol = f.read()
+        self.assertIn("com.girios.accounts.set-initial-password", apol)
+        self.assertIn("/usr/bin/giri-set-initial-password", apol)
+        self.assertIn("<allow_any>no</allow_any>", apol)
+        self.assertIn("<allow_inactive>no</allow_inactive>", apol)
 
 
 if __name__ == "__main__":

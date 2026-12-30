@@ -92,7 +92,7 @@ public:
         setWindowTitle(QStringLiteral("Giri OS — Hello"));
         setWindowIcon(GiriBranding::brandIcon());
         setAccessibleName(QStringLiteral("Giri OS Hello"));
-        setAccessibleDescription(QStringLiteral("Welcome introduction for Giri OS 0.1 Genesis"));
+        setAccessibleDescription(QStringLiteral("Welcome introduction for Giri OS 0.1.0-beta.1"));
         setFocusPolicy(Qt::StrongFocus);
         setAttribute(Qt::WA_OpaquePaintEvent, true);
         if (!m_previewMode) {

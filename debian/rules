@@ -66,6 +66,10 @@ override_dh_auto_install:
 		install -D -m 0755 $(CURDIR)/system/bin/giri-account-helper \
 			$(CURDIR)/debian/giri-os-native/usr/bin/giri-account-helper; \
 	fi
+	if [ -f $(CURDIR)/system/bin/giri-set-initial-password ]; then \
+		install -D -m 0755 $(CURDIR)/system/bin/giri-set-initial-password \
+			$(CURDIR)/debian/giri-os-native/usr/bin/giri-set-initial-password; \
+	fi
 	if [ -f $(CURDIR)/system/polkit/com.girios.welcome.policy ]; then \
 		install -D -m 0644 $(CURDIR)/system/polkit/com.girios.welcome.policy \
 			$(CURDIR)/debian/giri-os-native/usr/share/polkit-1/actions/com.girios.welcome.policy; \

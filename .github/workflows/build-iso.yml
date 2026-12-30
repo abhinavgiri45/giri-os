@@ -1,4 +1,4 @@
-name: Build Giri OS 0.1 Genesis ISO
+name: Build Giri OS 0.1.0-beta.1 ISO
 
 on:
   workflow_dispatch:
@@ -61,7 +61,7 @@ jobs:
           retention-days: 7
 
   build-iso:
-    name: Build Giri OS 0.1 Genesis ISO (Debian 12 Bookworm amd64)
+    name: Build Giri OS 0.1.0-beta.1 ISO (Debian 12 Bookworm amd64)
     needs: build-native-debian12
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -143,7 +143,7 @@ jobs:
           name: giri-native-deb12-stage
           path: build-native-stage
 
-      - name: Compile Giri OS 0.1 Genesis Bootable ISO
+      - name: Compile Giri OS 0.1.0-beta.1 Bootable ISO
         run: |
           echo "[+] Launching Master ISO Build Pipeline..."
           mkdir -p releases
@@ -230,7 +230,7 @@ jobs:
             exit 1
           fi
 
-          echo "[+] Auditing Giri Space desktop session and assets in final SquashFS..."
+          echo "[+] Auditing Giri Horizon desktop session and assets in final SquashFS..."
           sudo mkdir -p /mnt/giri_squashfs_audit
           sudo mount -t squashfs -o loop,ro /mnt/giri_iso_audit/live/filesystem.squashfs /mnt/giri_squashfs_audit
           
@@ -282,7 +282,7 @@ jobs:
           for hook_marker in \
             "Configuring System Branding & Live User Environment" \
             "Official Brave Browser" \
-            "Giri Space session & official Brave Browser verification PASSED" \
+            "Giri Horizon session & official Brave Browser verification PASSED" \
             "Ensuring Canonical Bootloader Kernel & Initrd"; do
             if ! grep -qF "${hook_marker}" releases/build.log; then
               echo "[-] CRITICAL AUDIT FAILURE: live-build hook did NOT execute (missing marker: ${hook_marker})"
@@ -395,7 +395,8 @@ jobs:
             /usr/share/polkit-1/actions/com.girios.welcome.policy \
             /etc/calamares/modules/shellprocess-giri-user-setup.conf \
             /usr/bin/giri-install-launch \
-            /usr/bin/giri-installer-create-user; do
+            /usr/bin/giri-installer-create-user \
+            /usr/bin/giri-set-initial-password; do
             if [ ! -f "/mnt/giri_squashfs_audit${req_cfg}" ]; then
               echo "[-] CRITICAL AUDIT FAILURE: ${req_cfg} is missing from SquashFS!"
               sudo umount /mnt/giri_squashfs_audit || true
@@ -469,7 +470,7 @@ jobs:
           fi
 
           cat << EOF > "${REPORT_FILE}"
-          # Giri OS 0.1 Genesis — Cloud Build & Verification Report
+          # Giri OS 0.1.0-beta.1 — Cloud Build & Verification Report
 
           **Build Platform:** GitHub Actions (Ubuntu 24.04 LTS Runner)  
           **Operating System:** Giri OS  
@@ -501,7 +502,7 @@ jobs:
 
           - [x] **Official Branding & Logo:** Official dynamic geometric "G" emblem and wordmark.
           - [x] **Wallpapers:** Original 4K UHD wallpaper collection with signature Giri Origin.
-          - [x] **Giri Space Shell:** Giri Panel, Spaces 1-4, Giri Dock, Quick Search, Screen Snip, Night Light, Control Center.
+          - [x] **Giri Horizon Shell:** Giri Panel, Spaces 1-4, Giri Dock, Quick Search, Screen Snip, Night Light, Control Center.
           - [x] **Hardware Profiler (\`giri-hw\`):** Automatic Classic/Modern tier selection.
           - [x] **Windows Compatibility (\`giri-bridge\`):** Wine runner and DirectX translation.
           - [x] **Gaming Governor (\`giri-game\`):** CPU governor control and OpenGL fallback.

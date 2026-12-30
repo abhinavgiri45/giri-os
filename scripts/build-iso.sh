@@ -372,7 +372,7 @@ if [ -f "${PROJECT_ROOT}/system/bin/giri-pkg-helper" ]; then
     cp -f "${PROJECT_ROOT}/system/bin/giri-pkg-helper" "${INCLUDES_CHROOT}/usr/bin/giri-pkg-helper"
     chmod 0755 "${INCLUDES_CHROOT}/usr/bin/giri-pkg-helper"
 fi
-for upd_wrap in giri-update-refresh giri-update-apply giri-migrate-helper giri-update-migrate giri-update-rollback giri-account-helper giri-welcome-cleanup giri-install-launch giri-installer-create-user; do
+for upd_wrap in giri-update-refresh giri-update-apply giri-migrate-helper giri-update-migrate giri-update-rollback giri-account-helper giri-set-initial-password giri-welcome-cleanup giri-install-launch giri-installer-create-user; do
     if [ -f "${PROJECT_ROOT}/system/bin/${upd_wrap}" ]; then
         mkdir -p "${INCLUDES_CHROOT}/usr/bin"
         cp -f "${PROJECT_ROOT}/system/bin/${upd_wrap}" "${INCLUDES_CHROOT}/usr/bin/${upd_wrap}"

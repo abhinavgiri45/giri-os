@@ -118,7 +118,7 @@ const std::vector<LocaleEntry>& GiriLocale::allLocales() {
             "Next", "Back", "Finish", "Skip",
             "Choose Your Language", "Region & Locale", "Keyboard Layout", "Network & Offline Setup",
             "Time Zone", "Confirm Profile Details", "Appearance", "Accessibility",
-            "Privacy & Zero Telemetry", "Ready to Launch Giri Space",
+            "Privacy & Zero Telemetry", "Ready to Launch Giri Horizon",
             "Giri Settings", "Giri Store", "Giri Update Manager", "Giri Files"
         },
         {

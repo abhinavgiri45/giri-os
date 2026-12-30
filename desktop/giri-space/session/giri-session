@@ -435,7 +435,7 @@ start_session_compositor() {
     return 0
 }
 
-log_session "Giri Space session initializing (profile: $PROFILE)..."
+log_session "Giri Horizon session initializing (profile: $PROFILE)..."
 
 trap 'set_compositor_backend_prop "none"; cleanup_session_daemons; exit 0' TERM INT
 
@@ -535,15 +535,15 @@ if [ "$PROFILE" = "modern" ]; then
     SHELL_TIER="modern"
 fi
 
-log_session "Giri Space shell starting (profile: $PROFILE, tier: $SHELL_TIER)..."
+log_session "Giri Horizon shell starting (profile: $PROFILE, tier: $SHELL_TIER)..."
 
 # Prefer native C++20/Qt6 Giri Space shell when installed; retain Python/Tkinter as controlled fallback
 if command -v giri-space-native >/dev/null 2>&1 && [ "${GIRI_FORCE_PYTHON_SHELL:-0}" != "1" ]; then
-    log_session "Launching native C++20/Qt6 Giri Space shell (giri-space-native)..."
+    log_session "Launching native C++20/Qt6 Giri Horizon shell (giri-space-native)..."
     giri-space-native >> "$SESSION_LOG" 2>&1
     SHELL_EXIT=$?
     if [ "$SHELL_EXIT" -eq 0 ]; then
-        log_session "Native Giri Space session exited cleanly."
+        log_session "Native Giri Horizon session exited cleanly."
         set_compositor_backend_prop "none"
         cleanup_session_daemons
         exit 0
@@ -577,7 +577,7 @@ if [ -n "$SHELL_SCRIPT" ]; then
 
     # If exit code is 0, user intentionally exited/logged out
     if [ "$SHELL_EXIT" -eq 0 ]; then
-        log_session "Giri Space session exited cleanly."
+        log_session "Giri Horizon session exited cleanly."
         set_compositor_backend_prop "none"
         cleanup_session_daemons
         exit 0

@@ -42,7 +42,7 @@ constexpr Greeting kGreetings[] = {
     {"HOLA", "BIENVENIDO A GIRI OS", "#38BDF8", "#0284C7"},
     {"வணக்கம்", "கிரி ஓஎஸ்-க்கு வரவேற்கிறோம்", "#38BDF8", "#0284C7"},
     {"سلام", "گری او ایس میں خوش آمدید", "#60A5FA", "#1D4ED8"},
-    {"Giri OS 0.1 Genesis", "A new way to experience computing.", "#00D2FF", "#0284C7"}
+    {"Giri OS 0.1.0-beta.1", "A new way to experience computing.", "#00D2FF", "#0284C7"}
 };
 
 std::string userFlagPath() {
