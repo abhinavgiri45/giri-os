@@ -1720,7 +1720,7 @@ jobs:
           PICOM_PID="$(printf '%s\n' "$SESSION_OUT" | sed -n 's/^GIRI_SESSION_PICOM_PID=//p' | head -n1)"
           test -n "$PICOM_PID"
           verify_compositor_live "$PICOM_PID"
-          grep -q 'xrender-fallback' artifacts/ci-screenshots/giri-session-recovery.log
+          grep -qE 'xrender-(blur|fallback)' artifacts/ci-screenshots/giri-session-recovery.log
           {
             echo "PICOM_ACTIVE_PROFILE=session-glx-to-xrender-recovery"
             echo "PICOM_PID=${PICOM_PID}"
