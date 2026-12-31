@@ -296,10 +296,11 @@ TEST(GiriGlassWidgetsTest, ExplicitLifecycleTransitionsAndArgbVerification) {
                 glassClient.show();
                 QApplication::processEvents();
                 EXPECT_TRUE(glassClient.isGlxPostMapSyncPending());
-                const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
-                while (glassClient.isGlxPostMapSyncPending() && std::chrono::steady_clock::now() < deadline) {
-                    pumpQtEventsMs(25);
-                }
+                EXPECT_TRUE(waitForQtCondition([&]() {
+                    return glassClient.glxPostMapSyncCount() == 1 &&
+                           !glassClient.isGlxPostMapSyncPending() &&
+                           glassClient.size() == QSize(800, 600);
+                }));
                 EXPECT_EQ(glassClient.glxPostMapSyncCount(), 1);
                 EXPECT_FALSE(glassClient.isGlxPostMapSyncPending());
                 EXPECT_EQ(glassClient.size(), QSize(800, 600));
