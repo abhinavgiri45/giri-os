@@ -537,7 +537,10 @@ with tarfile.open(sys.argv[1], "r:") as tf:
     for m in tf:
         if not m.issym():
             continue
-        rel = m.name.lstrip("./")
+        rel = m.name
+        while rel.startswith("./"):
+            rel = rel[2:]
+        rel = rel.lstrip("/").rstrip("/")
         if not rel or ".." in rel.split("/"):
             continue
         if any(rel == e or rel.startswith(e + "/") for e in excluded):
@@ -561,6 +564,73 @@ PYEOF
         rm -rf "$_boot_stage"
         write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "tar restore failed"
         log_msg "rollback FAILED: tar restore error"
+        exit 74
+    fi
+    # Prune newer-release leftover libraries/binaries/kernel-modules NOT in the snapshot
+    # BEFORE running ldconfig; otherwise ldconfig re-links sonames to leftover newer .so
+    # files (e.g. Debian 13 GLIBC_2.38 libs) and bricks the rolled-back Debian 12 system.
+    if ! command -v python3 >/dev/null 2>&1; then
+        rm -rf "$_boot_stage"
+        write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "python3 missing for post-restore library prune"
+        log_msg "rollback FAILED: python3 missing for post-restore library prune"
+        exit 74
+    fi
+    if ! python3 - "${_sdir}/os-archive.tar" / << 'PYEOF'; then
+import os, sys, tarfile
+
+archive_path = sys.argv[1]
+target_root = os.path.abspath(sys.argv[2])
+prune_roots = ("usr/lib", "usr/lib64", "usr/lib32", "usr/libexec", "usr/bin", "usr/sbin")
+
+keep = set()
+with tarfile.open(archive_path, "r:") as tf:
+    for m in tf:
+        rel = m.name
+        while rel.startswith("./"):
+            rel = rel[2:]
+        rel = rel.lstrip("/").rstrip("/")
+        if not rel or ".." in rel.split("/"):
+            continue
+        keep.add(rel)
+
+if not any(p == "usr/lib" or p.startswith("usr/lib/") for p in keep):
+    print("ERROR: snapshot archive missing usr/lib entries; aborting prune", file=sys.stderr)
+    sys.exit(1)
+
+removed_files = 0
+removed_dirs = 0
+for root_rel in prune_roots:
+    root_abs = os.path.join(target_root, root_rel)
+    if not os.path.isdir(root_abs) or os.path.islink(root_abs):
+        continue
+    for dirpath, dirnames, filenames in os.walk(root_abs, topdown=False):
+        rel_dir = os.path.relpath(dirpath, target_root).replace(os.sep, "/")
+        if rel_dir == "usr/local" or rel_dir.startswith("usr/local/"):
+            continue
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, target_root).replace(os.sep, "/")
+            if rel not in keep:
+                os.unlink(full)
+                removed_files += 1
+        for name in dirnames:
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, target_root).replace(os.sep, "/")
+            if os.path.islink(full):
+                if rel not in keep:
+                    os.unlink(full)
+                    removed_files += 1
+            elif os.path.isdir(full) and rel not in keep:
+                try:
+                    os.rmdir(full)
+                    removed_dirs += 1
+                except OSError:
+                    pass
+print(f"pruned_extra_files={removed_files} pruned_extra_dirs={removed_dirs}")
+PYEOF
+        rm -rf "$_boot_stage"
+        write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "post-restore library prune failed"
+        log_msg "rollback FAILED: post-restore library prune error"
         exit 74
     fi
     # Atomically replace kernel/initramfs artifacts after /etc & /usr are restored, then remove only non-snapshot kernels

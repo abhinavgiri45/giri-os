@@ -1188,6 +1188,102 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertIn("<allow_any>no</allow_any>", apol)
         self.assertIn("<allow_inactive>no</allow_inactive>", apol)
 
+    def test_migrate_rollback_symlink_and_leftover_lib_prune(self):
+        """Regression test: rollback removes dir->symlink conflicts and prunes leftover newer-release libs before ldconfig."""
+        import re
+        import subprocess
+        import tarfile
+        import tempfile
+
+        helper_path = os.path.join(ROOT_DIR, "system", "bin", "giri-migrate-helper")
+        with open(helper_path, "r", encoding="utf-8") as f:
+            script = f.read()
+
+        # Verify prune runs strictly BEFORE ldconfig and fails closed (no || true)
+        prune_pos = script.find("post-restore library prune failed")
+        ldconfig_pos = script.find("(umask 022; ldconfig)")
+        self.assertGreater(prune_pos, 0)
+        self.assertGreater(ldconfig_pos, prune_pos)
+        self.assertNotIn('python3 - "${_sdir}/os-archive.tar" / << \'PYEOF\' || true', script)
+
+        blocks = re.findall(r"<< 'PYEOF'(?: \|\| true|; then)?\r?\n(.*?)\r?\nPYEOF", script, re.DOTALL)
+        self.assertEqual(len(blocks), 2, "Expected dir->symlink pre-pass and post-restore prune Python blocks")
+        prune_src = blocks[1]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, "root")
+            snap = os.path.join(tmp, "os-archive.tar")
+            lib_dir = os.path.join(root, "usr", "lib", "x86_64-linux-gnu")
+            local_dir = os.path.join(root, "usr", "local", "lib")
+            home_dir = os.path.join(root, "home", "alice")
+            os.makedirs(lib_dir)
+            os.makedirs(local_dir)
+            os.makedirs(home_dir)
+
+            # Bookworm baseline files in tar archive
+            bw_lib = os.path.join(lib_dir, "libcap.so.2.66")
+            with open(bw_lib, "wb") as f:
+                f.write(b"bookworm-libcap")
+            bw_link = os.path.join(lib_dir, "libcap.so.2")
+            bw_dot = os.path.join(lib_dir, ".keep-dotfile")
+            with open(bw_dot, "wb") as f:
+                f.write(b"dot")
+            with tarfile.open(snap, "w:") as tf:
+                tf.add(os.path.join(root, "usr", "lib"), arcname="usr/lib", recursive=False)
+                tf.add(lib_dir, arcname="usr/lib/x86_64-linux-gnu", recursive=False)
+                tf.add(bw_lib, arcname="usr/lib/x86_64-linux-gnu/libcap.so.2.66")
+                tf.add(bw_dot, arcname="usr/lib/x86_64-linux-gnu/.keep-dotfile")
+                si = tarfile.TarInfo("usr/lib/x86_64-linux-gnu/libcap.so.2")
+                si.type = tarfile.SYMTYPE
+                si.linkname = "libcap.so.2.66"
+                tf.addfile(si)
+
+            # Simulate leftover Debian 13 (trixie) files/dirs not in snapshot + preserved usr/local & /home
+            trixie_lib = os.path.join(lib_dir, "libcap.so.2.75")
+            trixie_mod_dir = os.path.join(root, "usr", "lib", "modules", "6.12.123+deb13-amd64")
+            os.makedirs(trixie_mod_dir)
+            with open(trixie_lib, "wb") as f:
+                f.write(b"trixie-libcap")
+            with open(os.path.join(trixie_mod_dir, "mod.ko"), "wb") as f:
+                f.write(b"ko")
+            local_file = os.path.join(local_dir, "libcustom.so")
+            with open(local_file, "wb") as f:
+                f.write(b"local")
+            home_file = os.path.join(home_dir, "sentinel.txt")
+            with open(home_file, "w", encoding="utf-8") as f:
+                f.write("OK")
+            if not os.path.exists(bw_link):
+                with open(bw_link, "wb") as f:
+                    f.write(b"placeholder")
+
+            res = subprocess.run(
+                [sys.executable, "-", snap, root],
+                input=prune_src,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertFalse(os.path.exists(trixie_lib), "Leftover trixie .so must be removed before ldconfig")
+            self.assertFalse(os.path.exists(trixie_mod_dir), "Leftover trixie kernel module dir must be removed")
+            self.assertTrue(os.path.isfile(bw_lib), "Bookworm .so must be kept")
+            self.assertTrue(os.path.isfile(bw_dot), "Dotfile in snapshot must be kept")
+            self.assertTrue(os.path.isfile(local_file), "usr/local must be preserved")
+            self.assertTrue(os.path.isfile(home_file), "/home must be preserved")
+
+            # Empty/invalid archive without usr/lib must fail closed (nonzero exit)
+            bad_snap = os.path.join(tmp, "bad.tar")
+            with tarfile.open(bad_snap, "w:") as tf:
+                pass
+            bad_res = subprocess.run(
+                [sys.executable, "-", bad_snap, root],
+                input=prune_src,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(bad_res.returncode, 0, "Prune must fail closed if snapshot lacks usr/lib")
+
 
 if __name__ == "__main__":
     unittest.main()
