@@ -2830,7 +2830,8 @@ private:
         auto* langMetaLbl = new QLabel;
         langMetaLbl->setWordWrap(true);
         auto updateLangMeta = [langBox, langMetaLbl]() {
-            const auto& e = girishell::GiriLocale::findByBcp47(langBox->currentData().toString().toStdString());
+            const std::string code = langBox->currentData().toString().toStdString();
+            const auto& e = girishell::GiriLocale::findByBcp47(code);
             langMetaLbl->setText(QStringLiteral("Script: %1 • %2 • Fonts: %3 • Core keys: %4% (%5)")
                 .arg(QString::fromUtf8(e.script),
                      e.rtl ? QStringLiteral("RTL") : QStringLiteral("LTR"),

@@ -65,6 +65,7 @@
 #include <QPointer>
 #include <QPolygonF>
 #include <QProcess>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QRegion>
 #include <QResizeEvent>
@@ -80,6 +81,7 @@
 #include <QStyle>
 #include <QTimeZone>
 #include <QTimer>
+#include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -3925,7 +3927,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
             giri::shell::DockSlotSnapshot snap{};
             snap.appId = pin.appId;
             snap.name = pin.name;
-            snap.icon = pin.icon;
+            snap.iconFile = pin.iconFile;
             QPixmap px = resolveDockIconPixmap(snap, 28, acc);
             if (light && pin.appId == "giri-control") {
                 px = tintIconForLightMode(px);
