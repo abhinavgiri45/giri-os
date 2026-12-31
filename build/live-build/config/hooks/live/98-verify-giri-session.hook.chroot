@@ -2,12 +2,12 @@
 set -e
 
 # ====================================================================
-# GIRI OS 0.1 "Genesis" — Live Chroot Session Verification Hook
+# GIRI OS 0.1.0-beta.1 (Giri Horizon) — Live Chroot Session Verification Hook
 # Executed near the end of live-build chroot customization
-# Verifies Giri Space session files, permissions, and dependencies
+# Verifies Giri Horizon session files, permissions, and dependencies
 # ====================================================================
 
-echo ">>> [Giri OS Audit] Verifying Giri Space Session Staging & Permissions..."
+echo ">>> [Giri OS Audit] Verifying Giri Horizon Session Staging & Permissions..."
 
 # 1. Ensure /usr/share/xsessions exists
 mkdir -p /usr/share/xsessions
@@ -128,4 +128,7 @@ test -f /etc/apt/preferences.d/90-giri-brave-official || { echo "[-] ASSERTION F
 test -f /usr/share/applications/brave-browser.desktop || { echo "[-] ASSERTION FAILED: brave-browser.desktop missing"; exit 1; }
 test -f /var/lib/giri/brave-provenance.txt || { echo "[-] ASSERTION FAILED: Brave provenance record missing"; exit 1; }
 
+if [ -f /etc/xdg/picom/picom-xrender-blur.conf ]; then
+    chmod 0644 /etc/xdg/picom/picom-xrender-blur.conf
+fi
 echo ">>> [Giri OS Audit] Giri Horizon session & official Brave Browser verification PASSED."

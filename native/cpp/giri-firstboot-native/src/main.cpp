@@ -16,6 +16,7 @@ extern "C" {
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QProcess>
 #include <QProgressBar>
@@ -145,8 +146,24 @@ private:
     QLabel* m_subtitleLabel = nullptr;
     QLabel* m_welcomeHead = nullptr;
     QLabel* m_welcomeTag = nullptr;
+    QLabel* m_langHead = nullptr;
+    QLabel* m_regionHead = nullptr;
+    QLabel* m_kbHead = nullptr;
+    QLabel* m_netHead = nullptr;
+    QLabel* m_tzHead = nullptr;
+    QLabel* m_userHead = nullptr;
+    QLabel* m_appearHead = nullptr;
+    QLabel* m_profileHead = nullptr;
+    QLabel* m_a11yHead = nullptr;
+    QLabel* m_privHead = nullptr;
+    QLabel* m_sumHead = nullptr;
     QLabel* m_langMetaLabel = nullptr;
     QLabel* m_netStatusLabel = nullptr;
+    QListWidget* m_wifiList = nullptr;
+    QLineEdit* m_wifiPwEdit = nullptr;
+    QLabel* m_wifiMsgLabel = nullptr;
+    QPushButton* m_wifiConnectBtn = nullptr;
+    QPushButton* m_wifiScanBtn = nullptr;
     QProgressBar* m_progress = nullptr;
     QStackedWidget* m_stack = nullptr;
     QPushButton* m_backBtn = nullptr;
@@ -208,8 +225,33 @@ private:
         m_bcp47 = bcp47;
         const auto& e = GiriLocale::findByBcp47(bcp47);
         setLayoutDirection(e.rtl ? Qt::RightToLeft : Qt::LeftToRight);
-        if (m_welcomeHead) m_welcomeHead->setText(QString::fromUtf8(e.welcomeTitle));
-        if (m_welcomeTag) m_welcomeTag->setText(QString::fromUtf8(e.welcomeTagline));
+        QFont f = font();
+        f.setFamilies({
+            QStringLiteral("Inter"), QStringLiteral("Noto Sans"),
+            QStringLiteral("Noto Sans Devanagari"), QStringLiteral("Noto Sans Bengali"),
+            QStringLiteral("Noto Sans Gujarati"), QStringLiteral("Noto Sans Gurmukhi"),
+            QStringLiteral("Noto Sans Kannada"), QStringLiteral("Noto Sans Malayalam"),
+            QStringLiteral("Noto Sans Oriya"), QStringLiteral("Noto Sans Tamil"),
+            QStringLiteral("Noto Sans Telugu"), QStringLiteral("Noto Sans Meetei Mayek"),
+            QStringLiteral("Noto Sans Ol Chiki"), QStringLiteral("Noto Naskh Arabic"),
+            QStringLiteral("Noto Nastaliq Urdu"), QStringLiteral("DejaVu Sans")
+        });
+        setFont(f);
+        auto tr = [&](const char* key) {
+            return QString::fromStdString(GiriLocale::translate(bcp47, key));
+        };
+        if (m_welcomeHead) m_welcomeHead->setText(tr("welcome_title"));
+        if (m_welcomeTag) m_welcomeTag->setText(tr("welcome_tagline"));
+        if (m_langHead) m_langHead->setText(tr("language_title"));
+        if (m_regionHead) m_regionHead->setText(tr("region_title"));
+        if (m_kbHead) m_kbHead->setText(tr("keyboard_title"));
+        if (m_netHead) m_netHead->setText(tr("network_title"));
+        if (m_tzHead) m_tzHead->setText(tr("timezone_title"));
+        if (m_userHead) m_userHead->setText(tr("account_title"));
+        if (m_appearHead) m_appearHead->setText(tr("appearance_title"));
+        if (m_a11yHead) m_a11yHead->setText(tr("accessibility_title"));
+        if (m_privHead) m_privHead->setText(tr("privacy_title"));
+        if (m_sumHead) m_sumHead->setText(tr("summary_title"));
         if (m_langMetaLabel) {
             m_langMetaLabel->setText(QStringLiteral(
                 "Script: %1  •  Direction: %2  •  Input: %3\nPreferred fonts: %4\nLocale: %5  •  Core UI keys: %6% (%7)")
@@ -221,19 +263,56 @@ private:
                 .arg(GiriLocale::coreCoveragePercent(e), 0, 'f', 0)
                 .arg(QString::fromUtf8(e.reviewStatus)));
         }
-        if (m_backBtn) m_backBtn->setText(QString::fromUtf8(e.btnBack));
+        if (m_backBtn) m_backBtn->setText(tr("back"));
         if (m_nextBtn) {
-            m_nextBtn->setText((m_cursor + 1 == m_steps.size())
-                ? QString::fromUtf8(e.btnFinish)
-                : QString::fromUtf8(e.btnNext));
+            m_nextBtn->setText((m_cursor + 1 == m_steps.size()) ? tr("finish") : tr("next"));
         }
+    }
+
+    void refreshWifiList(bool triggerScan) {
+        if (!m_wifiList || !m_wifiMsgLabel) return;
+        if (m_netStatusLabel) m_netStatusLabel->setText(queryNetworkSummary());
+        if (triggerScan) {
+            char errBuf[256] = {};
+            (void)giri_sys_wifi_scan(errBuf, sizeof(errBuf));
+        }
+        giri_sys_wifi_ap_t aps[24] = {};
+        std::size_t count = 0;
+        const auto st = giri_sys_list_wifi_aps(aps, 24, &count);
+        m_wifiList->clear();
+        if (st != GIRI_SYS_OK || count == 0) {
+            auto* empty = new QListWidgetItem(QStringLiteral("No Wi-Fi networks detected. You can continue offline and connect later from the Topbar."));
+            empty->setFlags(Qt::NoItemFlags);
+            m_wifiList->addItem(empty);
+            if (m_wifiConnectBtn) m_wifiConnectBtn->setEnabled(false);
+            m_wifiMsgLabel->setText(QStringLiteral("Offline continuation is always supported."));
+            return;
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            const QString ssid = QString::fromUtf8(aps[i].ssid);
+            if (ssid.isEmpty()) continue;
+            const QString label = QStringLiteral("%1  (%2%%3%4)")
+                .arg(ssid)
+                .arg(aps[i].signal_pct)
+                .arg(aps[i].secured ? QStringLiteral(", Secured") : QStringLiteral(", Open"))
+                .arg(aps[i].active ? QStringLiteral(" — Connected") : QString());
+            auto* it = new QListWidgetItem(label);
+            it->setData(Qt::UserRole, ssid);
+            it->setData(Qt::UserRole + 1, aps[i].secured);
+            m_wifiList->addItem(it);
+        }
+        if (m_wifiList->count() > 0) {
+            m_wifiList->setCurrentRow(0);
+            if (m_wifiConnectBtn) m_wifiConnectBtn->setEnabled(true);
+        }
+        m_wifiMsgLabel->setText(QStringLiteral("Select a network above, enter password if secured, and click Connect — or press Next to continue offline."));
     }
 
     QString queryNetworkSummary() const {
         giri_sys_network_t net{};
         if (giri_sys_query_network(&net) == GIRI_SYS_OK && net.available) {
             if (net.connected) {
-                return QStringLiteral("Connected (%1%2) — ready for optional updates and Flatpak apps.")
+                return QStringLiteral("Connected (%1%2) — ready for updates.")
                     .arg(net.type == GIRI_NET_ETHERNET ? QStringLiteral("Ethernet") : QStringLiteral("Wi-Fi"),
                          net.ip_addr[0] ? QStringLiteral(", %1").arg(QString::fromUtf8(net.ip_addr)) : QString());
             }
@@ -311,7 +390,7 @@ private:
                 case FirstBootStep::Language:
                     p = makePage(QStringLiteral("Choose Your Language"),
                                  QStringLiteral("English plus all 22 languages in the Eighth Schedule to the Constitution of India. RTL is supported for Kashmiri, Sindhi, and Urdu."),
-                                 body);
+                                 body, &m_langHead);
                     m_langBox = new QComboBox;
                     m_langBox->setAccessibleName(QStringLiteral("Display language selector"));
                     for (const auto& loc : GiriLocale::allLocales()) {
@@ -334,22 +413,26 @@ private:
                     break;
                 case FirstBootStep::Region:
                     p = makePage(QStringLiteral("Region & Locale"),
-                                 QStringLiteral("Choose your regional format for dates, numbers, and units."), body);
+                                 QStringLiteral("Choose your regional format for dates, numbers, and units."), body, &m_regionHead);
                     m_regionBox = new QComboBox;
                     m_regionBox->setAccessibleName(QStringLiteral("Region selector"));
                     m_regionBox->addItems({QStringLiteral("India (IN)"), QStringLiteral("Nepal (NP)"),
+                                           QStringLiteral("Bangladesh (BD)"), QStringLiteral("Sri Lanka (LK)"),
                                            QStringLiteral("United States (US)"), QStringLiteral("United Kingdom (GB)"),
-                                           QStringLiteral("Germany (DE)"), QStringLiteral("France (FR)")});
+                                           QStringLiteral("Singapore (SG)"), QStringLiteral("Germany (DE)"),
+                                           QStringLiteral("France (FR)"), QStringLiteral("Japan (JP)")});
                     m_regionBox->setCurrentText(QString::fromStdString(m_cfg.region));
                     body->addWidget(m_regionBox);
                     body->addStretch();
                     break;
                 case FirstBootStep::Keyboard:
                     p = makePage(QStringLiteral("Keyboard Layout"),
-                                 QStringLiteral("Select your physical keyboard layout. Indic typing uses IBus (m17n) where installed."), body);
+                                 QStringLiteral("Select your physical keyboard layout. Indic & Urdu typing uses IBus (m17n) when installed."), body, &m_kbHead);
                     m_kbBox = new QComboBox;
                     m_kbBox->setAccessibleName(QStringLiteral("Keyboard layout selector"));
                     m_kbBox->addItems({QStringLiteral("US Standard (QWERTY)"), QStringLiteral("Indian (InScript)"),
+                                       QStringLiteral("Hindi (KaGaPa / IBus)"), QStringLiteral("Bengali / Assamese (IBus)"),
+                                       QStringLiteral("Tamil / Telugu / Malayalam / Kannada (IBus)"), QStringLiteral("Urdu / Kashmiri / Sindhi (IBus)"),
                                        QStringLiteral("UK Extended"), QStringLiteral("French (AZERTY)"), QStringLiteral("German (QWERTZ)")});
                     m_kbBox->setCurrentText(QString::fromStdString(m_cfg.keyboard));
                     body->addWidget(m_kbBox);
@@ -357,34 +440,76 @@ private:
                     break;
                 case FirstBootStep::Network: {
                     p = makePage(QStringLiteral("Network & Offline Setup"),
-                                 QStringLiteral("Giri OS works fully offline. Wi-Fi and Ethernet can be configured now or anytime from the Topbar."), body);
+                                 QStringLiteral("Connect to Wi-Fi now or continue offline. Giri OS works fully offline."), body, &m_netHead);
                     m_netStatusLabel = new QLabel(queryNetworkSummary());
                     m_netStatusLabel->setWordWrap(true);
-                    auto* netBtn = new QPushButton(QStringLiteral("Open Network Settings..."));
+                    body->addWidget(m_netStatusLabel);
+                    m_wifiList = new QListWidget;
+                    m_wifiList->setMaximumHeight(160);
+                    m_wifiList->setAccessibleName(QStringLiteral("Available Wi-Fi networks"));
+                    body->addWidget(m_wifiList);
+                    auto* pwRow = new QHBoxLayout;
+                    m_wifiPwEdit = new QLineEdit;
+                    m_wifiPwEdit->setEchoMode(QLineEdit::Password);
+                    m_wifiPwEdit->setPlaceholderText(QStringLiteral("Wi-Fi password (masked, never logged)"));
+                    m_wifiPwEdit->setAccessibleName(QStringLiteral("Wi-Fi password"));
+                    m_wifiConnectBtn = new QPushButton(QStringLiteral("Connect"));
+                    m_wifiConnectBtn->setObjectName(QStringLiteral("Primary"));
+                    connect(m_wifiConnectBtn, &QPushButton::clicked, this, [this]() {
+                        QListWidgetItem* cur = m_wifiList ? m_wifiList->currentItem() : nullptr;
+                        if (!cur || !cur->data(Qt::UserRole).isValid()) return;
+                        const QString ssid = cur->data(Qt::UserRole).toString();
+                        const bool secured = cur->data(Qt::UserRole + 1).toBool();
+                        QByteArray psk = secured ? m_wifiPwEdit->text().toUtf8() : QByteArray();
+                        m_wifiMsgLabel->setText(QStringLiteral("Connecting to %1...").arg(ssid));
+                        QApplication::processEvents();
+                        char errBuf[256] = {};
+                        const auto rc = giri_sys_wifi_connect(
+                            ssid.toUtf8().constData(),
+                            secured ? psk.constData() : nullptr,
+                            errBuf, sizeof(errBuf));
+                        psk.fill('\0');
+                        m_wifiPwEdit->clear();
+                        if (rc == GIRI_SYS_OK) {
+                            m_wifiMsgLabel->setText(QStringLiteral("Connected to %1.").arg(ssid));
+                        } else {
+                            m_wifiMsgLabel->setText(QStringLiteral("Connection failed: %1. You may retry or continue offline.")
+                                .arg(errBuf[0] ? QString::fromUtf8(errBuf) : QStringLiteral("check password/signal")));
+                        }
+                        if (m_netStatusLabel) m_netStatusLabel->setText(queryNetworkSummary());
+                    });
+                    pwRow->addWidget(m_wifiPwEdit, 1);
+                    pwRow->addWidget(m_wifiConnectBtn);
+                    body->addLayout(pwRow);
+                    m_wifiMsgLabel = new QLabel;
+                    m_wifiMsgLabel->setObjectName(QStringLiteral("Sub"));
+                    m_wifiMsgLabel->setWordWrap(true);
+                    body->addWidget(m_wifiMsgLabel);
+                    auto* row = new QHBoxLayout;
+                    m_wifiScanBtn = new QPushButton(QStringLiteral("Scan Wi-Fi"));
+                    connect(m_wifiScanBtn, &QPushButton::clicked, this, [this]() { refreshWifiList(true); });
+                    auto* netBtn = new QPushButton(QStringLiteral("Advanced Network..."));
                     const QString nmBin = QStandardPaths::findExecutable(QStringLiteral("nm-connection-editor"));
                     netBtn->setEnabled(!nmBin.isEmpty());
                     connect(netBtn, &QPushButton::clicked, this, [nmBin]() {
                         (void)QProcess::startDetached(nmBin, {});
                     });
-                    auto* refreshBtn = new QPushButton(QStringLiteral("Refresh Status"));
-                    connect(refreshBtn, &QPushButton::clicked, this, [this]() {
-                        if (m_netStatusLabel) m_netStatusLabel->setText(queryNetworkSummary());
-                    });
-                    auto* row = new QHBoxLayout;
+                    row->addWidget(m_wifiScanBtn);
                     row->addWidget(netBtn);
-                    row->addWidget(refreshBtn);
                     row->addStretch();
-                    body->addWidget(m_netStatusLabel);
                     body->addLayout(row);
+                    refreshWifiList(false);
                     body->addStretch();
                     break;
                 }
                 case FirstBootStep::TimeZone:
                     p = makePage(QStringLiteral("Time Zone"),
-                                 QStringLiteral("Choose your local time zone."), body);
+                                 QStringLiteral("Choose your local time zone."), body, &m_tzHead);
                     m_tzBox = new QComboBox;
                     m_tzBox->setAccessibleName(QStringLiteral("Time zone selector"));
                     m_tzBox->addItems({QStringLiteral("Asia/Kolkata"), QStringLiteral("Asia/Kathmandu"),
+                                       QStringLiteral("Asia/Dhaka"), QStringLiteral("Asia/Colombo"),
+                                       QStringLiteral("Asia/Singapore"), QStringLiteral("Asia/Tokyo"),
                                        QStringLiteral("UTC"), QStringLiteral("Europe/London"),
                                        QStringLiteral("Europe/Berlin"), QStringLiteral("America/New_York"),
                                        QStringLiteral("America/Los_Angeles")});
@@ -394,7 +519,7 @@ private:
                     break;
                 case FirstBootStep::UserSetup:
                     p = makePage(QStringLiteral("Confirm Profile Details"),
-                                 QStringLiteral("Linux/PAM manages account passwords securely. Set your display profile name below."), body);
+                                 QStringLiteral("Linux/PAM manages account passwords securely. Set your display profile name below."), body, &m_userHead);
                     m_userEdit = new QLineEdit(QString::fromStdString(m_cfg.username));
                     m_userEdit->setPlaceholderText(QStringLiteral("username (lowercase, e.g. abhinav)"));
                     m_fullNameEdit = new QLineEdit(QString::fromStdString(m_cfg.fullname));
@@ -407,7 +532,7 @@ private:
                     break;
                 case FirstBootStep::Appearance:
                     p = makePage(QStringLiteral("Appearance"),
-                                 QStringLiteral("Choose Dark or Light Glass appearance. Preview updates immediately."), body);
+                                 QStringLiteral("Choose Dark or Light Glass appearance. Preview updates immediately."), body, &m_appearHead);
                     m_themeBox = new QComboBox;
                     m_themeBox->setAccessibleName(QStringLiteral("Theme mode"));
                     m_themeBox->addItems({QStringLiteral("dark"), QStringLiteral("light")});
@@ -420,7 +545,7 @@ private:
                     break;
                 case FirstBootStep::DesktopProfile:
                     p = makePage(QStringLiteral("Desktop Profile"),
-                                 QStringLiteral("Modern enables GLX glass blur when supported. Classic optimizes performance for Intel HD 2000 and older GPUs."), body);
+                                 QStringLiteral("Modern enables GLX glass blur when supported. Classic optimizes performance for Intel HD 2000 and older GPUs."), body, &m_profileHead);
                     m_profileBox = new QComboBox;
                     m_profileBox->setAccessibleName(QStringLiteral("Desktop profile"));
                     m_profileBox->addItems({QStringLiteral("modern"), QStringLiteral("classic")});
@@ -430,7 +555,7 @@ private:
                     break;
                 case FirstBootStep::Accessibility:
                     p = makePage(QStringLiteral("Accessibility"),
-                                 QStringLiteral("Enable assistive features anytime. On-screen keyboard never opens automatically unless you turn it on here."), body);
+                                 QStringLiteral("Enable assistive features anytime. On-screen keyboard never opens automatically unless you turn it on here."), body, &m_a11yHead);
                     m_motionChk = new QCheckBox(QStringLiteral("Reduce animations (accessibility / legacy GPUs)"));
                     m_motionChk->setChecked(m_cfg.reducedMotion);
                     m_a11yHcChk = new QCheckBox(QStringLiteral("High contrast surfaces and borders"));
@@ -447,7 +572,7 @@ private:
                     break;
                 case FirstBootStep::Privacy:
                     p = makePage(QStringLiteral("Privacy & Zero Telemetry"),
-                                 QStringLiteral("Giri OS sends zero data by default. Both options stay off unless you explicitly opt in."), body);
+                                 QStringLiteral("Giri OS sends zero data by default. Both options stay off unless you explicitly opt in."), body, &m_privHead);
                     m_telemetryChk = new QCheckBox(QStringLiteral("Enable optional usage telemetry (OFF by default)"));
                     m_telemetryChk->setChecked(m_cfg.privacyTelemetry);
                     m_crashChk = new QCheckBox(QStringLiteral("Enable optional local crash diagnostics (OFF by default)"));
@@ -458,7 +583,7 @@ private:
                     break;
                 case FirstBootStep::Summary:
                     p = makePage(QStringLiteral("Ready to Launch Giri Horizon"),
-                                 QStringLiteral("Review your selections below and click Finish to save."), body);
+                                 QStringLiteral("Review your selections below and click Finish to save."), body, &m_sumHead);
                     m_summaryLabel = new QLabel;
                     m_summaryLabel->setWordWrap(true);
                     body->addWidget(m_summaryLabel);

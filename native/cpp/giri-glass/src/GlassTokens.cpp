@@ -237,7 +237,7 @@ QString tierDisplayName(GlassRenderTier tier) {
         case GlassRenderTier::Restrained:
             return QStringLiteral("Restrained Glass (HD 2000 Clamped Blur + Brief Motion)");
         case GlassRenderTier::SolidFallback:
-            return QStringLiteral("Solid High-Contrast Fallback (No Blur / Reduced Motion)");
+            return QStringLiteral("Solid High-Contrast Surface (Reduced Motion)");
     }
     return QStringLiteral("Unknown");
 }

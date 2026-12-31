@@ -18,7 +18,7 @@ namespace fs = std::filesystem;
 namespace girishell {
 namespace {
 
-constexpr std::size_t kCoreKeyCount = 19;
+constexpr std::size_t kCoreKeyCount = 21;
 
 bool isValidBcp47(const std::string& code) {
     if (code.size() < 2 || code.size() > 16) {
@@ -178,7 +178,7 @@ const std::vector<LocaleEntry>& GiriLocale::allLocales() {
             "आगे", "पीछे", "समाप्त", "छोड़ें",
             "अपनी भाषा चुनें", "क्षेत्र और लोकैल", "कीबोर्ड लेआउट", "नेटवर्क और ऑफ़लाइन सेटअप",
             "समय क्षेत्र", "प्रोफ़ाइल विवरण", "दिखावट", "सुगम्यता",
-            "गोपनीयता और शून्य टेलीमेट्री", "गिरि स्पेस शुरू करने के लिए तैयार",
+            "गोपनीयता और शून्य टेलीमेट्री", "गिरि होराइज़न शुरू करने के लिए तैयार",
             "गिरि सेटिंग्स", "गिरि स्टोर", "गिरि अपडेट", "गिरि फ़ाइलें"
         },
         {
@@ -232,14 +232,14 @@ const std::vector<LocaleEntry>& GiriLocale::allLocales() {
             "ക്രമീകരണങ്ങൾ", "ഗിരി സ്റ്റോർ", "അപ്‌ഡേറ്റ്", "ഫയലുകൾ"
         },
         {
-            "mni-IN", "mni_IN.UTF-8", "Manipuri (Meitei)", "মৈতৈলোন্ / ꯃꯩꯇꯩꯂꯣꯟ", "Meetei Mayek",
+            "mni-IN", "mni_IN.UTF-8", "Manipuri (Meitei)", "ꯃꯩꯇꯩꯂꯣꯟ", "Meetei Mayek",
             "India (IN)", "in", "mni", "IBus (m17n)", "Noto Sans Meetei Mayek, Noto Sans Bengali", false, "community-unreviewed",
-            "ꯈꯨꯔꯨꯝꯖꯔꯤ", "ꯒꯤꯔꯤ ꯑꯣꯑꯦꯁꯇꯥ ꯇꯔꯥꯝꯅꯥ ꯑꯣꯛꯆꯔꯤ", "কম্পিউটিং অনুভব করার নতুন লম্বী.",
-            "মখা", "তুং", "লোইরে", "হানথোকউ",
-            "লোল খনবিয়ু", "লমদম", "কীবোর্দ", "নেটৱার্ক",
-            "মতম", "একাউন্ট", "উবা মওং", "লায়নবা",
-            "লনাই", "হৌদোক্নবা শাবা",
-            "সেটিংস", "গিরি স্টোর", "অপদেট", "ফাইল"
+            "ꯈꯨꯔꯨꯝꯖꯔꯤ", "ꯒꯤꯔꯤ ꯑꯣꯑꯦꯁꯇꯥ ꯇꯔꯥꯝꯅꯥ ꯑꯣꯛꯆꯔꯤ", "ꯀꯝꯄ꯭ꯌꯨꯇꯤꯡ ꯑꯅꯨꯚꯕ ꯇꯧꯕꯒꯤ ꯑꯅꯧꯕꯥ ꯂꯝꯕꯤ꯫",
+            "ꯃꯊꯪ", "ꯃꯃꯥꯡ", "ꯂꯣꯏꯔꯦ", "ꯊꯥꯗꯣꯛꯎ",
+            "ꯂꯣꯜ ꯈꯟꯕꯤꯌꯨ", "ꯂꯝꯗꯝ", "ꯀꯤꯕꯣꯔ꯭ꯗ", "ꯅꯦꯠꯋꯥꯔ꯭ꯛ",
+            "ꯃꯇꯝ", "ꯑꯦꯀꯥꯎꯟ꯭ꯇ", "ꯎꯕꯥ ꯃꯑꯣꯡ", "ꯂꯥꯏꯕꯥ",
+            "ꯂꯣꯟꯅꯥꯏ", "ꯍꯧꯗꯣꯛꯅꯕꯥ ꯁꯦꯝ-ꯁꯥꯔꯦ",
+            "ꯁꯦꯇꯤꯡ꯭ꯁ", "ꯒꯤꯔꯤ ꯁ꯭ꯇꯣꯔ", "ꯑꯞꯗꯦꯠ", "ꯐꯥꯏꯜ"
         },
         {
             "mr-IN", "mr_IN.UTF-8", "Marathi", "मराठी", "Devanagari",
@@ -338,7 +338,7 @@ const std::vector<LocaleEntry>& GiriLocale::allLocales() {
             "آگے", "پیچھے", "مکمل", "چھوڑیں",
             "اپنی زبان منتخب کریں", "علاقہ اور لوکیل", "کی بورڈ ترتیب", "نیٹ ورک اور آف لائن سیٹ اپ",
             "ٹائم زون", "پروفائل کی تفصیلات", "ظاہری شکل", "رسائی",
-            "رازداری اور زیرو ٹیلی میٹری", "گری اسپیس شروع کرنے کے لیے تیار",
+            "رازداری اور زیرو ٹیلی میٹری", "گری ہورائزن شروع کرنے کے لیے تیار",
             "گری سیٹنگز", "گری اسٹور", "اپ ڈیٹ منیجر", "گری فائلیں"
         }
     };
@@ -387,7 +387,7 @@ double GiriLocale::coreCoveragePercent(const LocaleEntry& entry) {
         "greeting", "welcome_title", "welcome_tagline", "next", "back", "finish", "skip",
         "language_title", "region_title", "keyboard_title", "network_title", "timezone_title",
         "account_title", "appearance_title", "accessibility_title", "privacy_title",
-        "summary_title", "settings", "store"
+        "summary_title", "settings", "store", "updater", "files"
     };
     std::size_t present = 0;
     for (const char* k : kKeys) {
@@ -455,24 +455,31 @@ std::string GiriLocale::loadActiveLocale(const std::string& path) {
     std::ostringstream oss;
     oss << ifs.rdbuf();
     const std::string raw = oss.str();
-    std::size_t pos = raw.find("\"bcp47\"");
-    if (pos == std::string::npos) {
-        return "en-US";
+    std::string code;
+    std::istringstream iss(raw);
+    std::string line;
+    while (std::getline(iss, line)) {
+        const std::size_t kp = line.find("\"bcp47\"");
+        if (kp == std::string::npos) continue;
+        // Require key to be preceded only by whitespace or '{'
+        bool keyStartOk = true;
+        for (std::size_t i = 0; i < kp; ++i) {
+            if (line[i] != ' ' && line[i] != '\t' && line[i] != '{' && line[i] != ',') {
+                keyStartOk = false;
+                break;
+            }
+        }
+        if (!keyStartOk) continue;
+        std::size_t pos = line.find(':', kp + 7);
+        if (pos == std::string::npos) continue;
+        pos = line.find('"', pos + 1);
+        if (pos == std::string::npos) continue;
+        const std::size_t end = line.find('"', pos + 1);
+        if (end == std::string::npos) continue;
+        code = line.substr(pos + 1, end - pos - 1);
+        break;
     }
-    pos = raw.find(':', pos);
-    if (pos == std::string::npos) {
-        return "en-US";
-    }
-    pos = raw.find('"', pos);
-    if (pos == std::string::npos) {
-        return "en-US";
-    }
-    const std::size_t end = raw.find('"', pos + 1);
-    if (end == std::string::npos) {
-        return "en-US";
-    }
-    const std::string code = raw.substr(pos + 1, end - pos - 1);
-    return isValidBcp47(code) ? std::string(findByBcp47(code).bcp47) : "en-US";
+    return (!code.empty() && isValidBcp47(code)) ? std::string(findByBcp47(code).bcp47) : "en-US";
 }
 
 }  // namespace girishell

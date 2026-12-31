@@ -157,6 +157,41 @@ Section "OutputClass"
 EndSection
 EOF
 
+# 5c-2. Remove any default Debian swirl .face icon from /etc/skel and install Indic/RTL fontconfig fallbacks
+rm -f /etc/skel/.face /etc/skel/.face.icon
+mkdir -p /etc/fonts/conf.d
+cat << 'EOF' > /etc/fonts/conf.d/65-giri-indic-rtl.conf
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <alias>
+    <family>Inter</family>
+    <prefer>
+      <family>Inter</family>
+      <family>Noto Sans</family>
+      <family>Noto Sans Devanagari</family>
+      <family>Noto Sans Bengali</family>
+      <family>Noto Sans Gujarati</family>
+      <family>Noto Sans Gurmukhi</family>
+      <family>Noto Sans Kannada</family>
+      <family>Noto Sans Malayalam</family>
+      <family>Noto Sans Oriya</family>
+      <family>Noto Sans Tamil</family>
+      <family>Noto Sans Telugu</family>
+      <family>Noto Sans Meetei Mayek</family>
+      <family>Noto Sans Ol Chiki</family>
+      <family>Noto Naskh Arabic</family>
+      <family>Noto Nastaliq Urdu</family>
+      <family>DejaVu Sans</family>
+    </prefer>
+  </alias>
+</fontconfig>
+EOF
+chmod 0644 /etc/fonts/conf.d/65-giri-indic-rtl.conf
+if command -v fc-cache >/dev/null 2>&1; then
+    fc-cache -f >/dev/null 2>&1 || true
+fi
+
 # 5d. Mask low-level plumbing/duplicate desktop entries from the everyday Launcher
 # without uninstalling any underlying packages or system dependencies.
 mkdir -p /usr/local/share/applications

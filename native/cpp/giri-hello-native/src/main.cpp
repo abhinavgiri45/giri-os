@@ -238,7 +238,17 @@ protected:
             ? std::clamp(unit * 0.068, 28.0, 62.0)
             : std::clamp(unit * 0.105, 38.0, 96.0);
         QFont headFont = p.font();
-        headFont.setFamily(QStringLiteral("Inter"));
+        const QStringList famList = {
+            QStringLiteral("Inter"), QStringLiteral("Noto Sans"),
+            QStringLiteral("Noto Sans Devanagari"), QStringLiteral("Noto Sans Bengali"),
+            QStringLiteral("Noto Sans Tamil"), QStringLiteral("Noto Sans Telugu"),
+            QStringLiteral("Noto Sans Kannada"), QStringLiteral("Noto Sans Malayalam"),
+            QStringLiteral("Noto Sans Gujarati"), QStringLiteral("Noto Sans Gurmukhi"),
+            QStringLiteral("Noto Sans Oriya"), QStringLiteral("Noto Sans Meetei Mayek"),
+            QStringLiteral("Noto Sans Ol Chiki"), QStringLiteral("Noto Naskh Arabic"),
+            QStringLiteral("Noto Nastaliq Urdu"), QStringLiteral("DejaVu Sans")
+        };
+        headFont.setFamilies(famList);
         headFont.setPixelSize(static_cast<int>(headSize));
         headFont.setWeight(QFont::Light);
         p.setFont(headFont);
@@ -257,7 +267,12 @@ protected:
         p.restore();
 
         QFont capFont = p.font();
-        capFont.setFamily(QStringLiteral("Inter"));
+        capFont.setFamilies({
+            QStringLiteral("Inter"), QStringLiteral("Noto Sans"),
+            QStringLiteral("Noto Sans Devanagari"), QStringLiteral("Noto Sans Bengali"),
+            QStringLiteral("Noto Sans Tamil"), QStringLiteral("Noto Sans Telugu"),
+            QStringLiteral("Noto Naskh Arabic"), QStringLiteral("DejaVu Sans")
+        });
         capFont.setPixelSize(static_cast<int>(std::clamp(unit * 0.025, 14.0, 22.0)));
         capFont.setWeight(QFont::Normal);
         p.setFont(capFont);

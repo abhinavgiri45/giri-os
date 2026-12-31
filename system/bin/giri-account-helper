@@ -177,6 +177,12 @@ case "$ACTION" in
                 mv -f "$_tmp" "$LDM_CFG"
             fi
         fi
+        OLD_IPW="/var/lib/giri/initial-password-unset-${OLD_U}"
+        NEW_IPW="/var/lib/giri/initial-password-unset-${NEW_U}"
+        if [ -f "$OLD_IPW" ] && [ ! -L "$OLD_IPW" ] && [ ! -e "$NEW_IPW" ]; then
+            mv -f "$OLD_IPW" "$NEW_IPW"
+            chmod 0644 "$NEW_IPW"
+        fi
         echo "OK:rename-user:${OLD_U}->${NEW_U}"
         ;;
 

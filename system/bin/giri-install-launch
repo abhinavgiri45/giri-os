@@ -1,19 +1,29 @@
 #!/bin/sh
-# Launches passwordless Giri OS first-account setup, then Calamares.
+# Launches Giri OS first-account setup (password or passwordless), then Calamares.
 set -eu
+umask 077
 
 HANDOFF_DIR="/run/giri-install"
 HANDOFF_JSON="${HANDOFF_DIR}/user.json"
 HANDOFF_AVATAR="${HANDOFF_DIR}/avatar.png"
+HANDOFF_PW="${HANDOFF_DIR}/password.tmp"
 
+if [ -L "${HANDOFF_DIR}" ]; then
+    echo "giri-install-launch: refusing symlink handoff directory" >&2
+    exit 1
+fi
 if [ ! -d "${HANDOFF_DIR}" ]; then
     sudo -n mkdir -p "${HANDOFF_DIR}" 2>/dev/null || mkdir -p "${HANDOFF_DIR}"
-    sudo -n chmod 0700 "${HANDOFF_DIR}" 2>/dev/null || chmod 0700 "${HANDOFF_DIR}"
-    sudo -n chown "$(id -u):$(id -g)" "${HANDOFF_DIR}" 2>/dev/null || true
 fi
+sudo -n chmod 0700 "${HANDOFF_DIR}" 2>/dev/null || chmod 0700 "${HANDOFF_DIR}"
+sudo -n chown "$(id -u):$(id -g)" "${HANDOFF_DIR}" 2>/dev/null || true
+
+# Clean any stale handoff files from a cancelled previous run
+rm -f "${HANDOFF_JSON}" "${HANDOFF_AVATAR}" "${HANDOFF_PW}"
 
 if [ -x /usr/bin/giri-install-user-native ]; then
-    if ! /usr/bin/giri-install-user-native --out-json "${HANDOFF_JSON}" --out-avatar "${HANDOFF_AVATAR}"; then
+    if ! /usr/bin/giri-install-user-native --out-json "${HANDOFF_JSON}" --out-avatar "${HANDOFF_AVATAR}" --out-password "${HANDOFF_PW}"; then
+        rm -f "${HANDOFF_JSON}" "${HANDOFF_AVATAR}" "${HANDOFF_PW}"
         exit 0
     fi
 else

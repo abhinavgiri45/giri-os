@@ -818,7 +818,7 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertIn("passwd -l giri", clean_txt)
         self.assertIn("passwd -l user", clean_txt)
 
-        # Passwordless installer contract (zero password fields, locked shadow, SSH hardened, no NOPASSWD)
+        # Dual-mode installer contract (Option A password + Option B passwordless, zero password keys in JSON, SSH hardened, no NOPASSWD)
         settings_path = os.path.join(ROOT_DIR, "installer", "calamares", "settings.conf")
         with open(settings_path, "r", encoding="utf-8") as f:
             s_txt = f.read()
@@ -827,12 +827,24 @@ class TestGiriOSCore(unittest.TestCase):
         user_ui = os.path.join(ROOT_DIR, "native", "cpp", "giri-install-user-native", "src", "main.cpp")
         with open(user_ui, "r", encoding="utf-8") as f:
             ui_txt = f.read()
-        self.assertNotIn("QLineEdit::Password", ui_txt)
+        self.assertIn("Create a password", ui_txt)
+        self.assertIn("Continue without a password", ui_txt)
+        self.assertIn("QLineEdit::Password", ui_txt)
+        self.assertIn("account_mode", ui_txt)
+        self.assertIn("password.tmp", ui_txt)
+        self.assertNotIn('obj["password"]', ui_txt)
+        self.assertNotIn('obj["confirm_password"]', ui_txt)
+        self.assertIn("m_autologinCheck", ui_txt)
+        self.assertIn("setChecked(false)", ui_txt)
         creator = os.path.join(ROOT_DIR, "system", "bin", "giri-installer-create-user")
         with open(creator, "r", encoding="utf-8") as f:
             cr_txt = f.read()
         self.assertIn("passwd -l -- \"$USERNAME\"", cr_txt)
         self.assertIn("passwd -l root", cr_txt)
+        self.assertIn("chpasswd", cr_txt)
+        self.assertIn("trap cleanup_handoff EXIT", cr_txt)
+        self.assertIn("initial-password-unset-", cr_txt)
+        self.assertIn('"live"', cr_txt)
         self.assertIn("PasswordAuthentication no", cr_txt)
         self.assertIn("PermitRootLogin no", cr_txt)
         self.assertNotIn("NOPASSWD", cr_txt)
@@ -1147,8 +1159,8 @@ class TestGiriOSCore(unittest.TestCase):
             finally:
                 os.unlink(tmp_path)
 
-        # Exact schema emitted by giri-install-user-native::buildPayload()
-        good = run_validator({
+        # Exact legacy v1 payload (backward compatibility)
+        good_v1 = run_validator({
             "schema_version": 1,
             "display_name": "Abhinav Test",
             "username": "giribeta",
@@ -1156,26 +1168,69 @@ class TestGiriOSCore(unittest.TestCase):
             "passwordless_local_autologin": True,
             "has_avatar": True,
         })
-        self.assertEqual(good.returncode, 0, msg=good.stderr)
-        self.assertEqual(good.stdout.strip().splitlines(), ["giribeta", "giri-bios-beta", "Abhinav Test", "1"])
+        self.assertEqual(good_v1.returncode, 0, msg=good_v1.stderr)
+        self.assertEqual(
+            good_v1.stdout.strip().splitlines(),
+            ["giribeta", "giri-bios-beta", "Abhinav Test", "1", "passwordless", "1"],
+        )
 
-        # Reject forbidden password fields, unknown keys, or false autologin flag
+        # Schema v2 passwordless mode
+        good_v2_nopw = run_validator({
+            "schema_version": 2,
+            "display_name": "Abhinav Test",
+            "username": "giribeta",
+            "hostname": "giri-uefi-beta",
+            "account_mode": "passwordless",
+            "autologin": True,
+            "passwordless_local_autologin": True,
+            "has_avatar": False,
+        })
+        self.assertEqual(good_v2_nopw.returncode, 0, msg=good_v2_nopw.stderr)
+        self.assertEqual(
+            good_v2_nopw.stdout.strip().splitlines(),
+            ["giribeta", "giri-uefi-beta", "Abhinav Test", "0", "passwordless", "1"],
+        )
+
+        # Schema v2 password mode (autologin OFF by default, zero password keys in JSON)
+        good_v2_pw = run_validator({
+            "schema_version": 2,
+            "display_name": "Abhinav Test",
+            "username": "giribeta",
+            "hostname": "giri-bios-pw",
+            "account_mode": "password",
+            "autologin": False,
+            "passwordless_local_autologin": False,
+            "has_avatar": False,
+        })
+        self.assertEqual(good_v2_pw.returncode, 0, msg=good_v2_pw.stderr)
+        self.assertEqual(
+            good_v2_pw.stdout.strip().splitlines(),
+            ["giribeta", "giri-bios-pw", "Abhinav Test", "0", "password", "0"],
+        )
+
+        # Reject forbidden password fields, unknown keys, reserved usernames, or contradictory flags
         for bad_payload in (
             {"schema_version": 1, "display_name": "A", "username": "giribeta", "hostname": "giri", "passwordless_local_autologin": True, "has_avatar": False, "password": "x"},
+            {"schema_version": 2, "display_name": "A", "username": "giribeta", "hostname": "giri", "account_mode": "password", "autologin": False, "passwordless_local_autologin": False, "has_avatar": False, "password": "x"},
             {"schema_version": 1, "display_name": "A", "username": "giribeta", "hostname": "giri", "passwordless_local_autologin": True, "has_avatar": False, "confirm_password": "x"},
             {"schema_version": 1, "display_name": "A", "username": "giribeta", "hostname": "giri", "passwordless_local_autologin": True, "has_avatar": False, "extra": 1},
             {"schema_version": 1, "display_name": "A", "username": "giribeta", "hostname": "giri", "passwordless_local_autologin": False, "has_avatar": False},
+            {"schema_version": 2, "display_name": "A", "username": "giribeta", "hostname": "giri", "account_mode": "password", "autologin": False, "passwordless_local_autologin": True, "has_avatar": False},
+            {"schema_version": 2, "display_name": "A", "username": "giribeta", "hostname": "giri", "account_mode": "passwordless", "autologin": True, "passwordless_local_autologin": False, "has_avatar": False},
+            {"schema_version": 2, "display_name": "A", "username": "giribeta", "hostname": "giri", "account_mode": "guest", "autologin": True, "has_avatar": False},
+            {"schema_version": 2, "display_name": "A", "username": "live", "hostname": "giri", "account_mode": "password", "autologin": False, "has_avatar": False},
         ):
             r = run_validator(bad_payload)
             self.assertNotEqual(r.returncode, 0, msg=f"Should reject {bad_payload}")
 
-        # Verify one-time initial password helper & Polkit scope
+        # Verify one-time initial password helper & Polkit scope (requires unset marker!)
         ipw_path = os.path.join(ROOT_DIR, "system", "bin", "giri-set-initial-password")
         self.assertTrue(os.path.isfile(ipw_path))
         with open(ipw_path, "r", encoding="utf-8") as f:
             ipw = f.read()
         self.assertIn("PKEXEC_UID", ipw)
         self.assertIn("grep -Fxq sudo", ipw)
+        self.assertIn("initial-password-unset-", ipw)
         self.assertIn("/etc/shadow", ipw)
         self.assertIn("chpasswd", ipw)
         self.assertNotIn("NOPASSWD", ipw)
@@ -1238,7 +1293,33 @@ class TestGiriOSCore(unittest.TestCase):
                 si.linkname = "libcap.so.2.66"
                 tf.addfile(si)
 
-            # Simulate leftover Debian 13 (trixie) files/dirs not in snapshot + preserved usr/local & /home
+            # Simulate leftover Debian 13 (trixie) files/dirs not in snapshot + preserved usr/local, /home, & etc/apparmor.d/local
+            aa_dir = os.path.join(root, "etc", "apparmor.d")
+            aa_local_dir = os.path.join(aa_dir, "local")
+            os.makedirs(aa_local_dir)
+            aa_bw = os.path.join(aa_dir, "usr.sbin.cupsd")
+            with open(aa_bw, "w", encoding="utf-8") as f:
+                f.write("bookworm-profile\n")
+            aa_local_file = os.path.join(aa_local_dir, "usr.sbin.cupsd")
+            with open(aa_local_file, "w", encoding="utf-8") as f:
+                f.write("# admin override\n")
+            aa_trixie = os.path.join(aa_dir, "trixie-only-profile")
+            with open(aa_trixie, "w", encoding="utf-8") as f:
+                f.write("trixie-only\n")
+
+            # Add etc/apparmor.d baseline into snapshot
+            with tarfile.open(snap, "w:") as tf:
+                tf.add(os.path.join(root, "usr", "lib"), arcname="usr/lib", recursive=False)
+                tf.add(lib_dir, arcname="usr/lib/x86_64-linux-gnu", recursive=False)
+                tf.add(bw_lib, arcname="usr/lib/x86_64-linux-gnu/libcap.so.2.66")
+                tf.add(bw_dot, arcname="usr/lib/x86_64-linux-gnu/.keep-dotfile")
+                si = tarfile.TarInfo("usr/lib/x86_64-linux-gnu/libcap.so.2")
+                si.type = tarfile.SYMTYPE
+                si.linkname = "libcap.so.2.66"
+                tf.addfile(si)
+                tf.add(aa_dir, arcname="etc/apparmor.d", recursive=False)
+                tf.add(aa_bw, arcname="etc/apparmor.d/usr.sbin.cupsd")
+
             trixie_lib = os.path.join(lib_dir, "libcap.so.2.75")
             trixie_mod_dir = os.path.join(root, "usr", "lib", "modules", "6.12.123+deb13-amd64")
             os.makedirs(trixie_mod_dir)
@@ -1266,10 +1347,26 @@ class TestGiriOSCore(unittest.TestCase):
             self.assertEqual(res.returncode, 0, msg=res.stderr)
             self.assertFalse(os.path.exists(trixie_lib), "Leftover trixie .so must be removed before ldconfig")
             self.assertFalse(os.path.exists(trixie_mod_dir), "Leftover trixie kernel module dir must be removed")
+            self.assertFalse(os.path.exists(aa_trixie), "Leftover trixie AppArmor profile must be removed")
+            self.assertTrue(os.path.isfile(aa_bw), "Bookworm AppArmor profile must be kept")
+            self.assertTrue(os.path.isfile(aa_local_file), "etc/apparmor.d/local admin override must be preserved")
             self.assertTrue(os.path.isfile(bw_lib), "Bookworm .so must be kept")
             self.assertTrue(os.path.isfile(bw_dot), "Dotfile in snapshot must be kept")
             self.assertTrue(os.path.isfile(local_file), "usr/local must be preserved")
             self.assertTrue(os.path.isfile(home_file), "/home must be preserved")
+
+            # Archive with usr/lib but missing etc/apparmor.d while target has it must fail closed
+            no_aa_snap = os.path.join(tmp, "no-aa.tar")
+            with tarfile.open(no_aa_snap, "w:") as tf:
+                tf.add(os.path.join(root, "usr", "lib"), arcname="usr/lib", recursive=False)
+            no_aa_res = subprocess.run(
+                [sys.executable, "-", no_aa_snap, root],
+                input=prune_src,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(no_aa_res.returncode, 0, "Prune must fail closed if snapshot lacks etc/apparmor.d")
 
             # Empty/invalid archive without usr/lib must fail closed (nonzero exit)
             bad_snap = os.path.join(tmp, "bad.tar")
@@ -1283,6 +1380,81 @@ class TestGiriOSCore(unittest.TestCase):
                 check=False,
             )
             self.assertNotEqual(bad_res.returncode, 0, "Prune must fail closed if snapshot lacks usr/lib")
+
+    def test_42_start_menu_blur_dock_maximize_and_localization_contract(self):
+        """Regression checks for Start Menu redesign, honest blur labels, Dock non-maximize, Greeter icon, and 23-locale catalog."""
+        import re
+
+        space_cpp = os.path.join(ROOT_DIR, "native", "cpp", "giri-space-native", "src", "main.cpp")
+        with open(space_cpp, "r", encoding="utf-8") as f:
+            sp = f.read()
+        self.assertNotIn("XRender Translucent Glass (No Blur)", sp)
+        self.assertNotIn("No Blur", sp)
+        self.assertIn("m_launcherLockBtn->setAccessibleName", sp)
+        self.assertIn("m_launcherPowerBtn->setAccessibleName", sp)
+        self.assertIn("showLauncherPowerMenu", sp)
+        self.assertIn('QStringLiteral("Other")', sp)
+        self.assertIn("_NET_WM_ALLOWED_ACTIONS", sp)
+        self.assertIn("m_dock.setFixedSize(dw, dh);", sp)
+        self.assertIn("showPowerTransition", sp)
+        self.assertIn("m_launcherClosedTimer", sp)
+
+        tokens_cpp = os.path.join(ROOT_DIR, "native", "cpp", "giri-glass", "src", "GlassTokens.cpp")
+        with open(tokens_cpp, "r", encoding="utf-8") as f:
+            tk = f.read()
+        self.assertNotIn("No Blur", tk)
+
+        rc_xml = os.path.join(ROOT_DIR, "system", "skel", ".config", "openbox", "rc.xml")
+        with open(rc_xml, "r", encoding="utf-8") as f:
+            rc = f.read()
+        self.assertIn('<application type="dock">\n      <decor>no</decor>\n      <maximized>no</maximized>', rc)
+
+        xrender_blur = os.path.join(ROOT_DIR, "system", "skel", ".config", "picom", "picom-xrender-blur.conf")
+        self.assertTrue(os.path.isfile(xrender_blur))
+        with open(xrender_blur, "r", encoding="utf-8") as f:
+            xb = f.read()
+        self.assertIn('backend = "xrender"', xb)
+        self.assertIn("blur-background = true", xb)
+
+        greeter_cpp = os.path.join(ROOT_DIR, "native", "cpp", "giri-greeter-native", "src", "main.cpp")
+        with open(greeter_cpp, "r", encoding="utf-8") as f:
+            gr = f.read()
+        self.assertIn("/usr/share/giri-space/shell/icons/giri-mark.png", gr)
+
+        for th_rel in (
+            "system/skel/.themes/Giri-Elegance/openbox-3/themerc",
+            "system/skel/.themes/Giri-Elegance-Light/openbox-3/themerc",
+        ):
+            with open(os.path.join(ROOT_DIR, th_rel), "r", encoding="utf-8") as f:
+                th = f.read()
+            self.assertIn("window.handle.width: 2", th)
+            self.assertIn("window.active.handle.bg:", th)
+            self.assertIn("window.inactive.handle.bg:", th)
+
+        # Verify GiriLocale catalog integrity across all 23 locales (en-US + 22 Indian languages)
+        loc_cpp = os.path.join(ROOT_DIR, "native", "cpp", "giri-shell-core", "src", "GiriLocale.cpp")
+        with open(loc_cpp, "r", encoding="utf-8") as f:
+            loc = f.read()
+        self.assertIn("kCoreKeyCount = 21", loc)
+        for stale in ("Giri Space", "गिरि स्पेस", "گری اسپیس"):
+            self.assertNotIn(stale, loc, f"Stale branding '{stale}' found in GiriLocale.cpp")
+        codes = re.findall(r'^\s*"([a-z]{2,3}-[A-Z]{2})",\s*"[a-z_A-Z]+(?:\.UTF-8)?"', loc, re.MULTILINE)
+        self.assertEqual(len(codes), 23, f"Expected 23 locales (en-US + 22 Indian languages), found {len(codes)}: {codes}")
+        self.assertEqual(len(codes), len(set(codes)), "Duplicate locale codes in GiriLocale.cpp")
+        # Ensure mni-IN uses pure Meetei Mayek (no Devanagari/Bengali/Latin mix in greeting/title/buttons)
+        mni_m = re.search(r'"mni-IN".*?\n\s*\},', loc, re.DOTALL)
+        self.assertIsNotNone(mni_m)
+        mni_block = mni_m.group(0)
+        # Skip font/meta lines (first 2 lines), check translated string lines
+        mni_trans = "\n".join(mni_block.splitlines()[2:])
+        for ch in mni_trans:
+            cp = ord(ch)
+            self.assertFalse(0x0900 <= cp <= 0x097F, f"Devanagari char found in mni-IN translation: {ch!r}")
+            self.assertFalse(0x0980 <= cp <= 0x09FF, f"Bengali char found in mni-IN translation: {ch!r}")
+        for rtl_code in ("ks-IN", "sd-IN", "ur-IN"):
+            rm = re.search(rf'"{rtl_code}".*?\btrue\b', loc, re.DOTALL)
+            self.assertIsNotNone(rm, f"Expected rtl=true for {rtl_code}")
+
 
 
 if __name__ == "__main__":

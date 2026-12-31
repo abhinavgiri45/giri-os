@@ -451,6 +451,12 @@ run_health_check() {
             echo "HEALTH_FAIL: core system services inactive" >&2
             _ok=1
         fi
+        if systemctl is-enabled --quiet apparmor.service 2>/dev/null; then
+            if ! systemctl is-active --quiet apparmor.service 2>/dev/null; then
+                echo "HEALTH_FAIL: apparmor.service failed or inactive" >&2
+                _ok=1
+            fi
+        fi
     fi
     return "$_ok"
 }
@@ -566,9 +572,9 @@ PYEOF
         log_msg "rollback FAILED: tar restore error"
         exit 74
     fi
-    # Prune newer-release leftover libraries/binaries/kernel-modules NOT in the snapshot
-    # BEFORE running ldconfig; otherwise ldconfig re-links sonames to leftover newer .so
-    # files (e.g. Debian 13 GLIBC_2.38 libs) and bricks the rolled-back Debian 12 system.
+    # Prune newer-release leftover libraries/binaries/kernel-modules and incompatible
+    # AppArmor profiles NOT in the snapshot (preserving usr/local and etc/apparmor.d/local)
+    # BEFORE running ldconfig or restarting AppArmor.
     if ! command -v python3 >/dev/null 2>&1; then
         rm -rf "$_boot_stage"
         write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "python3 missing for post-restore library prune"
@@ -580,7 +586,7 @@ import os, sys, tarfile
 
 archive_path = sys.argv[1]
 target_root = os.path.abspath(sys.argv[2])
-prune_roots = ("usr/lib", "usr/lib64", "usr/lib32", "usr/libexec", "usr/bin", "usr/sbin")
+prune_roots = ("usr/lib", "usr/lib64", "usr/lib32", "usr/libexec", "usr/bin", "usr/sbin", "etc/apparmor.d")
 
 keep = set()
 with tarfile.open(archive_path, "r:") as tf:
@@ -597,15 +603,23 @@ if not any(p == "usr/lib" or p.startswith("usr/lib/") for p in keep):
     print("ERROR: snapshot archive missing usr/lib entries; aborting prune", file=sys.stderr)
     sys.exit(1)
 
+aa_abs = os.path.join(target_root, "etc/apparmor.d")
+aa_in_snap = any(p == "etc/apparmor.d" or p.startswith("etc/apparmor.d/") for p in keep)
+
 removed_files = 0
 removed_dirs = 0
 for root_rel in prune_roots:
+    if root_rel == "etc/apparmor.d" and os.path.isdir(aa_abs) and not aa_in_snap:
+        print("ERROR: snapshot archive missing etc/apparmor.d entries; aborting AppArmor prune", file=sys.stderr)
+        sys.exit(1)
     root_abs = os.path.join(target_root, root_rel)
     if not os.path.isdir(root_abs) or os.path.islink(root_abs):
         continue
     for dirpath, dirnames, filenames in os.walk(root_abs, topdown=False):
         rel_dir = os.path.relpath(dirpath, target_root).replace(os.sep, "/")
         if rel_dir == "usr/local" or rel_dir.startswith("usr/local/"):
+            continue
+        if rel_dir == "etc/apparmor.d/local" or rel_dir.startswith("etc/apparmor.d/local/"):
             continue
         for name in filenames:
             full = os.path.join(dirpath, name)
@@ -616,6 +630,8 @@ for root_rel in prune_roots:
         for name in dirnames:
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, target_root).replace(os.sep, "/")
+            if rel == "etc/apparmor.d/local":
+                continue
             if os.path.islink(full):
                 if rel not in keep:
                     os.unlink(full)
@@ -648,6 +664,9 @@ PYEOF
     write_state "ROLLBACK_VERIFICATION" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" ""
     if command -v ldconfig >/dev/null 2>&1; then
         (umask 022; ldconfig) || true
+    fi
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-enabled --quiet apparmor.service 2>/dev/null; then
+        (umask 022; systemctl restart apparmor.service) || true
     fi
     if command -v update-initramfs >/dev/null 2>&1; then
         (umask 022; update-initramfs -u -k all) || true

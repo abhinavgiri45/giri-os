@@ -295,47 +295,55 @@
     </application>
     <application type="dock">
       <decor>no</decor>
+      <maximized>no</maximized>
       <skip_taskbar>yes</skip_taskbar>
       <skip_pager>yes</skip_pager>
     </application>
     <application title="Giri Launcher">
       <decor>no</decor>
+      <maximized>no</maximized>
       <layer>above</layer>
       <skip_taskbar>yes</skip_taskbar>
       <skip_pager>yes</skip_pager>
     </application>
     <application title="Giri Quick Settings">
       <decor>no</decor>
+      <maximized>no</maximized>
       <layer>above</layer>
       <skip_taskbar>yes</skip_taskbar>
       <skip_pager>yes</skip_pager>
     </application>
     <application title="Giri Control Center">
       <decor>no</decor>
+      <maximized>no</maximized>
       <layer>above</layer>
       <skip_taskbar>yes</skip_taskbar>
       <skip_pager>yes</skip_pager>
     </application>
     <application title="Giri Network">
       <decor>no</decor>
+      <maximized>no</maximized>
       <layer>above</layer>
       <skip_taskbar>yes</skip_taskbar>
       <skip_pager>yes</skip_pager>
     </application>
     <application title="Giri Calendar">
       <decor>no</decor>
+      <maximized>no</maximized>
       <layer>above</layer>
       <skip_taskbar>yes</skip_taskbar>
       <skip_pager>yes</skip_pager>
     </application>
     <application title="Giri Notifications">
       <decor>no</decor>
+      <maximized>no</maximized>
       <layer>above</layer>
       <skip_taskbar>yes</skip_taskbar>
       <skip_pager>yes</skip_pager>
     </application>
     <application title="Session Actions">
       <decor>no</decor>
+      <maximized>no</maximized>
       <layer>above</layer>
       <skip_taskbar>yes</skip_taskbar>
       <skip_pager>yes</skip_pager>

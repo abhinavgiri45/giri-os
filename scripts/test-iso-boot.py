@@ -229,7 +229,7 @@ def run_qemu_mode(
         }
 
     # Firmware/bootloader banner alone (BdsDxe/GRUB) only proves firmware started, not OS boot.
-    os_markers = ("Linux version", "Decompressing Linux", "EFI stub", "systemd")
+    os_markers = ("Linux version", "Decompressing Linux", "EFI stub", "systemd", "giri-os login:", "Giri OS 0.1.0-beta.1")
     matched_os = [m for m in os_markers if m.lower() in lower_log]
     session_markers = ("lightdm", "giri-session", "giri-space-native")
     matched_session = [m for m in session_markers if m.lower() in lower_log]

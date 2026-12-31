@@ -679,6 +679,9 @@ void applyX11StrutHints(QWidget& w, const giri::shell::EwmhStrutSpec& spec) {
         "_NET_WM_STATE_ABOVE"
     };
     xcbSetAtomListProp(conn, win, "_NET_WM_STATE", states, 4U);
+    // Explicitly deny maximize, fullscreen, and resize on Dock/Topbar panels (prevents Alt+F10 maximizing the Dock)
+    const char* allowed[] = {"_NET_WM_ACTION_CHANGE_DESKTOP"};
+    xcbSetAtomListProp(conn, win, "_NET_WM_ALLOWED_ACTIONS", allowed, 1U);
 
     if (spec.active) {
         xcbSetCardinalProp(conn, win, "_NET_WM_STRUT", spec.strut.data(), 4U);
@@ -709,6 +712,8 @@ void applyX11OverlayHints(QWidget& w) {
         "_NET_WM_STATE_ABOVE"
     };
     xcbSetAtomListProp(conn, win, "_NET_WM_STATE", states, 3U);
+    const char* allowed[] = {"_NET_WM_ACTION_CLOSE"};
+    xcbSetAtomListProp(conn, win, "_NET_WM_ALLOWED_ACTIONS", allowed, 1U);
     xcb_flush(conn);
     xcb_disconnect(conn);
 }
@@ -731,20 +736,20 @@ bool compositorSupportsArgbGlass() {
 
 QString honestCompositorBadge() {
     if (!giri::glass::GlassThemeManager::hasInstance()) {
-        return QStringLiteral("Solid (Uncomposited)");
+        return QStringLiteral("Solid Surface");
     }
     const auto& mgr = giri::glass::GlassThemeManager::instance();
     if (!mgr.compositorActive()) {
-        return QStringLiteral("Solid (Uncomposited)");
+        return QStringLiteral("Solid Surface");
     }
     if (mgr.compositorBackend() == giri::glass::CompositorBackend::Glx &&
         mgr.effectiveTier() != giri::glass::GlassRenderTier::SolidFallback) {
-        return QStringLiteral("GLX Blur Active (Picom)");
+        return QStringLiteral("Frosted Glass Active");
     }
     if (mgr.compositorBackend() == giri::glass::CompositorBackend::XRender) {
-        return QStringLiteral("XRender Translucent Glass (No Blur)");
+        return QStringLiteral("Translucent Glass");
     }
-    return QStringLiteral("Compositor Active (%1)").arg(mgr.compositorBackendName());
+    return QStringLiteral("Compositor Active");
 }
 
 // Rounded glass surface that eliminates dark rectangular X11 corners in BOTH
@@ -849,14 +854,11 @@ protected:
     void changeEvent(QEvent* ev) override {
         QWidget::changeEvent(ev);
         if (ev->type() == QEvent::ActivationChange && !isActiveWindow() && m_onDeactivate && isVisible()) {
-            if (m_shownTimer.isValid() && m_shownTimer.elapsed() < 180) {
+            if (m_shownTimer.isValid() && m_shownTimer.elapsed() < 120) {
                 return;
             }
-            if (QApplication::activePopupWidget() != nullptr) {
-                return;
-            }
-            if (const QWidget* fw = QApplication::focusWidget()) {
-                if (fw == this || isAncestorOf(fw)) {
+            if (const QWidget* pop = QApplication::activePopupWidget()) {
+                if (pop == this || isAncestorOf(pop)) {
                     return;
                 }
             }
@@ -929,8 +931,16 @@ public:
 
     const giri::glass::GlassSurfaceTokens& tokens() const noexcept { return m_tokens; }
     const giri::glass::GlassColorPalette& glassPalette() const noexcept { return m_pal; }
+    void setOutsideClickCallback(std::function<void()> cb) { m_onOutsideClick = std::move(cb); }
 
 protected:
+    void mousePressEvent(QMouseEvent* ev) override {
+        if (m_onOutsideClick) {
+            m_onOutsideClick();
+        }
+        QWidget::mousePressEvent(ev);
+    }
+
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         if (m_useArgb && m_tokens.fill.alpha() < 255) {
@@ -958,6 +968,7 @@ private:
     giri::glass::GlassRenderTier m_tier{giri::glass::GlassRenderTier::SolidFallback};
     giri::glass::GlassColorPalette m_pal;
     giri::glass::GlassSurfaceTokens m_tokens;
+    std::function<void()> m_onOutsideClick;
 };
 
 // Floating Dock pill accepting real XDND drags for pin reordering and
@@ -981,7 +992,18 @@ public:
         m_onFileDrop = std::move(cb);
     }
 
+    void setOutsideClickCallback(std::function<void()> cb) {
+        m_onOutsideClick = std::move(cb);
+    }
+
 protected:
+    void mousePressEvent(QMouseEvent* ev) override {
+        if (ev->button() == Qt::LeftButton && m_onOutsideClick) {
+            m_onOutsideClick();
+        }
+        RoundedGlassWindow::mousePressEvent(ev);
+    }
+
     void dragEnterEvent(QDragEnterEvent* ev) override {
         const QMimeData* md = ev->mimeData();
         if (md && (md->hasFormat(QStringLiteral("application/x-giri-dock-pin")) ||
@@ -1065,6 +1087,7 @@ private:
     std::function<void(const QString&, int)> m_onReorderDrop;
     std::function<void(const QString&, int)> m_onLauncherPinDrop;
     std::function<void(const QStringList&, int)> m_onFileDrop;
+    std::function<void()> m_onOutsideClick;
 };
 
 // Launcher QListWidget emitting real XDND payloads so apps can be dragged onto the Dock.
@@ -2121,6 +2144,7 @@ public:
         setupAudioPopup();
         m_launcher.setDeactivateCallback([this]() {
             if (m_overlays.state() == giri::shell::OverlayState::Launcher) {
+                m_launcherClosedTimer.restart();
                 m_overlays.closeAll();
             }
         });
@@ -2136,6 +2160,21 @@ public:
         });
         m_notifPanel.setDeactivateCallback([this]() {
             if (m_overlays.state() == giri::shell::OverlayState::Notifications) {
+                m_overlays.closeAll();
+            }
+        });
+        m_sessionDialog.setDeactivateCallback([this]() {
+            if (m_overlays.state() == giri::shell::OverlayState::Session) {
+                m_overlays.closeAll();
+            }
+        });
+        m_topbar.setOutsideClickCallback([this]() {
+            if (m_overlays.state() != giri::shell::OverlayState::Idle) {
+                m_overlays.closeAll();
+            }
+        });
+        m_dock.setOutsideClickCallback([this]() {
+            if (m_overlays.state() != giri::shell::OverlayState::Idle) {
                 m_overlays.closeAll();
             }
         });
@@ -2774,21 +2813,29 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         m_quickSettings.setStyleSheet(overlayCss);
         m_networkPopup.setStyleSheet(overlayCss);
         m_notifPanel.setStyleSheet(overlayCss);
-        if (m_launcherStatus) {
-            m_launcherStatus->setStyleSheet(QStringLiteral("font-size: 11px; color: %1;").arg(light ? QStringLiteral("#0369a1") : QStringLiteral("#7dd3fc")));
-        }
         if (m_qsCompLabel) {
             m_qsCompLabel->setStyleSheet(QStringLiteral("font-size: 11px; color: %1;").arg(light ? QStringLiteral("#0284c7") : QStringLiteral("#38bdf8")));
-        }
-        if (m_sessionDialog.isWidgetType()) {
-            m_sessionDialog.setStyleSheet(overlayCss);
         }
         m_sessionDialog.setStyleSheet(overlayCss);
         m_calendarPopup.setStyleSheet(overlayCss);
         m_audioPopup.setStyleSheet(overlayCss);
 
         if (m_launcherPowerBtn) {
-            m_launcherPowerBtn->setStyleSheet(QStringLiteral("background: %1; color: %2; border: 1px solid %3;").arg(pwrBg, pwrFg, pwrBd));
+            m_launcherPowerBtn->setStyleSheet(QStringLiteral(
+                "QPushButton { background: %1; border: 1px solid %2; border-radius: 10px; padding: 0px; }"
+                "QPushButton:hover { border-color: #f87171; }").arg(pwrBg, pwrBd));
+            m_launcherPowerBtn->setIcon(giri::glass::icons::symbolicIcon(
+                giri::glass::SymbolicIconId::PowerOff, QColor(pwrFg), 18));
+        }
+        if (m_launcherLockBtn) {
+            m_launcherLockBtn->setStyleSheet(QStringLiteral(
+                "QPushButton { background: %1; border: 1px solid %2; border-radius: 10px; padding: 0px; }"
+                "QPushButton:hover { border-color: %3; }").arg(btnBg, btnBd, acc));
+            m_launcherLockBtn->setIcon(giri::glass::icons::symbolicIcon(
+                giri::glass::SymbolicIconId::LockPadlock, QColor(fgStrong), 18));
+        }
+        if (m_launcherPinnedWrap) {
+            rebuildLauncherPinnedGrid();
         }
         if (m_sessionPowerBtn) {
             m_sessionPowerBtn->setStyleSheet(QStringLiteral("background: %1; color: %2; border: 1px solid %3;").arg(pwrBg, pwrFg, pwrBd));
@@ -3689,7 +3736,13 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         const QString markPath = resolveShellIconPath(QStringLiteral("giri-mark.png"));
         const QPixmap markPx = markPath.isEmpty() ? renderMonogramIcon(QStringLiteral("G"), iconSz, acc) : QPixmap(markPath);
         auto* launchBtn = new DockIconButton(markPx, QStringLiteral("Giri Launcher"), GIRI_WIN_CLOSED, 0, acc, true, &m_dock, iconSz, light, reduced);
-        connect(launchBtn, &QPushButton::clicked, this, [this]() { toggleOverlay(giri::shell::OverlayState::Launcher); });
+        connect(launchBtn, &QPushButton::clicked, this, [this]() {
+            if (m_launcherClosedTimer.isValid() && m_launcherClosedTimer.elapsed() < 260 &&
+                m_overlays.state() == giri::shell::OverlayState::Idle) {
+                return;
+            }
+            toggleOverlay(giri::shell::OverlayState::Launcher);
+        });
         m_dockLayout->addWidget(launchBtn);
 
         // Subtle vertical divider between Launcher mark and app pins
@@ -3837,15 +3890,85 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         const int dh = m_cfg.desktop().dockSize == giri::shell::DockSize::Compact ? 56 :
                        (m_cfg.desktop().dockSize == giri::shell::DockSize::Large ? 68 : 62);
         m_dock.setCornerRadius(dh / 2);
+        m_dock.setFixedSize(dw, dh);
         m_dock.setGeometry(g.x() + (g.width() - dw) / 2, g.y() + g.height() - dh - 14, dw, dh);
+    }
+
+    void rebuildLauncherPinnedGrid() {
+        if (!m_launcherPinnedWrap || !m_launcherPinnedGrid) return;
+        while (QLayoutItem* it = m_launcherPinnedGrid->takeAt(0)) {
+            delete it->widget();
+            delete it;
+        }
+        const bool light = isLightMode();
+        const QColor acc = accentColor();
+        const auto pins = m_dockModel.pins();
+        int col = 0;
+        const int maxCols = 4;
+        for (const auto& pin : pins) {
+            if (col >= 8) break;
+            auto* b = new QToolButton(m_launcherPinnedWrap);
+            b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+            b->setText(QString::fromStdString(pin.name));
+            b->setIconSize(QSize(28, 28));
+            b->setMinimumSize(112, 66);
+            b->setMaximumHeight(72);
+            b->setCursor(Qt::PointingHandCursor);
+            b->setAccessibleName(QString::fromStdString(pin.name));
+            b->setStyleSheet(QStringLiteral(
+                "QToolButton { background: %1; border: 1px solid %2; border-radius: 12px; color: %3; padding: 6px 4px; font-size: 11px; font-weight: 600; }"
+                "QToolButton:hover { background: rgba(37, 99, 235, 72); border-color: %4; }")
+                .arg(light ? QStringLiteral("rgba(241,245,249,210)") : QStringLiteral("rgba(15,27,54,190)"),
+                     light ? QStringLiteral("#cbd5e1") : QStringLiteral("rgba(56,189,248,48)"),
+                     light ? QStringLiteral("#0f172a") : QStringLiteral("#e2eeff"),
+                     acc.name()));
+            giri::shell::DockSlotSnapshot snap{};
+            snap.appId = pin.appId;
+            snap.name = pin.name;
+            snap.icon = pin.icon;
+            QPixmap px = resolveDockIconPixmap(snap, 28, acc);
+            if (light && pin.appId == "giri-control") {
+                px = tintIconForLightMode(px);
+            }
+            b->setIcon(QIcon(px));
+            const std::string appId = pin.appId;
+            const std::string appName = pin.name;
+            connect(b, &QToolButton::clicked, this, [this, appId, appName]() {
+                m_overlays.closeAll();
+                launchSpecList(resolveLaunchSpecs(appId), QString::fromStdString(appName));
+            });
+            m_launcherPinnedGrid->addWidget(b, col / maxCols, col % maxCols);
+            ++col;
+        }
+    }
+
+    void showLauncherPowerMenu(QWidget* anchor) {
+        if (!anchor) return;
+        QMenu menu;
+        menu.setStyleSheet(contextMenuStyleSheet(isLightMode()));
+        const QColor icCol = isLightMode() ? QColor(15, 23, 42) : QColor(226, 232, 240);
+        const QColor pwrCol = isLightMode() ? QColor(185, 28, 28) : QColor(248, 113, 113);
+        menu.addAction(QStringLiteral("Suspend"), [this]() {
+            confirmAndRunSessionAction(QStringLiteral("Suspend"));
+        });
+        menu.addAction(giri::glass::icons::symbolicIcon(giri::glass::SymbolicIconId::RestartArrow, icCol, 16),
+                       QStringLiteral("Restart"), [this]() {
+            confirmAndRunSessionAction(QStringLiteral("Restart"));
+        });
+        menu.addAction(giri::glass::icons::symbolicIcon(giri::glass::SymbolicIconId::PowerOff, pwrCol, 16),
+                       QStringLiteral("Shut Down"), [this]() {
+            confirmAndRunSessionAction(QStringLiteral("Shut Down"));
+        });
+        const QPoint pt = anchor->mapToGlobal(QPoint(anchor->width() - 150, -menu.sizeHint().height() - 6));
+        menu.exec(pt);
     }
 
     void setupLauncher() {
         const QRect g = primaryGeom();
-        const int lw = std::min(640, g.width() - 32);
-        const int lh = std::min(460, g.height() - 130);
+        const int lw = std::min(620, g.width() - 28);
+        const int lh = std::min(520, g.height() - kTopbarHeight - 102);
         const int lx = g.x() + (g.width() - lw) / 2;
-        const int ly = g.y() + g.height() - lh - 90;
+        const int ly = g.y() + g.height() - lh - 88;
         m_launcherBaseSize = QSize(lw, lh);
         m_launcherSyncTimer.setSingleShot(true);
         connect(&m_launcherSyncTimer, &QTimer::timeout, this, [this]() {
@@ -3858,8 +3981,6 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
                 return;
             }
             if (m_launcherBaseSize.width() > 2 && m_launcherBaseSize.height() > 2) {
-                // Coalesced 1-px ConfigureNotify rebind for Picom 9.1 GLX + llvmpipe
-                // (never touches search selection or cursor position).
                 m_launcher.resize(m_launcherBaseSize.width() - 1, m_launcherBaseSize.height());
                 m_launcher.resize(m_launcherBaseSize.width(), m_launcherBaseSize.height());
             }
@@ -3869,38 +3990,32 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         m_launcher.setWindowTitle(QStringLiteral("Giri Launcher"));
         m_launcher.setEscapeCallback([this]() { m_overlays.closeAll(); });
         m_launcher.setGeometry(lx, ly, lw, lh);
-        m_launcher.setStyleSheet(QStringLiteral(
-            "QLabel { background: transparent; border: none; color: #94a3b8; }"
-            "QLineEdit { background: #0d1629; color: #f8fafc; border: 1px solid #2b4678; border-radius: 12px; padding: 9px 14px; font-size: 13px; }"
-            "QListWidget { background: transparent; color: #e2eeff; border: none; outline: 0; }"
-            "QListWidget::item { padding: 9px 12px; border-radius: 10px; margin: 2px 0; }"
-            "QListWidget::item:selected { background: rgba(37, 99, 235, 200); color: #ffffff; }"
-            "QListWidget::item:hover { background: rgba(56, 189, 248, 36); }"
-            "QPushButton { background: #101b32; color: #cbd5e1; border: 1px solid #1e2f52; border-radius: 8px; padding: 4px 10px; font-size: 11px; }"
-            "QPushButton:hover { background: #1c2e54; color: #ffffff; border-color: #38bdf8; }"
-        ));
 
         auto* lay = new QVBoxLayout(&m_launcher);
-        lay->setContentsMargins(18, 16, 18, 14);
-        lay->setSpacing(10);
+        lay->setContentsMargins(20, 18, 20, 14);
+        lay->setSpacing(12);
 
         m_launcherSearch = new QLineEdit(&m_launcher);
-        m_launcherSearch->setPlaceholderText(QStringLiteral("Search apps, tools, or actions..."));
+        m_launcherSearch->setPlaceholderText(QStringLiteral("Search applications..."));
+        m_launcherSearch->setClearButtonEnabled(true);
+        m_launcherSearch->setMinimumHeight(40);
         m_launcherSearch->setAccessibleName(QStringLiteral("Search Applications"));
         m_launcherSearch->installEventFilter(this);
         lay->addWidget(m_launcherSearch);
 
-        // Category pills + honest compositor status badge
+        // Clean category pill strip including Other
         auto* catRow = new QHBoxLayout;
         catRow->setSpacing(6);
         const QStringList cats = {
             QStringLiteral("All"), QStringLiteral("System"), QStringLiteral("Dev"),
-            QStringLiteral("Media"), QStringLiteral("Settings"), QStringLiteral("Office")
+            QStringLiteral("Media"), QStringLiteral("Settings"), QStringLiteral("Office"),
+            QStringLiteral("Other")
         };
         for (const QString& cat : cats) {
             auto* b = new QPushButton(cat, &m_launcher);
             b->setCheckable(true);
             b->setChecked(cat == QStringLiteral("All"));
+            b->setCursor(Qt::PointingHandCursor);
             connect(b, &QPushButton::clicked, this, [this, cat]() {
                 m_launcherCategory = cat.toStdString();
                 for (QPushButton* other : m_catButtons) {
@@ -3911,36 +4026,67 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
                 }
                 populateLauncher(m_launcherSearch->text().toStdString());
             });
-            if (cat == QStringLiteral("All")) {
-                b->setStyleSheet(QStringLiteral("background: #2563eb; color: #ffffff; border-color: #38bdf8; font-weight: 600;"));
-            }
             m_catButtons.push_back(b);
             catRow->addWidget(b);
         }
         catRow->addStretch(1);
-        m_launcherStatus = new QLabel(honestCompositorBadge(), &m_launcher);
-        m_launcherStatus->setStyleSheet(QStringLiteral("font-size: 11px; color: #7dd3fc;"));
-        catRow->addWidget(m_launcherStatus);
         lay->addLayout(catRow);
 
+        // Pinned quick-launch section (shown when query is empty and category is All)
+        m_launcherPinnedWrap = new QWidget(&m_launcher);
+        auto* pinV = new QVBoxLayout(m_launcherPinnedWrap);
+        pinV->setContentsMargins(0, 0, 0, 4);
+        pinV->setSpacing(6);
+        auto* pinHdr = new QLabel(QStringLiteral("PINNED"), m_launcherPinnedWrap);
+        pinHdr->setStyleSheet(QStringLiteral("font-size: 10px; font-weight: 700; letter-spacing: 1px;"));
+        pinV->addWidget(pinHdr);
+        m_launcherPinnedGrid = new QGridLayout;
+        m_launcherPinnedGrid->setSpacing(8);
+        pinV->addLayout(m_launcherPinnedGrid);
+        lay->addWidget(m_launcherPinnedWrap);
+        rebuildLauncherPinnedGrid();
+
+        auto* allHdr = new QLabel(QStringLiteral("ALL APPLICATIONS"), &m_launcher);
+        allHdr->setStyleSheet(QStringLiteral("font-size: 10px; font-weight: 700; letter-spacing: 1px;"));
+        lay->addWidget(allHdr);
+
         m_launcherList = new LauncherListWidget(&m_launcher);
-        m_launcherList->setIconSize(QSize(24, 24));
+        m_launcherList->setIconSize(QSize(28, 28));
+        m_launcherList->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        m_launcherList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         m_launcherList->setContextMenuPolicy(Qt::CustomContextMenu);
         m_launcherList->installEventFilter(this);
         lay->addWidget(m_launcherList, 1);
 
-        // Footer hints + quick session actions
+        // Subtle separator above footer
+        auto* sep = new QFrame(&m_launcher);
+        sep->setFrameShape(QFrame::HLine);
+        sep->setStyleSheet(QStringLiteral("background: rgba(148,163,184,48); max-height: 1px; border: none;"));
+        lay->addWidget(sep);
+
+        // Footer: EXACTLY TWO icon-only controls — Lock Screen & Power (NO visible text labels)
         auto* foot = new QHBoxLayout;
-        foot->setSpacing(6);
-        auto* hint = new QLabel(QStringLiteral("Enter Launch  •  ↑↓ Navigate  •  Esc Close"), &m_launcher);
-        hint->setStyleSheet(QStringLiteral("font-size: 11px;"));
-        foot->addWidget(hint);
+        foot->setContentsMargins(0, 2, 0, 0);
+        foot->setSpacing(10);
         foot->addStretch(1);
-        auto* lockBtn = new QPushButton(QStringLiteral("Lock"), &m_launcher);
-        connect(lockBtn, &QPushButton::clicked, this, [this]() { engageLock(); });
-        m_launcherPowerBtn = new QPushButton(QStringLiteral("Power"), &m_launcher);
-        connect(m_launcherPowerBtn, &QPushButton::clicked, this, [this]() { m_overlays.transition(giri::shell::OverlayState::Session); });
-        foot->addWidget(lockBtn);
+
+        m_launcherLockBtn = new QPushButton(&m_launcher);
+        m_launcherLockBtn->setFixedSize(38, 38);
+        m_launcherLockBtn->setIconSize(QSize(18, 18));
+        m_launcherLockBtn->setCursor(Qt::PointingHandCursor);
+        m_launcherLockBtn->setAccessibleName(QStringLiteral("Lock Screen"));
+        connect(m_launcherLockBtn, &QPushButton::clicked, this, [this]() { engageLock(); });
+
+        m_launcherPowerBtn = new QPushButton(&m_launcher);
+        m_launcherPowerBtn->setFixedSize(38, 38);
+        m_launcherPowerBtn->setIconSize(QSize(18, 18));
+        m_launcherPowerBtn->setCursor(Qt::PointingHandCursor);
+        m_launcherPowerBtn->setAccessibleName(QStringLiteral("Power"));
+        connect(m_launcherPowerBtn, &QPushButton::clicked, this, [this]() {
+            showLauncherPowerMenu(m_launcherPowerBtn);
+        });
+
+        foot->addWidget(m_launcherLockBtn);
         foot->addWidget(m_launcherPowerBtn);
         lay->addLayout(foot);
 
@@ -3976,6 +4122,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
                     if (m_dockModel.unpinApp(normId)) {
                         (void)m_store.save(m_cfg, m_dockModel);
                         rebuildDockWidgets();
+                        rebuildLauncherPinnedGrid();
                         applyPanelStruts();
                     }
                 });
@@ -3985,6 +4132,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
                         refreshPinAvailability();
                         (void)m_store.save(m_cfg, m_dockModel);
                         rebuildDockWidgets();
+                        rebuildLauncherPinnedGrid();
                         applyPanelStruts();
                     }
                 });
@@ -4000,6 +4148,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         }
         const auto ent = m_filteredApps[static_cast<std::size_t>(idx)];
         m_overlays.closeAll();
+        bool started = false;
         if (!ent.argv.empty()) {
             if (ent.terminal) {
                 QString term = QStandardPaths::findExecutable(QStringLiteral("kitty"));
@@ -4010,15 +4159,19 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
                     for (const auto& a : ent.argv) {
                         args.push_back(QString::fromStdString(a));
                     }
-                    (void)QProcess::startDetached(term, args);
-                    return;
+                    started = QProcess::startDetached(term, args);
                 }
+            } else {
+                QStringList args;
+                for (std::size_t i = 1; i < ent.argv.size(); ++i) {
+                    args.push_back(QString::fromStdString(ent.argv[i]));
+                }
+                started = QProcess::startDetached(QString::fromStdString(ent.argv[0]), args);
             }
-            QStringList args;
-            for (std::size_t i = 1; i < ent.argv.size(); ++i) {
-                args.push_back(QString::fromStdString(ent.argv[i]));
-            }
-            (void)QProcess::startDetached(QString::fromStdString(ent.argv[0]), args);
+        }
+        if (!started && !m_verifyMode) {
+            QMessageBox::warning(nullptr, QStringLiteral("Unable to Launch"),
+                QStringLiteral("Could not launch %1. Verify the application is installed.").arg(QString::fromStdString(ent.name)));
         }
     }
 
@@ -4031,10 +4184,15 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
     }
 
     void populateLauncher(const std::string& query) {
+        if (m_launcherPinnedWrap) {
+            m_launcherPinnedWrap->setVisible(query.empty() && m_launcherCategory == "All");
+        }
         m_launcherList->clear();
         m_filteredApps = giri::shell::filterApplications(m_apps, m_launcherCategory, query);
         if (m_filteredApps.empty()) {
-            auto* empty = new QListWidgetItem(QStringLiteral("No matching applications found."));
+            auto* empty = new QListWidgetItem(query.empty()
+                ? QStringLiteral("No applications in this category.")
+                : QStringLiteral("No applications match \"%1\".").arg(QString::fromStdString(query)));
             empty->setFlags(Qt::NoItemFlags);
             m_launcherList->addItem(empty);
             scheduleLauncherGlxSync();
@@ -4042,7 +4200,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         }
         for (std::size_t i = 0; i < m_filteredApps.size(); ++i) {
             const auto& a = m_filteredApps[i];
-            const QString label = QString::fromStdString(a.name + "  —  " + a.category);
+            const QString label = QString::fromStdString(a.name + "  •  " + a.category);
             auto* item = new QListWidgetItem(label);
             QIcon ic;
             if (!a.icon.empty()) {
@@ -4054,7 +4212,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
                 }
             }
             if (ic.isNull()) {
-                ic = QIcon(renderMonogramIcon(QString::fromStdString(a.name), 24, accentColor()));
+                ic = QIcon(renderMonogramIcon(QString::fromStdString(a.name), 28, accentColor()));
             }
             item->setIcon(ic);
             item->setData(Qt::UserRole, static_cast<int>(i));
@@ -4075,9 +4233,61 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         launchSpecList(resolveLaunchSpecs("giri-control"), QStringLiteral("Giri Settings"));
     }
 
+    void showPowerTransition(const QString& action, std::function<bool()> triggerFn) {
+        const QString msg = action == QStringLiteral("Restart")
+            ? QStringLiteral("Restarting Giri OS…")
+            : (action == QStringLiteral("Shut Down")
+                ? QStringLiteral("Shutting down Giri OS…")
+                : (action == QStringLiteral("Suspend")
+                    ? QStringLiteral("Suspending Giri OS…")
+                    : QStringLiteral("Logging out…")));
+        auto* ov = new QWidget(nullptr, Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+        ov->setAttribute(Qt::WA_DeleteOnClose, true);
+        ov->setGeometry(primaryGeom());
+        ov->setStyleSheet(QStringLiteral("background: #050811; color: #f1f5f9;"));
+        auto* v = new QVBoxLayout(ov);
+        v->addStretch(1);
+        auto* logo = new QLabel(ov);
+        logo->setAlignment(Qt::AlignCenter);
+        const QString markPath = resolveShellIconPath(QStringLiteral("giri-mark.png"));
+        if (!markPath.isEmpty()) {
+            logo->setPixmap(QPixmap(markPath).scaled(72, 72, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        }
+        v->addWidget(logo);
+        auto* lbl = new QLabel(msg, ov);
+        lbl->setAlignment(Qt::AlignCenter);
+        lbl->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: 600; color: #e2eeff; margin-top: 14px;"));
+        v->addWidget(lbl);
+        auto* bar = new QProgressBar(ov);
+        bar->setRange(0, 0);
+        bar->setTextVisible(false);
+        bar->setFixedWidth(220);
+        bar->setStyleSheet(QStringLiteral(
+            "QProgressBar { background: #101b32; border: none; border-radius: 3px; max-height: 5px; }"
+            "QProgressBar::chunk { background: #38bdf8; border-radius: 3px; }"));
+        v->addSpacing(12);
+        v->addWidget(bar, 0, Qt::AlignHCenter);
+        v->addStretch(1);
+        const bool reduced = m_cfg.appearance().reducedMotion;
+        if (!reduced) {
+            ov->setWindowOpacity(0.92);
+        }
+        ov->show();
+        ov->raise();
+        QTimer::singleShot(reduced ? 40 : 280, this, [ov, action, triggerFn]() {
+            if (!triggerFn()) {
+                ov->close();
+                QMessageBox::warning(nullptr, action,
+                    QStringLiteral("Failed to execute %1. Check system power permissions.").arg(action.toLower()));
+            } else if (action == QStringLiteral("Suspend")) {
+                QTimer::singleShot(900, ov, [ov]() { ov->close(); });
+            }
+        });
+    }
+
     void confirmAndRunSessionAction(const QString& action) {
         m_overlays.closeAll();
-        if (!m_verifyMode) {
+        if (!m_verifyMode && action != QStringLiteral("Suspend")) {
             const auto ans = QMessageBox::question(
                 nullptr,
                 action,
@@ -4089,16 +4299,26 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
             }
         }
         if (action == QStringLiteral("Log Out")) {
-            const QByteArray sid = qgetenv("XDG_SESSION_ID");
-            if (!sid.isEmpty()) {
-                (void)QProcess::startDetached(QStringLiteral("loginctl"), {QStringLiteral("terminate-session"), QString::fromUtf8(sid)});
-            } else {
+            showPowerTransition(action, [this]() {
+                const QByteArray sid = qgetenv("XDG_SESSION_ID");
+                if (!sid.isEmpty()) {
+                    return QProcess::startDetached(QStringLiteral("loginctl"), {QStringLiteral("terminate-session"), QString::fromUtf8(sid)});
+                }
                 QApplication::quit();
-            }
+                return true;
+            });
+        } else if (action == QStringLiteral("Suspend")) {
+            showPowerTransition(action, []() {
+                return QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("suspend")});
+            });
         } else if (action == QStringLiteral("Restart")) {
-            (void)QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("reboot")});
+            showPowerTransition(action, []() {
+                return QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("reboot")});
+            });
         } else if (action == QStringLiteral("Shut Down")) {
-            (void)QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("poweroff")});
+            showPowerTransition(action, []() {
+                return QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("poweroff")});
+            });
         }
     }
 
@@ -5308,9 +5528,9 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         // Apply EWMH _NET_WM_WINDOW_TYPE_DIALOG & _NET_WM_STATE_ABOVE BEFORE first map
         // so Openbox & Picom never bind the overlay as WINDOW_TYPE_NORMAL / blank shadow frame.
         if (showLaunch) {
-            if (m_launcherStatus) {
-                m_launcherStatus->setText(honestCompositorBadge());
-            }
+            m_apps = giri::shell::discoverApplications({}, true);
+            populateLauncher(m_launcherSearch ? m_launcherSearch->text().toStdString() : std::string());
+            rebuildLauncherPinnedGrid();
             applyX11OverlayHints(m_launcher);
         } else if (showQs) {
             refreshQuickSettingsState();
@@ -5396,15 +5616,16 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         layoutTopbarZones();
         rebuildDockWidgets();
 
-        const int lw = std::min(640, g.width() - 32);
-        const int lh = std::min(460, g.height() - 130);
+        const int lw = std::min(620, g.width() - 28);
+        const int lh = std::min(520, g.height() - kTopbarHeight - 102);
         m_launcherBaseSize = QSize(lw, lh);
-        m_launcher.setGeometry(g.x() + (g.width() - lw) / 2, g.y() + g.height() - lh - 90, lw, lh);
+        m_launcher.setGeometry(g.x() + (g.width() - lw) / 2, g.y() + g.height() - lh - 88, lw, lh);
         m_quickSettings.setGeometry(g.x() + g.width() - 376, g.y() + kTopbarHeight + 8, 360, std::min(620, g.height() - 140));
         m_networkPopup.setGeometry(g.x() + g.width() - 396, g.y() + kTopbarHeight + 8, 380, 468);
         m_notifPanel.setGeometry(g.x() + g.width() - 392, g.y() + kTopbarHeight + 8, 380, 420);
         m_sessionDialog.setGeometry(g.x() + (g.width() - 360) / 2, g.y() + (g.height() - 356) / 2, 360, 356);
         m_calendarPopup.setGeometry(g.x() + (g.width() - 328) / 2, g.y() + kTopbarHeight + 8, 328, 306);
+        m_audioPopup.setGeometry(g.x() + g.width() - 360, g.y() + kTopbarHeight + 8, 330, 224);
         applyPanelStruts();
     }
 
@@ -5707,9 +5928,12 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
     QHBoxLayout* m_dockLayout{nullptr};
     RoundedGlassWindow m_launcher;
     QLineEdit* m_launcherSearch{nullptr};
-    QLabel* m_launcherStatus{nullptr};
+    QWidget* m_launcherPinnedWrap{nullptr};
+    QGridLayout* m_launcherPinnedGrid{nullptr};
     LauncherListWidget* m_launcherList{nullptr};
+    QPushButton* m_launcherLockBtn{nullptr};
     QPushButton* m_launcherPowerBtn{nullptr};
+    QElapsedTimer m_launcherClosedTimer;
     std::vector<QPushButton*> m_catButtons;
     RoundedGlassWindow m_quickSettings;
     QPushButton* m_qsWifiToggleBtn{nullptr};

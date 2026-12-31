@@ -1,26 +1,32 @@
 /*
- * Giri OS — Passwordless First-User Setup Step (giri-install-user-native)
+ * Giri OS — First-User Account Setup Step (giri-install-user-native)
  *
- * Collects display name, Linux username, hostname, and optional profile picture
- * BEFORE launching Calamares (with stock `users` module removed so zero password
- * creation or confirmation fields ever appear during installation).
+ * Collects display name, Linux username, hostname, optional profile picture,
+ * and account sign-in choice (Option A: Create a password, OR Option B:
+ * Continue without a password) BEFORE launching Calamares (with stock `users`
+ * module removed so duplicate account setup never appears).
  *
  * SECURITY CONTRACT:
- * - Zero password fields, zero temporary/default/generated/empty passwords.
- * - Target account is created with a locked password entry (`!`) and local
- *   display-manager automatic login; root stays locked; SSH password login off.
- * - No unrestricted NOPASSWD: ALL sudoers entry is ever written.
+ * - Zero passwords ever placed in user.json, CLI args, env, logs, or reports.
+ * - Option A writes the new password strictly to a 0600 tmpfs file inside a
+ *   0700 directory for stdin delivery to chroot `chpasswd`, immediately wiped
+ *   and deleted by giri-installer-create-user; autologin defaults OFF.
+ * - Option B writes NO password file and NO default/temporary/empty password;
+ *   target account is locked (`!`) with local autologin for that user only.
+ * - Root always stays locked; SSH password login disabled; zero NOPASSWD: ALL.
  */
 
 #include "giriglass/GiriBranding.hpp"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFont>
 #include <QFormLayout>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QImageReader>
@@ -34,10 +40,13 @@
 #include <QPen>
 #include <QPixmap>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QVBoxLayout>
 #include <QWidget>
+
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -51,6 +60,7 @@ constexpr qint64 kMaxAvatarBytes = 4 * 1024 * 1024;
 constexpr const char* kHandoffDir = "/run/giri-install";
 constexpr const char* kHandoffJson = "/run/giri-install/user.json";
 constexpr const char* kHandoffAvatar = "/run/giri-install/avatar.png";
+constexpr const char* kHandoffPassword = "/run/giri-install/password.tmp";
 
 bool isValidUsername(const QString& u) {
     static const QRegularExpression re(QStringLiteral("^[a-z_][a-z0-9_-]{0,31}$"));
@@ -59,10 +69,11 @@ bool isValidUsername(const QString& u) {
     }
     static const std::set<QString> kReserved = {
         QStringLiteral("root"), QStringLiteral("giri"), QStringLiteral("user"),
-        QStringLiteral("nobody"), QStringLiteral("daemon"), QStringLiteral("bin"),
-        QStringLiteral("sys"), QStringLiteral("sync"), QStringLiteral("mail"),
-        QStringLiteral("www-data"), QStringLiteral("backup"), QStringLiteral("lightdm"),
-        QStringLiteral("messagebus"), QStringLiteral("sshd"), QStringLiteral("sudo")
+        QStringLiteral("live"), QStringLiteral("nobody"), QStringLiteral("daemon"),
+        QStringLiteral("bin"), QStringLiteral("sys"), QStringLiteral("sync"),
+        QStringLiteral("mail"), QStringLiteral("www-data"), QStringLiteral("backup"),
+        QStringLiteral("lightdm"), QStringLiteral("messagebus"), QStringLiteral("sshd"),
+        QStringLiteral("sudo")
     };
     return kReserved.count(u) == 0;
 }
@@ -87,18 +98,46 @@ QString suggestUsername(const QString& displayName) {
     if (out.isEmpty() || out.front().isDigit()) {
         return QStringLiteral("owner");
     }
-    return out.left(24);
+    return isValidUsername(out.left(24)) ? out.left(24) : QStringLiteral("owner");
 }
 
-QJsonObject buildPayload(const QString& displayName, const QString& username, const QString& hostname, bool hasAvatar) {
+QJsonObject buildPayload(const QString& displayName,
+                         const QString& username,
+                         const QString& hostname,
+                         bool hasAvatar,
+                         bool usePassword,
+                         bool autologin) {
     QJsonObject obj;
-    obj.insert(QStringLiteral("schema_version"), 1);
+    obj.insert(QStringLiteral("schema_version"), 2);
     obj.insert(QStringLiteral("display_name"), displayName);
     obj.insert(QStringLiteral("username"), username);
     obj.insert(QStringLiteral("hostname"), hostname);
-    obj.insert(QStringLiteral("passwordless_local_autologin"), true);
+    obj.insert(QStringLiteral("account_mode"), usePassword ? QStringLiteral("password") : QStringLiteral("passwordless"));
+    obj.insert(QStringLiteral("autologin"), usePassword ? autologin : true);
+    obj.insert(QStringLiteral("passwordless_local_autologin"), !usePassword);
     obj.insert(QStringLiteral("has_avatar"), hasAvatar);
     return obj;
+}
+
+bool ensurePrivateDir(const QString& dirPath) {
+    QFileInfo fi(dirPath);
+    if (fi.isSymLink()) {
+        return false;
+    }
+    if (!fi.exists() && !QDir().mkpath(dirPath)) {
+        return false;
+    }
+    return ::chmod(dirPath.toLocal8Bit().constData(), 0700) == 0;
+}
+
+void wipeByteArray(QByteArray& ba) {
+    if (!ba.isEmpty()) {
+        volatile char* p = ba.data();
+        for (qsizetype i = 0; i < ba.size(); ++i) {
+            p[i] = '\0';
+        }
+        ba.clear();
+    }
 }
 
 QPixmap renderAvatarPreview(const QImage& img, const QString& initial, int size) {
@@ -134,28 +173,31 @@ QPixmap renderAvatarPreview(const QImage& img, const QString& initial, int size)
 
 class InstallUserWindow final : public QWidget {
 public:
-    explicit InstallUserWindow(const QString& outJson, const QString& outAvatar, QWidget* parent = nullptr)
+    explicit InstallUserWindow(const QString& outJson, const QString& outAvatar, const QString& outPassword, QWidget* parent = nullptr)
         : QWidget(parent)
         , m_outJson(outJson)
-        , m_outAvatar(outAvatar) {
+        , m_outAvatar(outAvatar)
+        , m_outPassword(outPassword) {
         setWindowTitle(QStringLiteral("Giri OS 0.1.0-beta.1 — First Account Setup"));
         setWindowIcon(giri::glass::GiriBranding::brandIcon());
-        setMinimumSize(580, 470);
+        setMinimumSize(620, 620);
         setStyleSheet(QStringLiteral(
             "QWidget { background: #080d1a; color: #f1f5f9; font-size: 13px; }"
             "QLineEdit { background: #0f1a33; border: 1px solid #243b66; border-radius: 8px; padding: 8px 10px; color: #f8fafc; }"
             "QLineEdit:focus { border-color: #38bdf8; }"
+            "QRadioButton, QCheckBox { background: transparent; color: #e2e8f0; spacing: 8px; font-weight: 600; }"
             "QPushButton { background: #162445; border: 1px solid #2a4577; border-radius: 8px; padding: 8px 16px; color: #f1f5f9; font-weight: 600; }"
             "QPushButton:hover { background: #1f3360; border-color: #38bdf8; }"
             "QPushButton#Primary { background: #2563eb; border-color: #38bdf8; color: #ffffff; }"
             "QPushButton#Primary:hover { background: #1d4ed8; }"
+            "QFrame#ModeCard { background: #0d1730; border: 1px solid #1e335c; border-radius: 10px; }"
             "QLabel#Muted { color: #94a3b8; font-size: 12px; }"
             "QLabel#Err { color: #fca5a5; font-size: 12px; }"
         ));
 
         auto* root = new QVBoxLayout(this);
-        root->setContentsMargins(28, 24, 28, 22);
-        root->setSpacing(14);
+        root->setContentsMargins(28, 22, 28, 20);
+        root->setSpacing(12);
 
         auto* hdr = new QHBoxLayout;
         hdr->setSpacing(12);
@@ -168,7 +210,7 @@ public:
         titles->setSpacing(2);
         auto* h1 = new QLabel(QStringLiteral("Create Your Local Account"), this);
         h1->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: 700; color: #f8fafc;"));
-        auto* h2 = new QLabel(QStringLiteral("Giri OS 0.1.0-beta.1  •  Giri Horizon  •  Passwordless Local Setup"), this);
+        auto* h2 = new QLabel(QStringLiteral("Giri OS 0.1.0-beta.1  •  Giri Horizon  •  Choose Password or Passwordless Setup"), this);
         h2->setObjectName(QStringLiteral("Muted"));
         titles->addWidget(h1);
         titles->addWidget(h2);
@@ -219,16 +261,59 @@ public:
             updateAvatar();
         });
 
-        auto* note = new QLabel(QStringLiteral(
-            "Passwordless local setup: No password is requested or assigned during installation. "
-            "Your account is created with a locked password entry (not an empty or default password) and "
-            "automatic local login enabled. Root remains locked, SSH password login is disabled, and no "
-            "unrestricted NOPASSWD sudo rule is added. You may set a password later in Settings → Users & Accounts."), this);
-        note->setObjectName(QStringLiteral("Muted"));
-        note->setWordWrap(true);
-        note->setStyleSheet(QStringLiteral(
-            "background: #0d1730; border: 1px solid #1e335c; border-radius: 10px; padding: 10px 12px; color: #cbd5e1; font-size: 12px;"));
-        root->addWidget(note);
+        // Sign-in option card: Option A (Password) vs Option B (Passwordless)
+        auto* modeCard = new QFrame(this);
+        modeCard->setObjectName(QStringLiteral("ModeCard"));
+        auto* modeLay = new QVBoxLayout(modeCard);
+        modeLay->setContentsMargins(14, 12, 14, 12);
+        modeLay->setSpacing(8);
+
+        m_modePasswordRadio = new QRadioButton(QStringLiteral("Create a password (recommended — password-protected sign-in)"), modeCard);
+        m_modePasswordRadio->setAccessibleName(QStringLiteral("Create a password"));
+        m_modePasswordlessRadio = new QRadioButton(QStringLiteral("Continue without a password (local automatic login)"), modeCard);
+        m_modePasswordlessRadio->setAccessibleName(QStringLiteral("Continue without a password"));
+        m_modePasswordRadio->setChecked(true);
+        modeLay->addWidget(m_modePasswordRadio);
+
+        m_pwFieldsWrap = new QWidget(modeCard);
+        auto* pwForm = new QFormLayout(m_pwFieldsWrap);
+        pwForm->setContentsMargins(24, 2, 0, 4);
+        pwForm->setSpacing(8);
+        m_pwEdit = new QLineEdit(m_pwFieldsWrap);
+        m_pwEdit->setEchoMode(QLineEdit::Password);
+        m_pwEdit->setPlaceholderText(QStringLiteral("8–256 characters (no ':' or newlines)"));
+        m_pwEdit->setAccessibleName(QStringLiteral("New password"));
+        m_pwConfirmEdit = new QLineEdit(m_pwFieldsWrap);
+        m_pwConfirmEdit->setEchoMode(QLineEdit::Password);
+        m_pwConfirmEdit->setPlaceholderText(QStringLiteral("Re-enter password to confirm"));
+        m_pwConfirmEdit->setAccessibleName(QStringLiteral("Confirm password"));
+        m_autologinCheck = new QCheckBox(QStringLiteral("Enable automatic local sign-in (off by default)"), m_pwFieldsWrap);
+        m_autologinCheck->setChecked(false);
+        pwForm->addRow(QStringLiteral("Password:"), m_pwEdit);
+        pwForm->addRow(QStringLiteral("Confirm:"), m_pwConfirmEdit);
+        pwForm->addRow(QString(), m_autologinCheck);
+        modeLay->addWidget(m_pwFieldsWrap);
+
+        modeLay->addWidget(m_modePasswordlessRadio);
+        m_modeNoteLabel = new QLabel(modeCard);
+        m_modeNoteLabel->setObjectName(QStringLiteral("Muted"));
+        m_modeNoteLabel->setWordWrap(true);
+        modeLay->addWidget(m_modeNoteLabel);
+        root->addWidget(modeCard);
+
+        auto updateModeUi = [this]() {
+            const bool usePw = m_modePasswordRadio->isChecked();
+            m_pwFieldsWrap->setVisible(usePw);
+            if (!usePw) {
+                m_pwEdit->clear();
+                m_pwConfirmEdit->clear();
+            }
+            m_modeNoteLabel->setText(usePw
+                ? QStringLiteral("Your password is hashed directly by PAM/chpasswd and never written to JSON, arguments, or logs. Root remains locked and SSH password login is disabled.")
+                : QStringLiteral("No password is requested or assigned. Your account is created with a locked shadow entry (not empty or default), local autologin enabled, root locked, SSH password login off, and no NOPASSWD sudo rule. You can set a password later in Settings → Users & Accounts."));
+            m_errLabel->clear();
+        };
+        connect(m_modePasswordRadio, &QRadioButton::toggled, this, [updateModeUi](bool) { updateModeUi(); });
 
         m_errLabel = new QLabel(this);
         m_errLabel->setObjectName(QStringLiteral("Err"));
@@ -238,7 +323,7 @@ public:
         auto* btns = new QHBoxLayout;
         btns->addStretch();
         auto* cancelBtn = new QPushButton(QStringLiteral("Cancel"), this);
-        connect(cancelBtn, &QPushButton::clicked, this, [this]() {
+        connect(cancelBtn, &QPushButton::clicked, this, []() {
             QApplication::exit(1);
         });
         auto* nextBtn = new QPushButton(QStringLiteral("Continue to Installer"), this);
@@ -248,18 +333,27 @@ public:
         btns->addWidget(cancelBtn);
         btns->addWidget(nextBtn);
         root->addLayout(btns);
+        updateModeUi();
         m_nameEdit->setFocus();
     }
 
 private:
     QString m_outJson;
     QString m_outAvatar;
+    QString m_outPassword;
     bool m_userEdited{false};
     QImage m_avatarImg;
     QLabel* m_avatarPreview{nullptr};
     QLineEdit* m_nameEdit{nullptr};
     QLineEdit* m_userEdit{nullptr};
     QLineEdit* m_hostEdit{nullptr};
+    QRadioButton* m_modePasswordRadio{nullptr};
+    QRadioButton* m_modePasswordlessRadio{nullptr};
+    QWidget* m_pwFieldsWrap{nullptr};
+    QLineEdit* m_pwEdit{nullptr};
+    QLineEdit* m_pwConfirmEdit{nullptr};
+    QCheckBox* m_autologinCheck{nullptr};
+    QLabel* m_modeNoteLabel{nullptr};
     QLabel* m_errLabel{nullptr};
 
     void updateAvatar() {
@@ -301,9 +395,16 @@ private:
 
     void submit() {
         QString displayName = m_nameEdit->text().trimmed();
-        displayName.remove(QLatin1Char(':')).remove(QLatin1Char(',')).remove(QLatin1Char('='));
+        for (qsizetype i = displayName.size() - 1; i >= 0; --i) {
+            const ushort uc = displayName[i].unicode();
+            if (uc < 0x20 || uc == 0x7f || uc == ':' || uc == ',' || uc == '=') {
+                displayName.remove(i, 1);
+            }
+        }
         const QString username = m_userEdit->text().trimmed().toLower();
         const QString hostname = m_hostEdit->text().trimmed().toLower();
+        const bool usePassword = m_modePasswordRadio && m_modePasswordRadio->isChecked();
+        const bool autologin = usePassword ? (m_autologinCheck && m_autologinCheck->isChecked()) : true;
         if (displayName.isEmpty() || displayName.size() > 64) {
             m_errLabel->setText(QStringLiteral("Enter a display name (1–64 characters)."));
             return;
@@ -316,12 +417,38 @@ private:
             m_errLabel->setText(QStringLiteral("Enter a valid computer name (lowercase letters, digits, hyphens)."));
             return;
         }
+        QByteArray pwBytes;
+        QByteArray pwConfirmBytes;
+        if (usePassword) {
+            pwBytes = m_pwEdit->text().toUtf8();
+            pwConfirmBytes = m_pwConfirmEdit->text().toUtf8();
+            if (pwBytes.size() < 8 || pwBytes.size() > 256 ||
+                pwBytes.contains(':') || pwBytes.contains('\n') || pwBytes.contains('\0')) {
+                wipeByteArray(pwBytes);
+                wipeByteArray(pwConfirmBytes);
+                m_errLabel->setText(QStringLiteral("Password must be 8–256 bytes and cannot contain ':', newlines, or NUL."));
+                return;
+            }
+            if (pwBytes != pwConfirmBytes) {
+                wipeByteArray(pwBytes);
+                wipeByteArray(pwConfirmBytes);
+                m_errLabel->setText(QStringLiteral("Passwords do not match."));
+                return;
+            }
+            wipeByteArray(pwConfirmBytes);
+        }
+
         const QFileInfo jfi(m_outJson);
-        QDir().mkpath(jfi.absolutePath());
+        if (!ensurePrivateDir(jfi.absolutePath())) {
+            wipeByteArray(pwBytes);
+            m_errLabel->setText(QStringLiteral("Failed to secure private handoff directory."));
+            return;
+        }
         bool savedAvatar = false;
         if (!m_avatarImg.isNull()) {
             QSaveFile avFile(m_outAvatar);
             if (!avFile.open(QIODevice::WriteOnly) || !m_avatarImg.save(&avFile, "PNG") || !avFile.commit()) {
+                wipeByteArray(pwBytes);
                 m_errLabel->setText(QStringLiteral("Failed to write profile picture handoff file."));
                 return;
             }
@@ -330,14 +457,40 @@ private:
         } else {
             QFile::remove(m_outAvatar);
         }
-        const QJsonObject payload = buildPayload(displayName, username, hostname, savedAvatar);
+
+        if (usePassword) {
+            QSaveFile pf(m_outPassword);
+            if (!pf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                wipeByteArray(pwBytes);
+                m_errLabel->setText(QStringLiteral("Failed to stage temporary password file."));
+                return;
+            }
+            pwBytes.append('\n');
+            const qint64 written = pf.write(pwBytes);
+            const bool okCommit = (written == pwBytes.size()) && pf.commit();
+            wipeByteArray(pwBytes);
+            m_pwEdit->clear();
+            m_pwConfirmEdit->clear();
+            if (!okCommit) {
+                QFile::remove(m_outPassword);
+                m_errLabel->setText(QStringLiteral("Failed to save temporary password handoff file."));
+                return;
+            }
+            (void)QFile::setPermissions(m_outPassword, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        } else {
+            QFile::remove(m_outPassword);
+        }
+
+        const QJsonObject payload = buildPayload(displayName, username, hostname, savedAvatar, usePassword, autologin);
         QSaveFile jf(m_outJson);
         if (!jf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            QFile::remove(m_outPassword);
             m_errLabel->setText(QStringLiteral("Failed to write installer account handoff file."));
             return;
         }
         jf.write(QJsonDocument(payload).toJson(QJsonDocument::Compact));
         if (!jf.commit()) {
+            QFile::remove(m_outPassword);
             m_errLabel->setText(QStringLiteral("Failed to save installer account handoff file."));
             return;
         }
@@ -352,21 +505,30 @@ int main(int argc, char** argv) {
     bool verify = false;
     QString outJson = QString::fromLatin1(kHandoffJson);
     QString outAvatar = QString::fromLatin1(kHandoffAvatar);
+    QString outPassword = QString::fromLatin1(kHandoffPassword);
     for (int i = 1; i < argc; ++i) {
         const std::string a(argv[i]);
         if (a == "--verify") verify = true;
         else if (a == "--out-json" && i + 1 < argc) outJson = QString::fromLocal8Bit(argv[++i]);
         else if (a == "--out-avatar" && i + 1 < argc) outAvatar = QString::fromLocal8Bit(argv[++i]);
+        else if (a == "--out-password" && i + 1 < argc) outPassword = QString::fromLocal8Bit(argv[++i]);
     }
     if (verify) {
-        const QJsonObject p = buildPayload(QStringLiteral("Test Owner"), QStringLiteral("owner"), QStringLiteral("giri-horizon"), false);
+        const QJsonObject pLess = buildPayload(QStringLiteral("Test Owner"), QStringLiteral("owner"), QStringLiteral("giri-horizon"), false, false, true);
+        const QJsonObject pPw = buildPayload(QStringLiteral("Test Owner"), QStringLiteral("owner"), QStringLiteral("giri-horizon"), false, true, false);
         const bool ok = isValidUsername(QStringLiteral("owner")) &&
                         !isValidUsername(QStringLiteral("root")) &&
                         !isValidUsername(QStringLiteral("giri")) &&
+                        !isValidUsername(QStringLiteral("live")) &&
                         isValidHostname(QStringLiteral("giri-horizon")) &&
-                        !p.contains(QStringLiteral("password")) &&
-                        !p.contains(QStringLiteral("confirm_password")) &&
-                        p.value(QStringLiteral("passwordless_local_autologin")).toBool();
+                        !pLess.contains(QStringLiteral("password")) &&
+                        !pLess.contains(QStringLiteral("confirm_password")) &&
+                        pLess.value(QStringLiteral("account_mode")).toString() == QStringLiteral("passwordless") &&
+                        pLess.value(QStringLiteral("passwordless_local_autologin")).toBool() &&
+                        !pPw.contains(QStringLiteral("password")) &&
+                        pPw.value(QStringLiteral("account_mode")).toString() == QStringLiteral("password") &&
+                        !pPw.value(QStringLiteral("autologin")).toBool() &&
+                        !pPw.value(QStringLiteral("passwordless_local_autologin")).toBool();
         if (!ok) {
             std::cerr << "GIRI_INSTALL_USER_VERIFY_FAIL\n";
             return 1;
@@ -376,7 +538,7 @@ int main(int argc, char** argv) {
     }
     QApplication app(argc, argv);
     (void)kHandoffDir;
-    InstallUserWindow win(outJson, outAvatar);
+    InstallUserWindow win(outJson, outAvatar, outPassword);
     win.show();
     return app.exec();
 }

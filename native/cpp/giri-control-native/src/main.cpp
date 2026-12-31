@@ -2053,12 +2053,19 @@ private:
                     return;
                 }
                 a.append('\n');
-                (void)proc.write(a);
+                const qint64 written = proc.write(a);
+                const bool flushed = (written == a.size()) && proc.waitForBytesWritten(5000);
                 proc.closeWriteChannel();
                 a.fill('\0');
                 b.fill('\0');
                 pw1->clear();
                 pw2->clear();
+                if (!flushed) {
+                    proc.kill();
+                    (void)proc.waitForFinished(500);
+                    err->setText(QStringLiteral("Failed to transmit password to pkexec helper."));
+                    return;
+                }
                 if (!proc.waitForFinished(30000) || proc.exitCode() != 0) {
                     const QString eMsg = QString::fromUtf8(proc.readAllStandardError()).trimmed();
                     err->setText(eMsg.isEmpty() ? QStringLiteral("Failed to set initial password.") : eMsg);

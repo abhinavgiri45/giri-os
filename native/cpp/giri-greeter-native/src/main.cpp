@@ -537,7 +537,9 @@ private:
         brandLay->setSpacing(8);
         auto* logoLbl = new QLabel(brandWrap);
         logoLbl->setFixedSize(22, 22);
-        const QString markPath = QStringLiteral("/usr/share/giri-space/icons/giri-mark.png");
+        const QString markPath = QFileInfo::exists(QStringLiteral("/usr/share/giri-space/shell/icons/giri-mark.png"))
+            ? QStringLiteral("/usr/share/giri-space/shell/icons/giri-mark.png")
+            : QStringLiteral("/usr/share/giri-space/icons/giri-mark.png");
         QPixmap logoPm(markPath);
         if (!logoPm.isNull()) {
             logoLbl->setPixmap(logoPm.scaled(22, 22, Qt::KeepAspectRatio, Qt::SmoothTransformation));

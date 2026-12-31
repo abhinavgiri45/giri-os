@@ -316,7 +316,7 @@ wait_for_cm_selection() {
         if ! kill -0 "$target_pid" 2>/dev/null; then
             return 1
         fi
-        if grep -qE 'Dual-kawase blur is not implemented|FATAL ERROR|Failed to initialize backend' "$PICOM_LOG" 2>/dev/null; then
+        if grep -qE 'Dual-kawase blur is not implemented|FATAL ERROR|Failed to initialize backend|Invalid blur|blur method .* is not supported' "$PICOM_LOG" 2>/dev/null; then
             return 1
         fi
         if compositor_selection_owned; then
@@ -426,8 +426,14 @@ start_session_compositor() {
             ;;
     esac
 
-    if [ -n "$fallback_conf" ] && try_start_picom "xrender-fallback" "$fallback_conf" ""; then
-        return 0
+    if [ -n "$fallback_conf" ]; then
+        xrender_blur_conf=$(resolve_picom_conf "picom-xrender-blur.conf" || true)
+        if [ -n "$xrender_blur_conf" ] && try_start_picom "xrender-blur" "$xrender_blur_conf" ""; then
+            return 0
+        fi
+        if try_start_picom "xrender-fallback" "$fallback_conf" ""; then
+            return 0
+        fi
     fi
 
     set_compositor_backend_prop "none"
@@ -488,7 +494,15 @@ fi
 # 2. Start Compositor dynamically based on detected graphics capabilities with automatic GLX -> XRender fallback
 start_session_compositor
 
-# 3. Start Notification Daemon (Dunst)
+# 3. Start Notification Daemon (Dunst) & optional IBus input-method daemon for Indic/Urdu typing
+if command -v ibus-daemon >/dev/null 2>&1; then
+    export GTK_IM_MODULE=ibus
+    export QT_IM_MODULE=ibus
+    export XMODIFIERS=@im=ibus
+    if ! pgrep -u "$(id -u)" -x ibus-daemon >/dev/null 2>&1; then
+        ibus-daemon -drx >> "$SESSION_LOG" 2>&1 || true
+    fi
+fi
 if command -v dunst >/dev/null 2>&1; then
     if ! pgrep -u "$(id -u)" -x dunst >/dev/null 2>&1; then
         dunst >> "$SESSION_LOG" 2>&1 &
