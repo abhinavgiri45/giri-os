@@ -790,6 +790,11 @@ public:
         update();
     }
 
+    void setForceClipMask(bool enable) {
+        m_forceClipMask = enable;
+        updateRoundedMask();
+    }
+
     void setEscapeCallback(std::function<void()> cb) {
         m_onEscape = std::move(cb);
     }
@@ -879,7 +884,7 @@ protected:
 
 private:
     void updateRoundedMask() {
-        if (m_useArgb) {
+        if (m_useArgb && !m_forceClipMask) {
             clearMask();
             return;
         }
@@ -892,6 +897,7 @@ private:
     int m_radius{18};
     int m_fullAlpha{218};
     bool m_useArgb{false};
+    bool m_forceClipMask{false};
     bool m_light{false};
     QColor m_borderColor;
     std::function<void()> m_onEscape;
@@ -2228,11 +2234,11 @@ public:
                     const int origDockW = m_dock.width();
                     const int origDockH = m_dock.height();
                     if (!m_cfg.desktop().dockAutoHide && origDockW > 2) {
-                        m_dock.resize(origDockW - 1, origDockH);
+                        m_dock.setFixedSize(origDockW - 1, origDockH);
                         m_dock.repaint();
                         QTimer::singleShot(30, this, [this, origDockW, origDockH]() {
                             if (m_shuttingDown.load()) return;
-                            m_dock.resize(origDockW, origDockH);
+                            m_dock.setFixedSize(origDockW, origDockH);
                             m_dock.update();
                             m_dock.repaint();
                             applyPanelStruts();
@@ -3972,6 +3978,7 @@ QPixmap resolveDockIconPixmap(const giri::shell::DockSlotSnapshot& slot, int siz
         const int lx = g.x() + (g.width() - lw) / 2;
         const int ly = g.y() + g.height() - lh - 88;
         m_launcherBaseSize = QSize(lw, lh);
+        m_launcher.setForceClipMask(true);
         m_launcherSyncTimer.setSingleShot(true);
         connect(&m_launcherSyncTimer, &QTimer::timeout, this, [this]() {
             if (m_overlays.state() != giri::shell::OverlayState::Launcher || !m_launcher.isVisible()) {
