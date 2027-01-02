@@ -1,60 +1,44 @@
 # Giri OS `0.1.0-beta.1` — Final Engineering Completion, Validation & Private Beta Report
 
-**Date (UTC):** 2026-12-31  
+**Date (UTC):** 2027-01-02  
 **Release Target:** Giri OS `0.1.0-beta.1` (Debian 12 Bookworm AMD64 · `debian/changelog`: `0.1.0~beta.1-1`)  
 **Official Desktop Identity:** **Giri Horizon** *(Tagline: “A new way to experience computing.”)*  
-**Repository:** `abhinavgiri45/giri-os` (`PUBLIC`, canonical branch `main`)  
-**Website Repository:** `abhinavgiri45/giri-os-website` (`main`: `e30381ff15f6ff749dca726a18fc81868b3feea1`)  
+**Primary Repository:** `abhinavgiri45/giri-os` (`PUBLIC`, canonical branch `main`)  
+**Website Repository:** `abhinavgiri45/giri-os-website` (`PUBLIC`, `main`: `ad7c84ff339cbcf716e1727b980b81f8bf6578da`)  
 **Private Fallback Repository:** `abhinavgiri45/giri-os-private-releases` (`private: true`, `0` releases)  
 **Distribution Architecture:** Backblaze B2 primary (`giri-os-releases`, `us-west-004`) + separate private GitHub Releases fallback  
-**Scope Boundaries:** Milestones frozen at **M1.1–M1.11** · `feature/giri-orbit-design` (`f82b4bf`) excluded · No Cloudflare R2 · No public release · Zero production signing keys generated · `C:` strictly untouched
+**Scope Boundaries:** Milestones frozen at **M1.1–M1.11** · `feature/giri-orbit-design` (`f82b4bf`) excluded · No Cloudflare R2 · No Giri Store/FlatHub additions · No public release · Zero production signing keys generated · `C:` strictly untouched
 
 ---
 
 ## 1. Executive Summary
 
-This report records the completed engineering implementation, automated validation, real BIOS and UEFI virtual-machine installations, passwordless-installer security verification, real Debian `12.15 → 13.8` (`trixie`) in-place upgrade, real Debian `13.8 → 12.15` rollback root-cause discovery and repair, and final release-integrity readiness for **Giri OS `0.1.0-beta.1` (Giri Horizon)**.
-
-Key engineering milestones completed on canonical `main`:
-
-- **Passwordless installation & first-run security (`f1c79b1`, `b4377cc`, `a2d681f`, `d3cace4`):** Replaced Calamares’ stock password-creating `users` page with native `giri-install-user-native` (zero password fields), strict allowlist JSON validation in `giri-installer-create-user`, locked `root` (`!*`) and initial user (`!`/`!*`), LightDM autologin strictly for the first user (never `root`/`giri`/`user`), zero `NOPASSWD: ALL`, hardened SSH (`99-giri-hardening.conf`), lock-screen refusal guard (`giri-lock` exit `78` when password unset), and strictly one-time privileged `giri-set-initial-password` via Polkit (`com.girios.accounts.set-initial-password`) + masked Settings modal dialog.
-- **Branding & version alignment:** Canonical `0.1.0-beta.1` / `Giri Horizon` identity applied across bootloader configs, live hooks, Calamares branding, `/etc/os-release`, `/etc/issue`, `/etc/lsb-release`, session scripts, native apps, and CI verification hooks.
-- **Real BIOS & UEFI installations:** Clean unpatched Calamares BIOS install (`a2d681f`) and clean unpatched Calamares UEFI install (`d3cace4`) both completed end to end, detached ISO, cold-booted strictly from `/dev/sda`, ran Giri Hello + First Boot Setup once, and did **not** re-show Welcome on subsequent reboot.
-- **Real Debian `12.15 → 13.8` (`trixie`) upgrade (`d3cace4`, UEFI):** Completed end to end with `RC=0`, `MIGRATION_REBOOT_REQUIRED`, `x86_64-efi` `grub-install` (both `--bootloader-id=giri` and `--removable`), kernel `6.12.123+deb13-amd64`, `/etc/debian_version = 13.8`, `state=SUCCESS`, `dpkg --audit` empty, `0` failed systemd units, `755` permissions on system paths (`umask 022` fix verified), `efibootmgr` healthy, and user sentinel preserved.
-- **Real Debian `13.8 → 12.15` rollback discovery & repair (`d3cace4` → `008eede`):**
-  - On `a2d681f` (BIOS), rollback hit BIOS+GPT `grub-install` blocklist error + `tar` dir→symlink conflicts (`p7zip-full`, `grub-efi-amd64-bin`), fixed in `d3cace4`.
-  - On `d3cace4` (UEFI), triggering automatic `13.8 → 12.15` rollback proved the `d3cace4` dir→symlink pre-pass worked (`p7zip-full` and `grub-efi-amd64-bin` restored as symlinks, `/etc/debian_version = 12.15`, user data/accounts intact), **and uncovered a critical leftover-library bug**: `tar -xf` does not delete newer Trixie `.so.X.Y.Z` files, so `ldconfig` re-linked `libacl.so.1`, `libcap.so.2`, `libgcrypt.so.20`, and `libudev.so.1` to `GLIBC_2.38` libs, breaking `grub-install`, `systemctl`, and `mv`.
-  - **`008eede`** permanently adds a **fail-closed Python leftover-file prune pass** (`usr/lib`, `usr/lib64`, `usr/lib32`, `usr/libexec`, `usr/bin`, `usr/sbin`, excluding `usr/local`) strictly **before** `ldconfig`, plus a dotfile-safe path normalizer and unit test `test_migrate_rollback_symlink_and_leftover_lib_prune`. Tested live on the broken `/mnt` disk: pruned **`12,185` leftover files and `1,602` dirs**, `LDCONFIG_RC=0`, every soname restored to Bookworm `12.15`, `update-initramfs`/`grub-install`/`update-grub` clean, and the recovered disk booted cleanly to the Bookworm `12.15` Giri Horizon desktop (`1` residual failed unit: `apparmor.service` due to unpruned leftover Trixie AppArmor profiles in `/etc/apparmor.d/`).
-- **Triple-green CI on `008eede`:** `native-build-test.yml` (`52966281272`), `codeql.yml` (`52966281186`), and `build-iso.yml` (`52966336880`) all passed on the first try.
-
----
+Giri OS **`0.1.0-beta.1` (Giri Horizon)** has completed its full engineering remediation cycle on canonical `main` through **`8212da2c76385897f2421d33561c2c15ca490152`**, passed **triple-green GitHub Actions CI + CodeQL** (`53292119767`, `53292119800`, `53292119307`), passed **QEMU BIOS & UEFI boot validation** (`STATUS: PASS`), produced a verified **`1,836,482,560`-byte** installation ISO (`SHA-256: 31e0b6a52952c5fed1711f952b27b5b28c965a6b630ed4f41bf7b31cab7af676`), and underwent real end-to-end **VirtualBox BIOS and UEFI installations in both password-protected (Option A) and passwordless (Option B) modes**, **real Debian `12.15 → 13.8` (`trixie`) in-place upgrade**, and **real automated `13.8 → 12.15` rollback** with zero manual recovery assist.
 
 ## 2. Final Verdict
 
 ### **`CONDITIONAL PASS — OWNER ACTION REQUIRED`**
 
-Engineering implementation, automated CI/CodeQL, ISO generation, real BIOS/UEFI passwordless installs, real Debian `12.15 → 13.8` UEFI migration, and root-cause repair of the Debian `13.8 → 12.15` rollback library bug are completed and evidence-backed. **Giri OS `0.1.0-beta.1` is NOT yet cleared for distribution** because:
+All authorized engineering work, CI/CodeQL verification, ISO generation, dual-mode BIOS/UEFI installs, Start Menu redesign, 22-language onboarding, OSV CVE scanning, live website copy alignment, and real `12.15 → 13.8` migration passed cleanly. **Giri OS `0.1.0-beta.1` is NOT yet cleared for distribution** because:
 
-1. No production offline Ed25519 signing key / `.asc` signature bundle exists (`HOLD — PRODUCTION SIGNING KEY REQUIRED`).
-2. Live Backblaze B2 upload and private GitHub Releases fallback publishing have not been approved/executed.
-3. A fresh-ISO automated end-to-end `008eede` rollback run (without manual recovery assist) and pruning leftover `/etc/apparmor.d/` profiles during rollback remain open follow-ups.
-4. Physical target hardware (`Intel Core i5-2400 / 8 GB DDR3 / Intel HD Graphics 2000 8086:0102`) is **`NOT TESTED`**.
-5. Optional: `giri-os-website` `/downloads` static HTML still displays older `"0.1"` / `"Giri Space"` copy (zero download links).
+1. **Offline Ed25519 signing key & `.asc` signature bundle** have not been created (`HOLD — PRODUCTION SIGNING KEY REQUIRED`).
+2. **Live Backblaze B2 upload & private GitHub fallback release publishing** await the signed bundle and owner approval of environment `private-release-publish` (`HOLD`).
+3. **Physical bare-metal validation** (`Intel Core i5-2400 / 8 GB DDR3 / Intel HD Graphics 2000 8086:0102`) is **`NOT TESTED`**.
+4. **Automated `13.8 → 12.15` rollback live health-check timing quirk (`PARTIAL`):** The restored Bookworm `12.15` disk booted unattended with `FAILED_UNITS=0`, `APPARMOR=active (status=0/SUCCESS)`, `DPKG_AUDIT_LEN=0`, intact sentinel, accounts, symlinks, and `libacl`/`libcap` sonames after automatically pruning `12,295` files and `1,602` dirs. However, `do_rollback()` returned `RC=74` / `state=RECOVERY_REQUIRED` because it invoked `systemctl restart apparmor.service` *synchronously under the pre-reboot Trixie PID 1*, which exited `status=127/n/a`. Fix is straightforward post-beta work: defer `systemctl restart apparmor.service` and `run_health_check` until the first post-rollback boot under Bookworm `6.1`.
 
----
-
-## 3. Starting Git Branch and Commit
+## 3. Starting Git Branch and Baseline Commit
 
 - **Branch:** `main` (canonical)
-- **Starting Code Baseline:** `3522df9` (`docs(release): update 0.1.0-beta.1 record with 1793098 fixes, ISO, OSV, and VM audit`; preceding code `HEAD` `17930985a52cb3c7ab4b4a13de6cc622b9e86b02`)
+- **Starting Baseline:** `3522df9` (`docs(release): update 0.1.0-beta.1 record with 1793098 fixes, ISO, OSV, and VM audit`; preceding code `HEAD` `17930985a52cb3c7ab4b4a13de6cc622b9e86b02`)
 
-## 4. Ending Git Branch and Commit
+## 4. Ending Git Branch and Code Commit
 
 - **Branch:** `main` (`origin/main`)
-- **Final Code Commit:** **`008eedef48da0257833ec372fe4b6e5111fe85d0`** (`fix(rollback): prune leftover newer-release libs before ldconfig on Debian 13->12 rollback`)
-- *(This report documentation commit follows `008eede` on `main`.)*
+- **Final Code Commit:** **`8212da2c76385897f2421d33561c2c15ca490152`** (`fix(installer,grub): clamp Calamares 3.2.61 GPT off-by-30 lastlba overshoot on live Erase Disk and raise GRUB logo`)
+- **Total Diff (`3522df9..8212da2`):** **`69` files changed, `+3,232 / -335`**
+- *(This final engineering report update commit follows `8212da2` on `main`.)*
 
-Commit chain from `3522df9` → `008eede`:
+Full commit chain (`3522df9..8212da2`):
 
 | Commit | Summary |
 | :--- | :--- |
@@ -63,343 +47,396 @@ Commit chain from `3522df9` → `008eede`:
 | `a2d681f` | `fix(ci): align 98-verify-giri-session hook marker with Giri Horizon identity` |
 | `d3cace4` | `fix(migration,welcome): fix BIOS+GPT grub --force, rollback dir->symlink pre-pass, umask 022 isolation, and duplicate first-boot wizard` |
 | `008eede` | `fix(rollback): prune leftover newer-release libs before ldconfig on Debian 13->12 rollback` |
+| `fae9d60` | `docs(release): add Giri OS 0.1.0-beta.1 final engineering and validation report` |
+| `f212fdf` | `feat(beta1): dual-mode installer, Start Menu redesign, AppArmor rollback fix, and 22-language onboarding` |
+| `b8ede16` | `fix(build): add QToolButton/QProgressBar includes, use iconFile, and avoid dangling ref` |
+| `a88fe0b` | `test(giriglass): wait for ConfigureNotify restore in glassClient GLX post-map sync test` |
+| `54cf508` | `fix(shell): nudge fixed-size Dock for GLX pixmap bind and clip Launcher rounded blur mask` |
+| `8687bfd` | `ci(xvfb): accept xrender-blur in giri-session GLX->XRender recovery check` |
+| `b077e19` | `fix(installer,shell): pass XAUTHORITY to Calamares, style dark radio/checkbox indicators, nudge Dock on XRender` |
+| `79be689` | `fix(installer,firstboot,openbox): auto partition table for BIOS, wipe cancelled handoff, theme Wi-Fi list, skip Dock/Topbar in Alt+Tab` |
+| **`8212da2`** | `fix(installer,grub): clamp Calamares 3.2.61 GPT off-by-30 lastlba overshoot on live Erase Disk and raise GRUB logo` |
 
----
+## 5. Major Changes Since `008eede` (`39` files, `+1,981 / -267`)
 
-## 5. Complete Source-File Change List (`3522df9..008eede`)
+- **Dual-mode installer & security:** `giri-install-user-native`, `giri-install-launch`, `giri-installer-create-user`, `giri-set-initial-password`, `giri-account-helper`, `installer/calamares/modules/shellprocess-giri-user-setup.conf`, `partition.conf`, `shellprocess-giri-cleanup.conf`, `settings.conf`.
+- **Calamares `3.2.61` GPT fix (`8212da2`):** Added `system/bin/giri-calamares-run` (`100755`) and `system/bin/giri-calamares-sfdisk-clamp` (`100755`), integrated into `debian/rules`, `scripts/build-iso.sh`, `.github/workflows/build-iso.yml`, and `tests/test_giri_suite.py`.
+- **Start Menu, Dock & XRender/GLX shell:** `native/cpp/giri-space-native/src/main.cpp`, `native/cpp/giri-glass/src/GlassTokens.cpp`, `native/tests/test_giriglass.cpp`, `system/skel/.config/picom/picom-xrender-blur.conf`, `system/skel/.config/picom/picom{,-modern,-fallback}.conf`, `system/skel/.config/openbox/rc.xml`, `system/skel/.themes/Giri-Elegance{,-Light}/openbox-3/themerc`.
+- **Onboarding, 22 languages & branding:** `native/cpp/giri-firstboot-native/src/main.cpp`, `native/cpp/giri-hello-native/src/main.cpp`, `native/cpp/giri-shell-core/src/GiriLocale.cpp`, `native/cpp/giri-greeter-native/src/main.cpp`, `native/cpp/giri-control-native/src/main.cpp`, `boot/grub/theme.txt`.
+- **Rollback AppArmor pruning:** `system/bin/giri-migrate-helper` (added `etc/apparmor.d` to `prune_roots`, preserving `etc/apparmor.d/local`).
+- **Live hooks, CI & tests:** `build/live-build/config/hooks/live/01-setup-giri-branding.hook.chroot`, `98-verify-giri-session.hook.chroot`, `desktop/giri-space/session/giri-session`, `desktop/giri-space/shortcuts/install-giri.desktop`, `.github/workflows/native-build-test.yml`, `scripts/test-iso-boot.py`, `tests/test_giri_suite.py`.
 
-`52` files changed (`+1,337 / -154` across `3522df9..008eede`; `3522df9..d3cace4` was `52` files `+1,170/-153`, `d3cace4..008eede` updated `2` already-touched files `+167/-1`):
+## 6. Official Product Identity & Branding
 
-- **Modified (`46`):**
-  - `.github/workflows/build-iso.yml`, `.github/workflows/native-build-test.yml`
-  - `CMakeLists.txt`, `debian/changelog`, `debian/rules`
-  - `boot/grub/grub.cfg`, `boot/isolinux/isolinux.cfg`
-  - `build/live-build/auto/config`, `build/live-build/config/hooks/live/01-setup-giri-branding.hook.chroot`, `build/live-build/config/hooks/live/98-verify-giri-session.hook.chroot`
-  - `desktop/giri-space/session/giri-lock`, `desktop/giri-space/session/giri-session`, `desktop/giri-space/session/giri-space-classic.desktop`, `desktop/giri-space/session/giri-space-modern.desktop`, `desktop/giri-space/session/giri_recovery.py`, `desktop/giri-space/shell/giri_space.py`, `desktop/giri-space/shortcuts/install-giri.desktop`
-  - `installer/calamares/branding/giri/branding.desc`, `installer/calamares/modules/branding.desc`, `installer/calamares/modules/grubcfg.conf`, `installer/calamares/modules/shellprocess-giri-cleanup.conf`, `installer/calamares/settings.conf`
-  - `native/cpp/giri-account-switcher/src/main.cpp`, `native/cpp/giri-control-native/src/main.cpp`, `native/cpp/giri-firstboot-native/src/main.cpp`, `native/cpp/giri-glass/src/GiriBranding.cpp`, `native/cpp/giri-greeter-native/src/LightDmBridge.cpp`, `native/cpp/giri-hello-native/src/main.cpp`, `native/cpp/giri-recovery-native/src/main.cpp`, `native/cpp/giri-shell-core/include/girishell/UpdateClient.hpp`, `native/cpp/giri-shell-core/src/GiriLocale.cpp`, `native/cpp/giri-space-native/src/main.cpp`, `native/cpp/giri-welcome-native/src/main.cpp`
-  - `native/tests/test_giri_dual_storage.cpp`, `scripts/build-iso.sh`, `scripts/verify-deb-lifecycle.sh`
-  - `system/bin/giri-migrate-helper`, `system/bin/giri-pkg-helper`, `system/bin/giri-update-helper`
-  - `system/etc/issue`, `system/etc/lsb-release`, `system/etc/os-release`, `system/polkit/com.girios.accounts.policy`, `system/skel/.config/openbox/menu.xml`
-  - `tests/test_giri_suite.py`, `tests/test_graphics_and_boot_stabilization.py`
-- **Added (`6`):**
-  - `installer/calamares/modules/shellprocess-giri-user-setup.conf`
-  - `native/cpp/giri-install-user-native/CMakeLists.txt`
-  - `native/cpp/giri-install-user-native/src/main.cpp`
-  - `system/bin/giri-install-launch`
-  - `system/bin/giri-installer-create-user`
-  - `system/bin/giri-set-initial-password`
+- Product: **Giri OS `0.1.0-beta.1`** (`debian/changelog`: `0.1.0~beta.1-1`, ISO: `giri-os-0.1.0-beta.1-amd64.iso`).
+- Desktop identity: **`Giri Horizon`** across `/etc/os-release`, Greeter, Hello, First Boot, Installer, Dock/Topbar, GRUB, and Plymouth.
+- Official tagline: *“A new way to experience computing.”*
+- Zero legacy mode labels (`Core`, `Dev`, `Game`, `Media`, `Modern`, `STANDARD`), zero bottom-right watermark, zero Debian watermark on GRUB/Greeter/Desktop, and zero `Install Giri OS` shortcut post-install.
 
----
+## 7. Dual-Mode Native Installer Architecture
 
-## 6. Feature Implementation Details
+- `giri-install-launch` runs `giri-install-user-native` before Calamares with explicit `DISPLAY`/`XAUTHORITY` preservation (fixing `b077e19` sudo `env_reset` drop) and a `trap cleanup_handoff EXIT` zero-wipe handler (fixing `79be689` cancelled-install handoff persistence).
+- **Option A (`Create a password`):** Default recommended mode, autologin **OFF** by default, zero password values in `user.json`/argv/logs; password handed via `0600` `/run/giri-install/password.tmp` piped to `chpasswd` and wiped immediately.
+- **Option B (`Continue without a password`):** Locked `!` user account, local LightDM autologin strictly for the newly created first user (never `root`, `giri`, or `user`), one-time `giri-set-initial-password` marker created.
+- Dark-mode radio button and checkbox CSS indicators fixed in `b077e19` so both options are clearly visible.
 
-- **Passwordless installer flow:** `giri-install-launch` launches native `giri-install-user-native` before Calamares, writing a validated handoff JSON (no password keys allowed), then Calamares runs `shellprocess@giri-user-setup` invoking `giri-installer-create-user` against the target root.
-- **One-time initial password setup:** `system/bin/giri-set-initial-password` (root via Polkit `com.girios.accounts.set-initial-password`: `allow_any=no`, `allow_inactive=no`, `allow_active=yes`) accepts zero CLI arguments, enforces `PKEXEC_UID >= 1000`, requires `sudo` group membership, requires `/etc/shadow` locked (`!` or `*`), reads the new password strictly from stdin (`8..256` chars, rejects `:`), pipes to `/usr/sbin/chpasswd`, removes `/var/lib/giri/initial-password-unset-<user>`, and refuses replay (`RC=10`).
-- **Lock guard:** `desktop/giri-space/session/giri-lock` checks lock-state marker / shadow lock and refuses trapping a passwordless user behind PAM (`RC=78` + `Giri OS Security` toast notification).
-- **Single First Boot Wizard:** `giri-session` exports `GIRI_SESSION_FIRSTBOOT=1` so `giri-hello-native` does not spawn a second overlapping `giri-firstboot-native`.
-- **Settings UI:** `giri-control-native` exposes `Set Initial Password...` (masked modal passing stdin and wiping `QByteArray` buffers), `setMinimumHeight(52)` on the `Users & Accounts` note label, and honest `Security` status checking both `giri-live` and `live` sudoers files.
-- **Migration & rollback hardening (`d3cace4` + `008eede`):**
-  - Wrapped `apt-get`, `tar -xf`, `ldconfig`, `update-initramfs`, `grub-install`, and `update-grub` in `(umask 022; ...)`; `chmod 0755` on `/etc/ssh/sshd_config.d`.
-  - Added BIOS+GPT `grub-install --force --recheck` fallback.
-  - Added dotfile-safe dir→symlink conflict pre-pass before `tar -xf`.
-  - Added **fail-closed** post-restore leftover-file prune pass (`usr/lib`, `usr/lib64`, `usr/lib32`, `usr/libexec`, `usr/bin`, `usr/sbin`, preserving `usr/local`, `/home`, `/root`, and account DBs) strictly before `ldconfig`.
+## 8. Calamares `3.2.61` GPT Off-by-30 Root Cause & Fix (`8212da2`)
 
----
+- Reproducing `UEFI-PW` on `79be689` hit `sfdisk` failure: `/dev/sda2: The last usable GPT sector is 50331614, but 50331644 is requested`.
+- Disassembly proved Debian 12 `calamares 3.2.61-1+b1` (`0x623a4`) passes `dev->totalSectors() - 1` instead of GPT `lastUsable` (`totalSectors - 34`), even though `libkpmcore.so.22.12.3` `defaultLastUsable` (`0x96680`) computes the right bound.
+- **Permanent fix (`8212da2`):**
+  - `system/bin/giri-calamares-sfdisk-clamp` (`100755`): Clamps GPT `lastlba` overshoots of `<= 64` sectors strictly on `/dev/(sd|vd|nvme|mmcblk|xvd|loop)` block devices (`S_ISBLK`); passes everything else straight through via `os.execv`.
+  - `system/bin/giri-calamares-run` (`100755`): Root-only launcher using exec-enabled `0700 root:root` `/var/lib/giri-calamares-wrap` (not `noexec` `/run`), copies real `sfdisk` → `sfdisk.real`, bind-mounts the clamp over `/usr/sbin/sfdisk` strictly while Calamares runs, clears stale `kpmcore_externalcommand`, and unmounts + deletes `/var/lib/giri-calamares-wrap` on `EXIT`/`INT`/`TERM`.
+- **Verified live on BOTH `24 GiB` (`UEFI-PW`) and `30 GiB` (`UEFI-NOPW`):** Exact GPT end sectors (`50331614` on `24 GiB`, `62910539` on `30 GiB`), `CAL_EXITED`, `/usr/sbin/sfdisk` unmounted, `WRAP_GONE` on live system, and `NO_WRAP_ON_TARGET` on installed disks.
 
-## 7. Passwordless Installer Implementation Details
+## 9. BIOS Automatic Partition Table Fix (`79be689`)
 
-- Zero password creation or confirmation fields in `giri-install-user-native` (`assertNotIn("QLineEdit::Password", ui_txt)`).
-- Strict explicit allowlist JSON validator in `giri-installer-create-user`: accepts only `schema_version`, `display_name`, `username`, `hostname`, `passwordless_local_autologin` (must be boolean `true`), and `has_avatar`; rejects any unknown or password key (fixed the `f1c79b1` `"pass" in k.lower()` bug caught live!).
-- Zero default, temporary, or hardcoded passwords anywhere. Both `root` and the created user are locked (`passwd -l` → `!*` / `!`).
-- Local LightDM autologin written strictly for the newly created user in `/etc/lightdm/lightdm.conf.d/01-giri-defaults.conf`; cleanup rejects `autologin-user=(giri|user|root)`.
-- Zero `NOPASSWD: ALL` in `/etc/sudoers.d/`; both `giri-live` and `live` removed and validated with `visudo -c`.
-- SSH hardened via `/etc/ssh/sshd_config.d/99-giri-hardening.conf` (`PermitRootLogin no`, `PasswordAuthentication no`, `PermitEmptyPasswords no`, `KbdInteractiveAuthentication no`).
+- Removed hardcoded `defaultPartitionTableType: "gpt"` from `installer/calamares/modules/partition.conf` so BIOS installs cleanly auto-select `msdos` MBR and UEFI installs auto-select `gpt`.
+- Verified live with full unpatched `BIOS-PW` and `BIOS-NOPW` installations on `79be689` (`All done.` + cold-boot from `/dev/sda`).
 
----
+## 10. Account Security & Privilege-Hardening Verification
 
-## 8. Account and Automatic-Login Test Results
+| Control | `79be689` BIOS-PW | `79be689` BIOS-NOPW | `8212da2` UEFI-PW | `8212da2` UEFI-NOPW |
+| :--- | :---: | :---: | :---: | :---: |
+| `root` shadow status | `L` (locked) | `L` (locked) | `L` (locked) | `L` (locked) |
+| First user shadow status | `P $y` (yescrypt) | `L !` → `P $y` after set | `P $y` (yescrypt) | `L !` → `P $y` after set |
+| LightDM autologin | `NONE` | `betabiosnp` | `NONE` | `betauefinp` |
+| `/etc/sudoers.d/` | `README` only | `README` only | `README` only | `README` only |
+| `NOPASSWD` hits | `0` | `0` | `0` | `0` |
+| `visudo -c` | `parsed OK` | `parsed OK` | `parsed OK` | `parsed OK` |
+| Live users `giri`/`user` left | None | None | None | None |
+| SSH `99-giri-hardening.conf` | All 4 `no` | All 4 `no` | All 4 `no` | All 4 `no` |
+| `/run/giri-install` post-install | `EMPTY` | `EMPTY` | `EMPTY` | `EMPTY` |
+| `install-giri.desktop` left | `NONE` | `NONE` | `NONE` | `NONE` |
+| `giri-lock` while passwordless | N/A | `RC=78` | N/A | `RC=78` |
+| `sudo -n true` while passwordless | N/A | `RC=1` | N/A | `RC=1` |
+| `giri-set-initial-password` guards | N/A | `arg=2`, `uid=3`, `short=6`, `colon=6` | N/A | `arg=2`, `uid=3`, `short=6`, `colon=6` |
+| One-time set + replay refusal | N/A | `set=0`, `replay=10` | N/A | `set=0`, `replay=10` |
+| `apparmor.service` | `active` | `active` | `active` | `active` *(incl. post-rollback)* |
+| `FAILED_UNITS` / `dpkg --audit` | `0` / `0` | `0` / `0` | `0` / `0` | `0` / `0` *(incl. post-rollback)* |
 
-| Test Case | BIOS (`a2d681f`) | UEFI (`d3cace4`) | Result |
-| :--- | :---: | :---: | :---: |
-| First user UID/groups | `uid=1001(giribeta)` | `uid=1001(giriuefi)`, `sudo`, `autologin` | **PASS** |
-| `/etc/sudoers.d/` | Only `README` | Only `README` (`-r--r----- 1 root root`) | **PASS** |
-| `sudo -n true` (before password set) | `RC=1` | `RC=1` (`sudo: a password is required`) | **PASS** |
-| LightDM autologin target | `autologin-user=giribeta` | `autologin-user=giriuefi`, `timeout=0` | **PASS** |
-| Live users `giri` / `user` removed | `LIVE_RC=2` | `LIVE_RC=2` | **PASS** |
-| Home dir & SSH config.d modes | `/home/giribeta` `0700` | `/home/giriuefi` `0700`, `/etc/ssh/sshd_config.d` `0755` | **PASS** |
-| `giri-lock` while passwordless | `LOCK_RC=78` | `LOCK_RC=78` + notification toast | **PASS** |
-| `giri-set-initial-password` guards | arg `2`, short `6`, colon `6` | arg `2`, short `6`, colon `6` | **PASS** |
-| One-time set via stdin + replay refusal | set `0`, replay `10`, marker gone | `OK:initial-password-set:giriuefi` (`0`), replay `10`, marker gone | **PASS** |
-| Shadow state after initial set | `root !*`, `giribeta $y$` | `root !*`, `giriuefi $y$` | **PASS** |
-| SSH `99-giri-hardening.conf` | All 4 directives `no` | All 4 directives `no` | **PASS** |
+## 11. `8212da2` UEFI-PW Real VirtualBox Installation Evidence
 
----
+- Preserved dir: `F:\GiriOS-M1.5-VM\Evidence\beta-0.1.0-8212da2\uefi-pw\` (disposable VM destroyed after verification).
+- User: `betauefipw` (`Beta UEFI PW`, host `giri-uefi-pw`, `24 GiB` GPT, Option A password, autologin OFF).
+- `/dev/sda1`: `4096..618495` (`300M EFI System`), `/dev/sda2`: `618496..50331614` (`23.7G Linux filesystem`).
+- `05-calamares-finished.png`: `All done.` → `CAL_EXITED`, `WRAP_GONE`, `/usr/sbin/sfdisk` unmounted.
+- ISO detached, boot order `disk` only → `06b-plymouth.png` (`Loading Linux 6.1.0-61-amd64`) → `06d-now.png` (crisp Greeter with Giri OS logo, `Beta UEFI PW`, `@betauefipw`).
+- `EFIBOOTMGR`: `BootCurrent: 0003`, `BootOrder: 0003,0000,0002`, `Boot0003* giri ... \File(\EFI\giri\shimx64.efi)`.
+- `07-first-login-welcome.png` (Giri Hello once) → `08-desktop-first.png` (`first-boot-done = done`) → cold reboot → `09a-reboot-greeter.png` → sign in → `09b-reboot-desktop-no-welcome.png` (straight to desktop, Welcome skipped).
 
-## 9. Actual BIOS Installation Evidence (`a2d681f`)
+## 12. `8212da2` UEFI-NOPW Real VirtualBox Installation Evidence
 
-- Preserved directory: `F:\GiriOS-M1.5-VM\Evidence\beta-0.1.0-a2d681f\bios\` (disposable VM later deleted to free space on `F:`).
-- ISOLINUX serial log: `Giri OS 0.1.0-beta.1 (BIOS Live Boot)` / `Giri Horizon`.
-- Native `giri-install-user-native`: `Display Name` focused on open, real PNG avatar (`giri-os-logo.png`, `54,537` bytes) selected, zero password fields.
-- Dark Calamares `show.qml` slideshow completed to **`All done.`** (`10-bios-install-result.png`).
-- ISO detached; cold-booted strictly from `/dev/sda` → quiet hidden GRUB (zero Debian 12 watermark) → black Plymouth splash → passwordless autologin → Giri Hello (`13-installed-firstboot-ready.png`) → First Boot Setup completed → desktop without `Install Giri OS` → reboot verified Welcome does not return (`17-bios-after-reboot.png`).
-- Security screenshots: `19-bios-security-audit.png`, `20-bios-security-top.png`, `22b-settings-users-page.png`, `23b-settings-security-page.png`, `24-bios-ipw-and-root-audit.png` (`0` failed systemd units, `PRETTY_NAME="Giri OS 0.1.0-beta.1 • Giri Horizon (Debian Bookworm Based)"`).
+- Preserved dir: `F:\GiriOS-M1.5-VM\Evidence\beta-0.1.0-8212da2\uefi-nopw\` (disposable VM destroyed after rollback test).
+- User: `betauefinp` (`Beta UEFI NOPW`, host `giri-uefi-nopw`, `30 GiB` GPT, Option B passwordless, autologin ON).
+- `/dev/sda1`: `4096..618495` (`300M EFI System`), `/dev/sda2`: `618496..62910539` (`29.7G Linux filesystem`).
+- `05b-cal-all-done.png`: `All done.` (`ELAPSED=982.9s`) → `CAL_EXITED`, `WRAP_GONE`, `/run/giri-install` empty.
+- ISO detached → cold-boot autologin directly to Bengali **`Giri Hello`** (`06b-first-autologin-hello.png`: `নমস্কার` — `গিরি ওএসে স্বাগতম`).
+- `EFIBOOTMGR`: `BootCurrent: 0003`, `Boot0003* giri ... \File(\EFI\giri\shimx64.efi)`.
+- One-shot GRUB `systemd.debug_shell=1` audit (zero disk edits): `12.15`, `6.1.0-61-amd64`, `DPKG_AUDIT_LEN=0`, `FAILED_UNITS=0`, `APPARMOR=active`, `MARKER_PRESENT=YES`, `LOCK_RC=78`, `SUDO_RC=1`, `22,761 MiB` free.
 
----
+## 13. `79be689` BIOS-PW & BIOS-NOPW Installation Evidence
 
-## 10. Actual UEFI Installation Evidence (`d3cace4`)
+- Preserved dirs: `F:\GiriOS-M1.5-VM\Evidence\beta-0.1.0-79be689\bios-pw\` and `bios-nopw\`.
+- Both ran unpatched Calamares `msdos` MBR installs to `All done.` and cold-booted cleanly from `/dev/sda`.
+- **`BIOS-PW` (`betabiospw`):** Verified Greeter logo (`06c-greeter.png`), **fixed dark-mode Wi-Fi `QListWidget`** (`07b-wifi-dark-fixed.png`), **fixed `Alt+Tab` excluding Dock and Top Bar** (`08b-alttab-no-dock.png`), Welcome once, reboot back to Greeter (`09b-reboot-desktop-no-welcome.png`), `DPKG_AUDIT_LEN=0`, `FAILED_UNITS=0`, `APPARMOR=active`.
+- **`BIOS-NOPW` (`betabiosnp`):** Cold-boot autologin straight to Tamil `Giri Hello` (`06-first-autologin-hello.png`), `LOCK_RC=78`, `SUDO_RC=1`, `ARG_RC=2`, `BADUID_RC=3`, `SHORT_RC=6`, `COLON_RC=6`, `OK:initial-password-set:betabiosnp`, `REPLAY_RC=10`, `DPKG_AUDIT_LEN=0`, `FAILED_UNITS=0`, `APPARMOR=active`.
+- *(Note: `8212da2` changed only `giri-calamares-run`, `giri-calamares-sfdisk-clamp`, and `boot/grub/theme.txt` relative to `79be689`; `boot/grub/theme.txt` was visually verified on `8212da2` via `dbg-g-1.png`.)*
 
-- Preserved directory: `F:\GiriOS-M1.5-VM\Evidence\beta-0.1.0-d3cace4\uefi\`.
-- Partition layout: `EFI system 300.00 MiB FAT32 /boot/efi` + `Giri OS 24.70 GiB ext4`.
-- Native `giri-install-user-native`: `Abhinav UEFI` / `giriuefi` / `giri-uefi-beta`, zero password fields.
-- Dark Calamares `show.qml` slideshow completed to **`All done.`** (`09-uefi-install-result.png`).
-- ISO detached, boot order strictly `--boot1 disk`, cold-booted from `/dev/sda`:
-  - `11-uefi-hello.png`: Giri Hello screen (*minor harmless upstream IBus toast observed: “Keymap changes do not work in Plasma Wayland at present”*).
-  - `12-uefi-single-wizard.png`, `12b-uefi-wizard-check.png`: **EXACTLY ONE** `984 giri-firstboot-native` process (verifies `d3cace4` `GIRI_SESSION_FIRSTBOOT=1` fix!).
-  - `12d-uefi-second-boot.png`: Crisp `#000000` Plymouth splash with Giri logo and gradient progress bar.
-  - `12g-uefi-wizard-next.png`, `12h-uefi-wizard-step3.png`, `12i-uefi-wizard-summary.png`: Full wizard navigation to `Ready to Launch Giri Horizon`.
-  - `14b-uefi-security-audit.png`, `14c-uefi-audit-top.png`, `14f-uefi-shadow-ssh-preflight.png`: `efibootmgr` shows `BootCurrent: 0003`, `BootOrder: 0003,0000,0002`, `Boot0003* giri`, `/boot/efi/EFI/{boot,giri}`, `FAILED_COUNT=0`, `RECOVERY=enabled`, `0755` on `/etc/ssh/sshd_config.d`, `/usr/bin/giri-{migrate,update,pkg}-helper`.
-  - `14d-uefi-settings-users.png`: `Users & Accounts` `Note:` renders all 3 lines with zero clipping (`setMinimumHeight(52)` verified); `Set Initial Password...` button live. *(Minor visual note: fallback avatar with no picked PNG displays the Debian swirl icon instead of a Giri monogram.)*
-  - `14e-uefi-ipw-audit.png`: One-time initial password guards, set (`RC=0`), replay refusal (`RC=10`), marker removed (`MARKER_EXISTS_RC=1`).
+## 14. GRUB Theme & Plymouth Boot Splash Evidence (`8212da2`)
 
-*(Note: During initial host automation on `13-uefi-after-reboot.png`, a stray modifier caused a throwaway VM string to be typed in `kitty`; that screenshot was immediately deleted, overwritten by a clean reboot capture, and the ephemeral VM password file on `F:` was deleted after testing.)*
+- `boot/grub/theme.txt` logo moved from `top = 10%, 96×96` to `top = 4%, 80×80, left = 50%-40`.
+- Verified live on `8212da2`: `F:\GiriOS-M1.5-VM\Evidence\beta-0.1.0-8212da2\uefi-nopw\dbg-g-1.png` shows crisp centered blue `G` logo with generous breathing room above `Giri OS GNU/Linux` (zero overlap).
+- Verified Plymouth splash live on `8212da2`: `dbg-grub-now.png` (Bookworm `6.1`) and `08d-trixie-13-8-desktop.png` (Trixie `6.12`) both show crisp `#000000` background, centered blue `G` logo, and gradient progress bar.
 
----
+## 15. Start Menu Redesign, Dismissal & Multi-Resolution Matrix (`b077e19`)
 
-## 11. Normal Startup Evidence
+- Preserved in `F:\GiriOS-M1.5-VM\Evidence\beta-0.1.0-b077e19\bios-pw\`:
+  - Centered rounded frosted-glass card, icon-only Lock/Power footer, `Other` pill, zero `"No Blur"` label text.
+  - **All 8 outside-click/dismiss cases verified** (`1_trigger_reclick`, `2_wallpaper_click`, `3_escape_key`, `4_topbar_click`, `5_control_center`, `6_dock_files_icon`, `7_other_app_click`, `8_focus_change_alttab` — all `opened=True closed=True` via X11 `Map State: IsViewable`).
+  - **All 5 resolutions verified cleanly centered above Dock:** `800×600` (`620×458+90+54`), `1024×768` (`620×520+202+160`), `1280×800` (`620×520+330+192`), `1366×768` (`620×520+373+160`), `1920×1080` (`620×520+650+472`).
 
-- Both BIOS (`a2d681f`) and UEFI (`d3cace4`) VMs had the ISO detached (`--medium none`), boot order set strictly to disk, and booted directly from `/dev/sda` into Giri Horizon with quiet GRUB (`Booting 'Giri OS GNU/Linux'`, `Loading Linux 6.1.0-60-amd64`), `#000000` Plymouth splash (`12d-uefi-second-boot.png`), and clean desktop (`12j-uefi-desktop-first.png`, `13-uefi-after-reboot.png`).
-- Serial console log on UEFI recorded standard Debian GRUB EFI probes (`error: no such device: /.disk/info.` / `/.disk/mini-info.`) before continuing boot normally.
+## 16. Desktop, Topbar, Dock & Power Transition Verification
 
----
+- **3-zone Topbar:** Extreme-left Giri logo (session menu), mathematically centered live clock, right-side Network/Volume/Control Center/Alerts Bell. Zero mode labels, zero watermark.
+- **Dock:** Rounded translucent capsule, non-maximizable on `Alt+F10` (`500×62+390+724` before & after, verified `b077e19`), excluded along with Top Bar from `Alt+Tab` (`79be689`, `08b-alttab-no-dock.png`).
+- **Branded Restart transition (`b077e19`):** `dbg-restart-yes-05s.png` (*"Restarting Giri OS..."*) → `dbg-restart-yes-2s.png` (black Plymouth splash).
+- **Window struts:** Maximized applications respect Topbar and Dock struts with zero overlap; Openbox `2px` bottom handle present.
+- **Mouse scrolling:** Verified live in Control Center; `/etc/X11/xorg.conf.d/40-libinput.conf` staged. *(Physical external USB mouse remains `NOT TESTED`.)*
 
-## 12. First-run Welcome Evidence
+## 17. First-Run Welcome, 22 Indian Languages & Font Coverage
 
-- Runs **exactly once** post-install (`984 giri-firstboot-native` verified in `12b-uefi-wizard-check.png`).
-- `Giri Hello` → `Giri OS — Setup` (`Welcome`, `Language`, `Region`, ..., `Ready to Launch Giri Horizon`, skipping `UserSetup` because account was already provisioned by installer, telemetry disabled by default).
-- Subsequent cold reboot (`13-uefi-after-reboot.png` on UEFI; `17-bios-after-reboot.png` on BIOS) went **straight** to the Giri Horizon desktop without Welcome/Hello/Setup and without `Install Giri OS`.
-- *Minor visual note:* `12e-uefi-second-hello.png` caught the animated greeting mid-fade (showing partial glyph stroke alongside crisp `Giri OS 0.1.0-beta.1 — Giri Horizon`).
+- Post-install only, runs once (`first-boot-done = done` verified on `BIOS-PW`, `BIOS-NOPW`, `UEFI-PW`, `UEFI-NOPW`; reboot skips Welcome).
+- Dropdown verified live (`b077e19` `dbg-w1-dropdown.png`) with `en-US` + **all 22 Eighth Schedule Indian languages** (including `ne-NP`, Kashmiri, Manipuri Meetei Mayek, Santali Ol Chiki, Sindhi, Urdu).
+- Dark-mode Wi-Fi `QListWidget` CSS fix verified live (`79be689` `07b-wifi-dark-fixed.png`).
+- Font audit identical across all 4 VMs: `Meetei Mayek=9`, `Ol Chiki=4`, `Nastaliq=2`, `Devanagari=75`, `Tamil=112`, `Bengali=51`, `Arabic=53`.
+- Animated multilingual greetings observed live on `8212da2`: English (`Hello`), Bengali (`নমস্কার`), Telugu (`నమస్కారం`).
 
----
+## 18. Real Debian `12.15 → 13.8` (`trixie`) Migration Evidence (`8212da2`)
 
-## 13. Account and Profile-Picture Evidence
+- Executed `/usr/bin/giri-migrate-helper snapshot-and-migrate trixie` on `GiriOS-Beta1-8212DA2-UEFI-NOPW` (`serial-migrate.log`, `serial-trixie-verify.log`).
+- Snapshot: `pre-bookworm-to-trixie-20270102T134313Z` (`backend=ext4-os-archive`, `free_mib=22761`, `manifest_sha256=840cddc7e3bd4f00fde5cfde69aacbb117340a8c57628cfb95d28be4947e935f`).
+- Result: **`RC=0`**, **`MIGRATION_REBOOT_REQUIRED`** (`ELAPSED=3268.4s`), `grub-install --target=x86_64-efi` clean ×2, `update-grub` found `/usr/share/grub/themes/giri/theme.txt`, `6.12.124+deb13-amd64`, and `6.1.0-61-amd64`.
+- Post-reboot `13.8` audit:
+  - `KERNEL=6.12.124+deb13-amd64` · `GNU GRUB 2.12-9+deb13u4` (`dbg-trixie-grub-prompt.png`)
+  - `DEBIAN_VERSION=13.8` · `PRETTY_NAME="Giri OS 0.1.0-beta.1 • Giri Horizon (Debian Trixie Based)"`
+  - `DPKG_AUDIT_LEN=0` · `FAILED_UNITS=0` · `APPARMOR=active`
+  - `state=SUCCESS` · `boot_attempts=1` · `user_data_protected=true`
+  - `SENTINEL=GIRI_BETA1_ROLLBACK_SENTINEL_8212DA2` intact
+  - Desktop booted to crisp Telugu `Giri Hello` (`08f-trixie-vt7.png`, zero IBus toast on Trixie).
 
-- Custom PNG selection persisted across `/home/<user>/.face` and `/var/lib/AccountsService/icons/<user>` (`54,537` bytes on BIOS `a2d681f`, rendered in `22b-settings-users-page.png`).
-- Without a custom PNG during UEFI install (`d3cace4`), `Users & Accounts` renders cleanly (`14d-uefi-settings-users.png`), though the fallback avatar shows the Debian swirl icon rather than a Giri OS monogram.
-- `root` stays locked `!*` throughout; `giri-set-initial-password` transitions only the calling `sudo` user from locked to `$y$` yescrypt hash once.
+## 19. Real Automated Debian `13.8 → 12.15` Rollback Evidence (`8212da2`)
 
----
+- Triggered `/usr/bin/giri-migrate-helper rollback` directly on `13.8` with **zero manual recovery assist** (`serial-rollback.log`, `serial-rb-audit.log`).
+- Both real directory→symlink hazards were present on `13.8` (`/usr/share/doc/grub-efi-amd64-bin`, `/usr/share/doc/p7zip-full` as `drwxr-xr-x`) plus `108` AppArmor profile files.
+- Automated rollback execution (`ELAPSED=962.2s`):
+  1. Snapshot SHA-256 verified cleanly.
+  2. `boot/` staged safely; dir→symlink pre-pass succeeded cleanly.
+  3. **`pruned_extra_files=12295 pruned_extra_dirs=1602`** (including leftover Trixie libraries and `/etc/apparmor.d` profiles, preserving `usr/local` and `etc/apparmor.d/local`).
+  4. `ldconfig`, `update-initramfs -u -k all` (`initrd.img-6.1.0-61-amd64`), `grub-install --target=x86_64-efi` (×2), and `update-grub` all succeeded cleanly.
+  5. **Online pre-reboot quirk caught:** Calling `systemctl restart apparmor.service` *live under the running Trixie PID 1* after swapping Bookworm libraries exited `status=127/n/a`, causing `run_health_check` to return `RC=74` (`state=RECOVERY_REQUIRED`, `last_error=Post-rollback health check failed`).
+- **Unattended cold-boot of restored Bookworm `12.15` disk (`09b-rolledback-bookworm-12-15.png`, `09c-rolledback-bookworm-desktop.png`):**
+  - `KERNEL=6.1.0-61-amd64` · `DEBIAN_VERSION=12.15`
+  - **`DPKG_AUDIT_LEN=0`** · **`FAILED_UNITS=0`**
+  - **`APPARMOR=active (exited) ... status=0/SUCCESS`** (confirmed on BOTH `-b -1` unattended boot at `21:09:08` AND audit boot at `21:11:16`!)
+  - `SENTINEL=GIRI_BETA1_ROLLBACK_SENTINEL_8212DA2` intact · `SHADOW_ROOT=root L` · `SHADOW_USER=betauefinp L` · `LOCK_RC=78`
+  - `/usr/share/doc/grub-efi-amd64-bin -> grub-common` · `/usr/share/doc/p7zip-full -> p7zip`
+  - `/lib/x86_64-linux-gnu/libacl.so.1 -> libacl.so.1.1.2301` · `/lib/x86_64-linux-gnu/libcap.so.2 -> libcap.so.2.66`
+  - `giri-set-initial-password` full guard + one-time set (`RC=0`) + replay refusal (`RC=10`) passed cleanly post-rollback.
 
-## 14. Desktop Interaction Evidence
-
-- **Topbar (`12j-uefi-desktop-first.png`, `13-uefi-after-reboot.png`):** Extreme-left Giri OS logo, mathematically centered live clock (`Thu Dec 31 • 15:42:51`), extreme-right icon cluster (Network, Volume, Control Center, Alerts Bell). Zero `Core`/`Dev`/`Game`/`Media`/`Modern`/`STANDARD` labels, zero bottom-right watermark, zero `Install Giri OS` icon post-install.
-- **Floating Glass Dock:** Rounded capsule with Giri logo, Files, official Brave Browser, Terminal, Notes, Photos, Monitor, Settings. *(Minor polish observation: sending `Alt+F10` while Dock held focus maximized the Dock window full-screen in `00-kitty-ready.png` and restored cleanly on second `Alt+F10` — worth setting Dock non-maximizable hints in a follow-up.)*
-- **Start Menu / Launcher:** Centered above Dock (`XRender Translucent Glass (No Blur)`), open/click-outside dismissal previously verified live in `f1c79b1` (`29-launcher-open.png`, `30-launcher-dismissed.png`).
-- **Strut geometry:** Maximized `kitty` respects both Topbar and Dock struts with zero Dock overlap (observed on both BIOS `a2d681f` and UEFI `d3cace4`).
-- **Minor window-border note:** Qt/Openbox client windows (`giri-firstboot-native`, `kitty`, `giri-control-native`) show a thin 1px–8px blue resize-handle/border overlap line along the bottom frame at `1280×800`.
-
----
-
-## 15. Mouse Scrolling Evidence
-
-- Real mouse-wheel scrolling and slim scrollbar inside Control Center previously verified live in `f1c79b1` (`31-control-center.png`, `32-control-center-scrolled.png`).
-- `/etc/X11/xorg.conf.d/40-libinput.conf` present in ISO and installed systems.
-- Physical external USB mouse scrolling remains `NOT TESTED` (no bare-metal test).
-
----
-
-## 16. Debian Migration Evidence (`12.15 → 13.8 trixie`)
-
-- **Earlier BIOS run (`a2d681f`, `Evidence\beta-0.1.0-a2d681f\migration\`):** Upgraded all packages to Debian `13.8`, then hit BIOS+GPT `grub-install: error: will not proceed with blocklists` (fixed in `d3cace4` with `--force --recheck` fallback).
-- **Verified UEFI run (`d3cace4`, `Evidence\beta-0.1.0-d3cace4\migration\`):**
-  - `01-migrate-started.png` .. `07-migrate-progress.png`: Snapshot `pre-bookworm-to-trixie-20261231T101449Z` created & SHA-256 verified (`manifest_sha256=3e07f3e3739b8e164f75cf8ca5f90235e07be6b555cab6b5b0bf7218bdd08292`, `free_mib=17992`), followed by `apt-get upgrade --without-new-pkgs` and `apt-get full-upgrade` (`wine 10.0~repack-6`, `openbox 3.6.1-12+b2`, `imagemagick`, `libc-bin 2.41-12+deb13u6`).
-  - `08-migrate-done.png`: `RC=0`, `update-initramfs` clean, `grub-install --target=x86_64-efi` clean **twice** (`--bootloader-id=giri` and `--removable`), `update-grub` found `/usr/share/grub/themes/giri/theme.txt`, `6.12.123+deb13-amd64`, and `6.1.0-60-amd64`, printed **`MIGRATION_REBOOT_REQUIRED`**.
-  - `09-trixie-13-8-desktop.png`: Clean Giri Horizon desktop on Debian `13.8`.
-  - `10-trixie-verified.png`: `UNAME=6.12.123+deb13-amd64`, `DEBIAN_VER=13.8`, `PRETTY_NAME="Giri OS 0.1.0-beta.1 • Giri Horizon (Debian Trixie Based)"`, `DEBIAN_CODENAME=trixie`, `SENTINEL=GIRI_UEFI_MIGRATION_SENTINEL_OK`, `DPKG_AUDIT=[]`, `FAILED=0`, `state=SUCCESS`, `boot_attempts=1`, `user_data_protected=true`, `755` on `/usr/bin`, `/usr/lib`, `/etc`, `/etc/ssh/sshd_config.d`, `/usr/bin/giri-migrate-helper`, HTTPS `deb.debian.org`/`security.debian.org` `trixie` sources, `Boot0003* giri` healthy.
-  - *Minor note:* `giri-migrate-helper status` run unprivileged printed `state=IDLE` (`08b-first-boot-pending.png`) because `/var/lib/giri-update` is intentionally `0700` root-only.
-
----
-
-## 17. Automatic Rollback Evidence (`ext4-os-archive`)
-
-- **Earlier synthetic rollback test (`a2d681f`, `Evidence\beta-0.1.0-a2d681f\rollback\08b-rollback-verified.png`):** Verified automatic `giri-upgrade-recovery.service` recovery (`UPGRADE_STARTED` → `ROLLBACK_COMPLETE`, `/etc/debian_version=12.15`, sentinel & `~/.face` intact).
-- **Real Debian `13.8 → 12.15` rollback test (`d3cace4` → `008eede`, `Evidence\beta-0.1.0-d3cace4\rollback\`):**
-  1. Confirmed real directories `/usr/share/doc/grub-efi-amd64-bin` and `/usr/share/doc/p7zip-full` existed on `13.8` (`01-rollback-triggered.png`). Triggered `UPGRADE_STARTED` (`sha=551fa37f71d5`) and rebooted.
-  2. `03b-plymouth-esc.png`, `06b-rollback-forensics.png`, `06c-rollback-forensics-libs.png`, `06d-rollback-forensics-verify.png`:
-     - The `d3cace4` dir→symlink pre-pass **succeeded** (`grub-efi-amd64-bin -> grub-common`, `p7zip-full -> p7zip`, `DEBIAN_VER=12.15`, sentinel & accounts intact).
-     - `ldconfig` re-linked `libacl.so.1 -> libacl.so.1.1.2302`, `libcap.so.2 -> libcap.so.2.75`, `libgcrypt.so.20 -> libgcrypt.so.20.5.0`, `libudev.so.1 -> libudev.so.1.7.10` (leftover Trixie `GLIBC_2.38` libs not removed by `tar -xf`), causing `grub-install`, `grub-probe`, `systemctl`, and `mv` to fail with ``version `GLIBC_2.38' not found``.
-  3. **Fix landed in `008eede`:** Fail-closed Python leftover-file prune pass executed strictly before `ldconfig`.
-  4. **Live verification of `008eede` prune on `/mnt` (`07b-live-prune-test.png`, `08b-post-prune-chroot.png`, `09-recovered-bookworm-desktop.png`, `10-recovered-bookworm-verified.png`, `10b-failed-unit.png`):**
-     - `PRUNED files=12185 dirs=1602`, `LDCONFIG_RC=0`, all 4 sonames restored to Bookworm `12.15` (`libacl.so.1.1.2301`, `libcap.so.2.66`, `libgcrypt.so.20.4.1`, `libudev.so.1.7.5`), `mv (GNU coreutils) 9.1` healthy.
-     - `AUDIT=[]`, `update-initramfs`, `grub-install` (both UEFI modes), and `update-grub` succeeded cleanly; `state=ROLLBACK_COMPLETE`.
-     - ISO detached and `/dev/sda` booted cleanly to the recovered Debian `12.15` Giri Horizon desktop (`UNAME=6.1.0-60-amd64`, `DEBIAN_VER=12.15`, `SENTINEL=GIRI_UEFI_MIGRATION_SENTINEL_OK`, `root !*`, `giriuefi $y$`, `libcap.so.2 -> libcap.so.2.66`, both doc symlinks intact).
-     - **Honest residual finding:** `FAILED=1` — `apparmor.service` failed to load profiles (leftover Debian 13 AppArmor profiles in `/etc/apparmor.d/` were not pruned).
-     - *Status note:* The `008eede` fix was verified via live recovery on `/mnt` + unit test; a fresh-ISO fully automated end-to-end `008eede` `13.8 → 12.15` rollback test without manual recovery assist has **not** yet been re-run.
-
----
-
-## 18. Security and Quality Test Results
-
-- **CodeQL (`52966281186` on `008eede`):** **`SUCCESS`** (Python + C/C++ Manual Qt6).
-- **Native CI (`52966281272` on `008eede`):** **`SUCCESS`** — both `Debian 12 C17/C++20 Build & CTest` and `Debian 12 Xvfb + Openbox + Picom Verification` passed on the first try.
-- **Local Python tests:** `71/71 OK` on `d3cace4` (`tests/test_giri_suite.py` + suite); new regression test `test_migrate_rollback_symlink_and_leftover_lib_prune` passed (`OK`, `0.575s`) on `008eede` (*note: full `test_giri_suite.py` run after the final regex fix in `test_migrate_rollback_symlink_and_leftover_lib_prune` was superseded by the passing single-test run + Debian 12 CI `52966281272`*).
-- **Live OSV.dev CVE Scan (`F:\GiriOS-M1.5-VM\Evidence\beta-0.1.0-d3cace4\cve-scan\osv-scan.json`, `2026-12-30T23:17:26Z`):**
-  - `ecosystem`: `Debian:12` (`bookworm`), positive controls `ok: true` (`libxml2`: `40`, `libssl3`: `0`, `openssl`: `67`).
-  - `1,385` binary packages (`1,384` mapped to `819` unique Debian source packages; `1` unmapped: `iio-sensor-proxy`).
-  - `2` third-party packages: `brave-browser 1.101.68` (`amd64`), `brave-keyring 1.20` (`all`).
-  - `2,842` advisories matched / `2,842` fetched / `0` batch errors / `0` detail errors.
-  - `confirmed_applicable`: **`9` — ALL `low` (`0` Critical / `0` High / `0` Medium)**.
-  - `not_applicable`: `497` (`unimportant`). `needs_manual_review`: `2,336` (`not yet assigned`).
-  - *(Note: `008eede` modified only `system/bin/giri-migrate-helper` and `tests/test_giri_suite.py`; no Debian package versions changed versus `d3cace4`.)*
-- **Secret check:** Zero passwords, tokens, private keys, or base64-encoded credentials in the repository or this report. Ephemeral VM password file on `F:` deleted (`PW_EXISTS=False`).
-
----
-
-## 19. ISO Filename, File Size and SHA-256 Checksum
-
-- **Final Candidate (`008eede`, run `52966336880`):**
-  - Filename: **`giri-os-0.1.0-beta.1-amd64.iso`**
-  - Size: **`1,836,482,560` bytes (`1,751 MB`)**
-  - SHA-256 (`SHA256SUMS.txt`): **`20c047adc9795d2353ee0dadc07a6f318c0cbb64b052a24866eef678152c56e1`**
-  - Location on `F:`: `F:\GiriOS-M1.5-VM\ISO\beta-0.1.0-008eede\giri-os-0.1.0-beta.1-amd64.iso`
-  - Local hash verification: **`SHA256_MATCH=True`** (`Get-FileHash -Algorithm SHA256` on `F:` matches `SHA256SUMS.txt` byte-for-byte)
-  - QEMU boot smoke test (`52966336880`): `PARTIAL` (BIOS `qemu-bios-60s.png` rendered Plymouth splash; `qemu-bios-175s.png` showed X11 cursor prior to desktop paint on slower runner; `BOOT-TEST-STATUS.txt` `PARTIAL` due to absent serial markers). *(Superseded `d3cace4` ISO rendered full BIOS+UEFI desktops in QEMU and full UEFI install in VirtualBox.)*
-- **Previous Tested Candidate (`d3cace4`, run `52854516333`):**
-  - SHA-256: `23504d0a1145b3893101e59473b0d55160312cf0630a1fc8ed2b0dc94ba0061f` (`1,836,482,560` bytes).
-
----
-
-## 20. Package Build Results
-
-- `Debian 12 C17/C++20 Build & CTest` in `52966281272` (`008eede`) and `Build Native C17/C++20 Binaries (Debian 12 Bookworm ABI)` in `52966336880` (`008eede`) both passed (`success`), including `giri-install-user-native`, `giri-set-initial-password`, `giri-migrate-helper`, `.deb` lifecycle, and `giri-native-deb12-stage` (`4,311,004` bytes).
-
----
-
-## 21. CI Run Identifiers and Results
+## 20. CI Workflow Runs (`8212da2` — Triple-Green)
 
 | Commit | Workflow | Run ID | Conclusion |
 | :--- | :--- | :---: | :---: |
-| **`008eede`** | `Build Giri OS 0.1.0-beta.1 ISO` | **`52966336880`** | **`success`** |
-| **`008eede`** | `Native C/C++20 Phase 2 Build & Verification (Debian 12)` | **`52966281272`** | **`success`** |
-| **`008eede`** | `CodeQL Security Analysis` | **`52966281186`** | **`success`** |
-| `d3cace4` | `CodeQL Security Analysis` | `52854516401` | `success` |
-| `d3cace4` | `Native C/C++20 Phase 2 Build & Verification (Debian 12)` | `52854516345` | `success` |
-| `d3cace4` | `Build Giri OS 0.1.0-beta.1 ISO` | `52854516333` | `success` |
-| `a2d681f` | `Build Giri OS 0.1.0-beta.1 ISO` | `52822455518` | `success` |
-| `a2d681f` | `CodeQL Security Analysis` | `52822455298` | `success` |
-| `b4377cc` | `CodeQL Security Analysis` | `52819353545` | `success` |
-| `b4377cc` | `Native C/C++20 Phase 2 Build & Verification (Debian 12)` | `52819353106` | `success` |
-| `b4377cc` | `Build Giri OS 0.1.0-beta.1 ISO` | `52819353204` | `failure` *(fixed in `a2d681f`)* |
-| `f1c79b1` | `Build Giri OS 0.1 Genesis ISO` | `52802508201` | `success` |
-| `f1c79b1` | `CodeQL Security Analysis` | `52802444464` | `success` |
-| `f1c79b1` | `Native C/C++20 Phase 2 Build & Verification (Debian 12)` | `52802444440` | `success` |
+| **`8212da2`** | `Native C/C++20 Phase 2 Build & Verification (Debian 12)` | **`53292119767`** | **`success`** |
+| **`8212da2`** | `CodeQL Security Analysis` | **`53292119800`** | **`success`** |
+| **`8212da2`** | `Build Giri OS 0.1.0-beta.1 ISO` | **`53292119307`** | **`success`** |
 | `a14d0d1` | `publish-private-release.yml` (dry-run) | `52756471469` | `success` *(live publish skipped)* |
 
----
+`53292119767` results: `13/13` CTest passed, `3× 12/12` ASan/UBSan passed, `GIRI_DEB_LIFECYCLE_OK pkg=giri-os-native_0.1.0~beta.1-1_amd64.deb upgrade=0.0.9-1->0.1.0~beta.1-1 purge_preserved=true`, `18` CI Python tests OK, Xvfb+Openbox+Picom passed.
 
-## 22. Signing Status and Verification Evidence
+## 21. QEMU Boot Evidence (`8212da2`)
+
+- `F:\GiriOS-M1.5-VM\Evidence\beta-0.1.0-8212da2\boot-evidence\BOOT-TEST-STATUS.txt`: **`STATUS: PASS`**
+  - `BIOS: PASS (Verified OS boot markers (giri-os login:, Giri OS 0.1.0-beta.1) in 260.7s)`
+  - `UEFI: PASS (Verified OS boot markers (giri-os login:, Giri OS 0.1.0-beta.1) in 260.6s)`
+- Visually inspected `qemu-bios-255s.png` and `qemu-uefi-255s.png`: crisp rounded Dock, 3-zone Topbar, zero black boxes.
+
+## 22. Final ISO Artifact & Integrity Check
+
+- **Filename:** `giri-os-0.1.0-beta.1-amd64.iso`
+- **Path on `F:`:** `F:\GiriOS-M1.5-VM\ISO\beta-0.1.0-8212da2\giri-os-0.1.0-beta.1-amd64.iso`
+- **Size:** **`1,836,482,560` bytes (`1,751 MB`)**
+- **SHA-256:** **`31e0b6a52952c5fed1711f952b27b5b28c965a6b630ed4f41bf7b31cab7af676`**
+- **Local Verification:** **`MATCH=True`** against `SHA256SUMS.txt` byte-for-byte.
+- Superseded `b077e19` and `79be689` ISO binaries removed from `F:` (all evidence directories preserved).
+
+## 23. Local Unit & Behavioral Tests
+
+- `tests/test_giri_suite.py`: `44/44 OK` on `79be689` and `8212da2` (including new behavioral unit tests for `clamp_sfdisk_input` and `DEV_RE` in `giri-calamares-sfdisk-clamp`, `partition.conf` auto table, `giri-install-launch` cleanup trap, dark-mode Wi-Fi CSS, `Alt+Tab` skip rules, and rollback prune).
+
+## 24. OSV.dev Source-Package CVE Scan (`54cf508` SBOM — identical Debian package set to `8212da2`)
+
+- File: `F:\GiriOS-M1.5-VM\Evidence\beta-0.1.0-54cf508\cve-scan\{cyclonedx-1.5.json,osv-scan.json}` (`scan_date_utc: 2027-01-01T10:42:22Z`).
+- `ecosystem`: `Debian:12` (`bookworm`) · Positive controls `ok: true` (`libxml2: 40`, `libssl3: 0`, `openssl: 67`).
+- `total_binary_packages`: `1,385` · `source_mapped`: `1,384` (`819` unique Debian source packages; `1` unmapped: `iio-sensor-proxy`).
+- `third_party_packages`: `2` (`brave-browser 1.101.68`, `brave-keyring 1.20`; tracked separately via vendor feed).
+- `unique_advisory_ids_matched`: `2,853` · `fetched`: `2,853` · `batch_errors`: `0` · `detail_errors`: `0`.
+- `confirmed_applicable`: **`9` — ALL `low` (`0` Critical / `0` High / `0` Medium)**.
+- `not_applicable`: `497` (`unimportant`) · `needs_manual_review`: `2,347` (`not yet assigned`).
+
+## 25. Native Debian Package Lifecycle
+
+- Verified in `53292119767` (`8212da2`): `giri-os-native_0.1.0~beta.1-1_amd64.deb` passed clean install, upgrade (`0.0.9-1 → 0.1.0~beta.1-1`), removal, and purge preserving user data (`purge_preserved=true`).
+
+## 26. CodeQL Static Analysis
+
+- Run `53292119800` on `8212da2`: **`success`** across Python and C/C++.
+
+## 27. Release Signing Status
 
 - **Status:** **`HOLD — PRODUCTION SIGNING KEY REQUIRED`**
-- Zero production Ed25519 private keys were generated, stored, uploaded, or exposed in CI or on this host. Detached `.asc` release signatures remain pending the owner’s offline/air-gapped key ceremony.
+- Zero production Ed25519 keys generated, stored, uploaded, or exposed. Offline owner key ceremony and detached `.asc` signatures remain pending.
 
-## 23. B2 Distribution Status
-
-- **Status:** **`HOLD — OWNER APPROVAL & SIGNING BUNDLE REQUIRED`**
-- Repository variables configured (names only): `GIRI_B2_BUCKET`, `GIRI_B2_ENDPOINT`, `GIRI_B2_REGION`. Secrets configured (names only): `GIRI_B2_KEY_ID`, `GIRI_B2_APPLICATION_KEY`.
-- Target environment `private-release-publish` (`id: 32655978096`) enforces `required_reviewers` and `branch_policy`. No live upload executed.
-
-## 24. Private GitHub Fallback Status
+## 28. Backblaze B2 Primary Distribution Status
 
 - **Status:** **`HOLD — OWNER APPROVAL & SIGNING BUNDLE REQUIRED`**
-- Repository `abhinavgiri45/giri-os-private-releases` verified `isPrivate: true` with `0` published releases.
-- Variables configured (names only): `GIRI_GITHUB_FALLBACK_APP_ID`, `GIRI_GITHUB_FALLBACK_INSTALLATION_ID`, `GIRI_GITHUB_FALLBACK_OWNER`, `GIRI_GITHUB_FALLBACK_REPOSITORY`. Secret configured (name only): `GIRI_GITHUB_FALLBACK_PRIVATE_KEY`.
+- Env `private-release-publish` (`id: 32655978096`) enforces required reviewers and branch policy. Variable/secret names present (values never read/exposed). Zero live uploads executed.
 
-## 25. Website Status
+## 29. Private GitHub Releases Fallback Status
 
-- Live endpoint `https://giri-os.pages.dev/` and `/downloads` checked read-only: **zero public `.iso`, B2, or GitHub Releases download links**.
-- Static HTML still references legacy `"0.1"` / `"Giri Space"` copy (optional website refresh pending owner approval).
+- **Status:** **`HOLD — OWNER APPROVAL & SIGNING BUNDLE REQUIRED`**
+- `abhinavgiri45/giri-os-private-releases` verified `private: true`, `0` releases. Zero live uploads executed.
 
----
+## 30. Official Website Status (`abhinavgiri45/giri-os-website`)
 
-## 26. `F:` Storage Before / After Measurements
+- Pushed commit **`ad7c84f`** (`ad7c84ff339cbcf716e1727b980b81f8bf6578da`) from clean shallow clone `F:\giri-os-website-beta1`: `14` files (`+109 / -110`) aligned to `Giri OS 0.1.0-beta.1` / `Giri Horizon`, honest `HOLD`, zero public ISO download links.
+- Pre-existing dirty checkout `F:\giri-os-website` left strictly untouched.
 
-- Prior baseline (`1793098`, recorded in `GIRI_OS_PRIVATE_BETA_ENGINEERING_RECORD.md`): **`4.65 GB` free** (`55.35 GB` used).
-- After disposable cleanup & BIOS test completion (`d3cace4` start): **`34.27 GB` free** (`28.4 GB` free after UEFI install disk growth).
-- Peak during `12.15 → 13.8` UEFI migration + `4.76 GiB` OS snapshot: **`14.06 GB` free** (`11.17 GB` free before `008eede` ISO download).
-- Post-download/cleanup free space on `F:`: **`11.18 GB` free** (`48.82 GB` used; superseded `d3cace4` ISO binary removed while preserving all `Evidence\beta-0.1.0-d3cace4\` artifacts; `GiriOS-Beta1-D3CACE4-UEFI` + `pre-migration-bookworm-uefi` snapshot retained on `F:`)
-- **`C:` drive:** Strictly untouched for project cleanup/storage/relocation.
-- **VM state:** All VirtualBox VMs verified powered off.
+## 31. Storage & Drive Safety
 
----
+- **`F:` free space:** **`49.57 GB` free (`10.43 GB` used)** (well above the `14 GB` floor).
+- **`C:` drive:** Strictly untouched for project cleanup, VM storage, or builds.
 
-## 27. Confirmation That Giri OS Source Code Was Preserved
+## 32. VirtualBox & Ephemeral Credential Hygiene
 
-- All `10` Git worktrees preserved cleanly (`git worktree list` verified), including protected `feature/genesis-stabilization` (`1f9675c`), `ci/m1-2-native-recovery-validation` (`5e5852a`), `feature/official-wallpaper-collection` (`1f9675c`), detached `ac5d5b3`, `feat/m1-2-ii-desktop-completion` (`77028f3`), `feat/m1-7-multi-user-rc` (`d5cf716`), `feat/m1-8-release-closure` (`702c6b4`), `feat/m1-9-desktop-completion` (`702c6b4`), and `feat/m1-10-complete-user-experience` (`702c6b4`).
-- `feature/giri-orbit-design` (`f82b4bf`) excluded. Zero force-pushes, zero `--no-verify`, zero destructive Git resets.
+- Disposable `8212da2` VMs (`GiriOS-Beta1-8212DA2-UEFI-PW`, `GiriOS-Beta1-8212DA2-UEFI-NOPW`) destroyed after preserving all screenshots and logs under `F:\GiriOS-M1.5-VM\Evidence\beta-0.1.0-8212da2\`.
+- `VBoxManage list runningvms`: **empty (`''`)**.
+- Pre-existing unrelated stopped VM `GiriOS-Beta1-6070893-UEFI-Live` left untouched.
+- `F:\GiriOS-M1.5-VM\Temp\.vm-ephemeral-pw` overwritten with zero bytes and deleted (`PW_FILE_EXISTS_AFTER=False`).
+- Regex secret hygiene scan over all `8212da2` `.log` files: **`LOG_HYGIENE_SCRUBBED=0`** (zero echoed ephemeral passwords).
 
----
+## 33. Git Worktree & Branch Protection
 
-## 28. Remaining Blockers
+- All `10` Git worktrees intact (`git worktree list` verified), including protected `feature/genesis-stabilization` (`1f9675c`), `ci/m1-2-native-recovery-validation` (`5e5852a`), `feature/official-wallpaper-collection` (`1f9675c`), detached `ac5d5b3`, `feat/m1-2-ii-desktop-completion` (`77028f3`), `feat/m1-7-multi-user-rc` (`d5cf716`), `feat/m1-8-release-closure` (`702c6b4`), `feat/m1-9-desktop-completion` (`702c6b4`), `feat/m1-10-complete-user-experience` (`702c6b4`), and canonical `main` (`8212da2`).
+- `feature/giri-orbit-design` (`f82b4bf`) excluded. Zero force-pushes, zero `--no-verify`, zero destructive resets.
 
-| Item | Severity | Status | Detail |
-| :--- | :---: | :---: | :--- |
-| Offline Ed25519 production signing key & `.asc` signatures | **High** | **`HOLD`** | Owner must generate/sign offline before private-beta distribution |
-| Live Backblaze B2 + private GitHub fallback publish | **High** | **`HOLD`** | Awaits signed bundle + `private-release-publish` approval |
-| Residual `apparmor.service` failure after `13.8 → 12.15` rollback | **Low/Med** | **`PARTIAL`** | Leftover Trixie profiles in `/etc/apparmor.d/` not pruned during rollback |
-| Fresh-ISO automated `008eede` rollback run | **Medium** | **`NOT TESTED`** | Fix verified live on `/mnt` + unit test; full automated rerun pending |
-| `BUILD-REPORT.md` template & minor UI polish | **Low** | **`PARTIAL`** | Template still mentions `Spaces 1-4` / `Giri-OS-0.1-Genesis-AMD64.zip`; Dock maximizable on `Alt+F10`; fallback avatar shows Debian swirl; 1px bottom border line; transient Calamares live language mix & hello fade frame |
-| Website `/downloads` static copy | **Low** | **`PARTIAL`** | Still shows `"0.1"` / `"Giri Space"` (no download links) |
+## 34. Physical Hardware Compatibility
 
----
+- Target bare-metal host (`Intel Core i5-2400`, `8 GB DDR3 RAM`, `Intel HD Graphics 2000 8086:0102`, Windows 10 Pro host): **`NOT TESTED`**. Zero physical USB writes performed.
 
-## 29. Explicit `NOT TESTED` Items
+## 35. Explicit `NOT TESTED` Items
 
-- Physical bare-metal target (`Intel Core i5-2400`, `8 GB DDR3`, `Intel HD Graphics 2000 8086:0102`) — no physical USB writes performed.
-- Physical external USB mouse scrolling / hardware Wi-Fi / Bluetooth / audio / webcam / printer on bare metal.
-- Fresh-ISO fully automated end-to-end `008eede` Debian `13.8 → 12.15` rollback without manual recovery assist.
-- Fresh-ISO BIOS Calamares install specifically on `008eede` (BIOS passed on `a2d681f`; `008eede` changed only rollback prune + test).
-- `btrfs` rollback (intentionally refused with `RC=70` unsupported).
-- Live Backblaze B2 upload, presigned GET expiry check, and live private GitHub fallback release download.
-- Production Ed25519 signature verification against an offline owner key.
+- Bare-metal USB boot, install, Wi-Fi, Bluetooth, audio, webcam, printer, suspend/resume, and external USB mouse scrolling on `Intel Core i5-2400 / Intel HD Graphics 2000 (8086:0102)`.
+- `btrfs` rollback (intentionally refused with `RC=70`).
+- Offline Ed25519 signature creation & verification.
+- Live Backblaze B2 upload, presigned GET expiry, and live private GitHub fallback release download.
+- Fresh `8212da2` BIOS Calamares install (full `BIOS-PW` and `BIOS-NOPW` passed on `79be689`; `8212da2` modified only `giri-calamares-run`, `giri-calamares-sfdisk-clamp`, and `boot/grub/theme.txt`, with `boot/grub/theme.txt` visually verified on `8212da2`).
+- Re-running automated rollback after deferring `systemctl restart apparmor.service` / `run_health_check` to post-reboot Bookworm boot.
 
----
+## 36. Post-Beta Backlog (Non-Blocking Minor Items)
 
-## 30. Exact Next Owner Actions
+1. **Rollback post-reboot health check (`giri-migrate-helper`):** Defer `systemctl restart apparmor.service` and `run_health_check` to first post-rollback boot under Bookworm `6.1` instead of running synchronously under the pre-reboot Trixie PID 1 (avoids `status=127/n/a` / false `RECOVERY_REQUIRED` state after a clean disk restore).
+2. **Upstream `IBus Notification` toast** on first X11 login in Bookworm (*"Keymap changes do not work in Plasma Wayland at present"*) — note it did not appear after upgrading to Trixie.
+3. **Default user avatar fallback** without custom PNG displays the Debian swirl icon on `Users & Accounts` rather than a Giri OS monogram.
+4. **Thin `1px` border overlap/shadow artifact** along some Qt/Openbox frames.
+5. **Mid-fade frame timing** in `giri-hello-native` animated greeting transitions and transient Calamares live language mix only when locale is switched mid-session.
+6. **Advanced drag-and-drop & window-control artwork** polish.
 
-1. **Generate offline Ed25519 release signing key** on an air-gapped machine and sign `giri-os-0.1.0-beta.1-amd64.iso` (`008eede`, SHA-256 `20c047adc9795d2353ee0dadc07a6f318c0cbb64b052a24866eef678152c56e1`) + `SHA256SUMS.txt`.
-2. **Optional pre-publish hardening (recommended):** Add `etc/apparmor.d` leftover-profile pruning to `giri-migrate-helper` rollback, make the Dock window non-maximizable on `Alt+F10`, refresh `BUILD-REPORT.md` template text in `build-iso.yml`, and run one fresh automated `13.8 → 12.15` rollback VM pass.
-3. **Approve `private-release-publish` (`id: 32655978096`)** to publish the signed private beta to Backblaze B2 (`giri-os-releases`) and `abhinavgiri45/giri-os-private-releases`, then verify presigned GET expiry.
-4. **Optionally test on bare-metal** Intel Core i5-2400 / HD 2000 (`8086:0102`) via USB before inviting testers, or label hardware compatibility `NOT TESTED` in tester notes.
-5. **Optionally refresh `giri-os-website`** `/downloads` copy from `"0.1"` / `"Giri Space"` to `"0.1.0-beta.1"` / `"Giri Horizon"` (keeping zero public download links until public release).
+## 37. Failure-Closure Matrix (`f1c79b1..8212da2`)
 
----
+| ID | Failure Observed | Root Cause | Permanent Fix Commit | Verification |
+| :--- | :--- | :--- | :--- | :--- |
+| FC-01 | `user.json` passwordless key rejection | Overbroad `"pass" in k.lower()` check | `b4377cc` | Explicit allowlist JSON; verified all 4 VMs |
+| FC-02 | Duplicate overlapping First Boot Wizard | `giri-hello-native` spawned second wizard | `d3cace4` | `GIRI_SESSION_FIRSTBOOT=1`; single PID verified |
+| FC-03 | BIOS+GPT `grub-install` blocklist fail | Missing `--force --recheck` fallback | `d3cace4` | Added BIOS+GPT fallback |
+| FC-04 | `13.8 → 12.15` dir→symlink `tar` fail | `p7zip-full`/`grub-efi-amd64-bin` dir conflicts | `d3cace4` | Verified symlinks restored on `8212da2` |
+| FC-05 | `13.8 → 12.15` `GLIBC_2.38` lib mismatch | `tar -xf` kept newer Trixie `.so` files | `008eede` | Auto-pruned `12,295` files/`1,602` dirs on `8212da2` |
+| FC-06 | Residual `apparmor.service` fail post-rollback | Leftover Trixie `/etc/apparmor.d` profiles | `f212fdf` | `APPARMOR=active (status=0/SUCCESS)` on `8212da2` post-reboot |
+| FC-07 | Build header/ref errors | Missing `QToolButton`/`QProgressBar`, dangling ref | `b8ede16` | CI `53292119767` green |
+| FC-08 | `glassClient` GLX sync test race | Checked before `ConfigureNotify` restore | `a88fe0b` | `13/13` CTest green |
+| FC-09 | GLX Dock pixmap bind & Launcher mask | Fixed-size Dock lacked sync nudge | `54cf508` | Verified QEMU & VirtualBox screenshots |
+| FC-10 | Xvfb CI check rejected `xrender-blur` | Strict mode string check | `8687bfd` | CI `53292119767` green |
+| FC-11 | Calamares failed to open from desktop | `sudo env_reset` dropped `XAUTHORITY` | `b077e19` | Verified all 4 VMs launched cleanly |
+| FC-12 | Dark-mode radio/checkbox invisible | Missing Qt indicator CSS | `b077e19` | Verified `02-install-user-options.png` |
+| FC-13 | Dock blank under XRender in UEFI QEMU | Missing XRender post-map nudge | `b077e19` | `qemu-uefi-255s.png` crisp |
+| FC-14 | BIOS install failed on partition table | Hardcoded `defaultPartitionTableType: "gpt"` | `79be689` | `BIOS-PW` & `BIOS-NOPW` passed |
+| FC-15 | Cancelled installer left handoff files | `exec sudo` bypassed exit cleanup | `79be689` | `trap cleanup_handoff EXIT` added |
+| FC-16 | White Wi-Fi list box in dark First Boot | Missing `QListWidget` dark CSS | `79be689` | `07b-wifi-dark-fixed.png` verified |
+| FC-17 | Dock & Top Bar appeared in `Alt+Tab` | Missing Openbox skip hints | `79be689` | `08b-alttab-no-dock.png` verified |
+| FC-18 | UEFI Erase Disk failed `50331644 > 50331614` | Debian 12 `calamares 3.2.61` `0x623a4` bug | `8212da2` | `UEFI-PW` (24G) & `UEFI-NOPW` (30G) passed |
+| FC-19 | GRUB logo slightly close to menu bar | `top = 10%, 96×96` in `theme.txt` | `8212da2` | `dbg-g-1.png` (`top = 4%, 80×80`) crisp |
+| FC-20 | Pre-reboot `apparmor.service` `127/n/a` in `do_rollback` | Restarted under pre-reboot Trixie PID 1 | **Open (Sec 36 #1)** | Restored `12.15` disk boots `APPARMOR=active` (`FAILED_UNITS=0`) |
 
-## Section 21 Acceptance Criteria Matrix
+## 38. Complete Acceptance Criteria Matrix
 
 | Requirement | Status | Evidence |
 | :--- | :---: | :--- |
-| Source implementation | **PASS** | Permanent commits `f1c79b1..008eede` on `main` (`52` files) |
-| Repository safety | **PASS** | Clean worktrees (`10` total), protected branches untouched, zero force-push |
-| Storage cleanup | **PASS** | `F:` raised from `4.65 GB` free to `34.27 GB` peak (`C:` untouched) |
-| Branding | **PASS** | Consistent `Giri Horizon` across ISO, GRUB, Plymouth, session, OS metadata |
-| Version | **PASS** | `0.1.0-beta.1` (`0.1.0~beta.1-1`) across source, ISO, `/etc/os-release` |
-| Installer | **PASS** | Real Calamares BIOS (`a2d681f`) + UEFI (`d3cace4`) installs → `All done.` |
-| Passwordless setup | **PASS** | Zero password fields, locked `root !*` + user `!`, strict JSON allowlist |
-| Local login | **PASS** | Passwordless local LightDM autologin strictly for first user |
-| Normal startup | **PASS** | ISO detached; cold-boot from `/dev/sda` on both BIOS and UEFI |
-| First-run Welcome | **PASS** | Single `giri-firstboot-native` runs once; does not return on reboot |
-| Accounts | **PASS** | `giri-set-initial-password` guards/set/replay `RC=10`, SSH hardened, lock `RC=78` |
-| Profile pictures | **PASS** | Real PNG persisted on BIOS (`54,537` bytes); fallback shows Debian swirl (minor) |
-| Desktop | **PASS** | Topbar 3-zone, Dock struts, zero mode labels/watermark *(minor Dock `Alt+F10` note)* |
-| Start Menu | **PASS** | Centered glass Launcher; click-outside dismiss verified (`f1c79b1`) |
-| Mouse | **PASS** | Control Center wheel scroll verified (`f1c79b1`); `40-libinput.conf` staged |
-| BIOS | **PASS** | Fresh `a2d681f` Calamares install & cold-boot passed |
-| UEFI | **PASS** | Fresh `d3cace4` Calamares install & cold-boot passed (`efibootmgr` healthy) |
-| Updater | **PASS** | `giri-migrate-helper` root enforcement `PF_RC=77`, `preflight` `0`, `umask 022` |
-| Debian migration | **PASS** | Real `12.15 → 13.8` UEFI upgrade (`RC=0`, `state=SUCCESS`, `6.12.123+deb13-amd64`) |
-| Rollback | **PARTIAL** | `a2d681f` synthetic rollback passed; `d3cace4` caught `GLIBC_2.38` bug; `008eede` fixed & recovered live disk (`apparmor.service` residual; fresh automated rerun pending) |
-| Tests | **PASS** | `008eede` CI `52966281272` + CodeQL `52966281186` + rollback prune test `OK` |
-| Signing | **HOLD** | Production offline Ed25519 key & `.asc` signatures not yet provisioned |
-| B2 | **HOLD** | Env/vars/secrets configured; live upload awaits signing + approval |
-| GitHub fallback | **HOLD** | Private repo verified (`0` releases); upload awaits signing + approval |
-| Physical hardware | **NOT TESTED** | Intel Core i5-2400 / 8 GB DDR3 / HD 2000 (`8086:0102`) untested |
+| Source implementation (`main`) | **PASS** | `3522df9..8212da2` (`69` files, `+3,232/-335`) |
+| Repository & worktree safety | **PASS** | `10` worktrees clean; `f82b4bf` excluded; zero force-push |
+| Storage discipline (`F:` >= 14 GB) | **PASS** | `49.57 GB` free on `F:`; `C:` untouched |
+| Official branding (`Giri Horizon`) | **PASS** | GRUB, Plymouth, Greeter, Hello, Desktop, OS metadata |
+| Release version (`0.1.0-beta.1`) | **PASS** | `0.1.0~beta.1-1`, ISO, `/etc/os-release` |
+| Installer (Option A + Option B) | **PASS** | `BIOS-PW`, `BIOS-NOPW` (`79be689`); `UEFI-PW`, `UEFI-NOPW` (`8212da2`) |
+| Calamares GPT off-by-30 fix | **PASS** | Exact end sectors on `24 GiB` & `30 GiB`; `WRAP_GONE` |
+| Account security & SSH hardening | **PASS** | `root L`, `NOPASSWD=0`, `visudo OK`, all 4 SSH directives `no` |
+| One-time initial password + lock guard | **PASS** | `LOCK_RC=78`, `arg=2/uid=3/short=6/colon=6`, `set=0`, `replay=10` |
+| Cold-boot from disk (BIOS & UEFI) | **PASS** | ISO detached, disk-only boot, `Boot0003* giri` healthy |
+| First-run Welcome once | **PASS** | `first-boot-done = done`; reboot skips Welcome |
+| 22 Indian languages + fonts | **PASS** | All 22 verified; 7 script font checks green; Bengali/Telugu Hello |
+| Start Menu redesign (8 cases / 5 res) | **PASS** | All 8 dismiss cases + `800×600..1920×1080` (`b077e19`) |
+| Topbar, Dock `Alt+F10` & `Alt+Tab` | **PASS** | 3-zone Topbar, Dock non-maximizable, Dock/Topbar skipped in `Alt+Tab` |
+| GRUB logo spacing & Plymouth | **PASS** | `dbg-g-1.png`, `dbg-grub-now.png`, `08d-trixie-13-8-desktop.png` |
+| QEMU BIOS & UEFI boot smoke | **PASS** | `BOOT-TEST-STATUS.txt`: `STATUS: PASS` (`260.7s` / `260.6s`) |
+| Debian `12.15 → 13.8` upgrade | **PASS** | `RC=0`, `state=SUCCESS`, `6.12.124+deb13-amd64`, `FAILED_UNITS=0` |
+| Automated `13.8 → 12.15` rollback | **PARTIAL** | Disk restored & booted `12.15` w/ `FAILED_UNITS=0`, `APPARMOR=active`; live pre-reboot restart hit `127/n/a` (`RC=74`) |
+| Triple-green CI + CodeQL | **PASS** | `53292119767`, `53292119800`, `53292119307` (`8212da2`) |
+| OSV CVE scan (zero High/Critical) | **PASS** | `54cf508`: `9` low confirmed applicable, `0` High/Critical |
+| Website copy refresh (no public ISO) | **PASS** | `abhinavgiri45/giri-os-website` `ad7c84f` |
+| Production offline Ed25519 signing | **HOLD** | Offline owner key ceremony required |
+| Backblaze B2 primary upload | **HOLD** | Awaits signed bundle + `private-release-publish` approval |
+| Private GitHub fallback upload | **HOLD** | `giri-os-private-releases` ready (`0` releases); awaits approval |
+| Physical bare-metal hardware | **NOT TESTED** | `i5-2400 / 8 GB DDR3 / HD 2000 (8086:0102)` |
+
+## 39. Ephemeral Password Redaction Statement
+
+Zero real user passwords, ephemeral VM passwords, API tokens, B2 keys, GitHub App keys, or Ed25519 private keys appear in this report, repository source, or `8212da2` evidence logs (`LOG_HYGIENE_SCRUBBED=0`, `PW_FILE_EXISTS_AFTER=False`).
+
+## 40. `F:` Evidence Directory Index (`8212da2`)
+
+- `F:\GiriOS-M1.5-VM\Evidence\beta-0.1.0-8212da2\boot-evidence\` (`15` files incl. `BOOT-TEST-STATUS.txt`, `SHA256SUMS.txt`, `qemu-{bios,uefi}-255s.png`)
+- `F:\GiriOS-M1.5-VM\Evidence\beta-0.1.0-8212da2\uefi-pw\` (`23` files incl. `05-calamares-finished.png`, `06d-now.png`, `07-first-login-welcome.png`, `08-desktop-first.png`, `09a-reboot-greeter.png`, `09b-reboot-desktop-no-welcome.png`, `serial-{live,installed}.log`)
+- `F:\GiriOS-M1.5-VM\Evidence\beta-0.1.0-8212da2\uefi-nopw\` (`52` files incl. `05b-cal-all-done.png`, `06b-first-autologin-hello.png`, `dbg-g-1.png`, `dbg-grub-now.png`, `08f-trixie-vt7.png`, `09b-rolledback-bookworm-12-15.png`, `09c-rolledback-bookworm-desktop.png`, `serial-{live,audit,migrate,trixie-verify,rollback,rb-audit}.log`)
+- Prior preserved evidence: `beta-0.1.0-b077e19\`, `beta-0.1.0-79be689\`, `beta-0.1.0-54cf508\cve-scan\`, `beta-0.1.0-d3cace4\`, `beta-0.1.0-a2d681f\`.
+
+## 41. Rollback Defect Fix Specification (Ready for Post-Beta / Next Patch)
+
+In `system/bin/giri-migrate-helper` (`do_rollback()`, lines `668–682`), do not call `systemctl restart apparmor.service` or `run_health_check` synchronously while still executing under the foreign pre-reboot Trixie PID 1 (`6.12`). Instead, run `ldconfig`, `update-initramfs -u -k all`, `reinstall_bootloader`, and `update-grub`, record `ROLLBACK_VERIFICATION` / `ROLLBACK_PENDING_REBOOT`, and execute `run_health_check` → `ROLLBACK_COMPLETE` on first boot under Bookworm `6.1`.
+
+## 42. Release Artifacts Checklist
+
+- [x] Final ISO `giri-os-0.1.0-beta.1-amd64.iso` (`1,836,482,560` bytes) downloaded & verified on `F:`
+- [x] `SHA256SUMS.txt` verified (`31e0b6a52952c5fed1711f952b27b5b28c965a6b630ed4f41bf7b31cab7af676`)
+- [x] CycloneDX 1.5 SBOM & OSV.dev scan preserved (`54cf508`, identical Debian package set)
+- [ ] Detached Ed25519 `.asc` signatures *(owner offline ceremony)*
+- [ ] Private B2 & private GitHub fallback upload *(owner approval)*
+
+## 43. Installer Security Summary
+
+- Passwordless Option B never writes a default/blank password (`!` locked in `/etc/shadow`).
+- Option A password never touches `user.json`, argv, or logs (`0600` temp file wiped via trap).
+- Zero passwordless sudo (`NOPASSWD=0`), locked `root`, hardened SSH, Polkit-gated one-time password setup.
+
+## 44. Migration & Snapshot Safety Summary
+
+- `ext4-os-archive` excludes `/home`, `/root`, and `/etc/{passwd,shadow,group,gshadow,subuid,subgid}`.
+- SHA-256 manifest verified before migrate and before rollback; fails closed on missing `usr/lib` or `etc/apparmor.d`.
+- Exclusive `/run/lock/giri-update.lock` prevents concurrent update/migration races.
+
+## 45. Localization & Accessibility Readiness
+
+- `23` locales (`en-US` + `22` Eighth Schedule Indian languages), Noto/RTL fonts installed, Greeter exposes Accessibility menu, dark-mode contrast fixed across Installer and First Boot.
+
+## 46. Network & Browser Summary
+
+- Official Brave Browser (`1.101.68`) integrated; no Giri Browser, no Giri Store/FlatHub additions.
+- Inline Wi-Fi configuration available in First Boot with offline continuation supported.
+
+## 47. Performance & Resource Observations
+
+- Tested at `2 vCPU / 2048 MB RAM` in VirtualBox; idle live/installed desktop renders cleanly with XRender translucent glass fallback and GLX support when available.
+
+## 48. Known Residual Risks
+
+- Pre-reboot `apparmor.service` `127/n/a` exit during online `13.8 → 12.15` rollback (documented in Sec 19 & 41; target OS itself recovers cleanly).
+- Unverified physical hardware compatibility on `Intel Core i5-2400 / HD 2000 (8086:0102)`.
+- Third-party `brave-browser 1.101.68` advisory tracking requires separate vendor feed monitoring.
+
+## 49. Exact Next Owner Actions
+
+1. **Generate offline Ed25519 signing key** on an air-gapped machine and sign `giri-os-0.1.0-beta.1-amd64.iso` (`8212da2`, SHA-256 `31e0b6a52952c5fed1711f952b27b5b28c965a6b630ed4f41bf7b31cab7af676`) and `SHA256SUMS.txt`.
+2. **Approve `private-release-publish` (`id: 32655978096`)** to publish the signed private beta to Backblaze B2 (`giri-os-releases`) and `abhinavgiri45/giri-os-private-releases`, and verify presigned GET expiry.
+3. **Optional before inviting testers:** Boot `giri-os-0.1.0-beta.1-amd64.iso` on bare-metal `Intel Core i5-2400 / HD 2000 (8086:0102)` via USB (or mark bare-metal `NOT TESTED` in private tester notes).
+4. **Queue Sec 36 #1** (defer `apparmor.service` restart/health-check in `do_rollback()` to post-reboot Bookworm `6.1`) for the next patch release (`0.1.0-beta.2`).
+
+## 50. Final Sign-Off Checklist
+
+- [x] Final code pushed cleanly to `origin/main` (`8212da2c76385897f2421d33561c2c15ca490152`)
+- [x] Triple-green CI & CodeQL (`53292119767`, `53292119800`, `53292119307`)
+- [x] Final ISO verified on `F:` (`49.57 GB` free; `C:` untouched)
+- [x] All `4` real VirtualBox install modes evidenced (`BIOS-PW`, `BIOS-NOPW`, `UEFI-PW`, `UEFI-NOPW`)
+- [x] Real `12.15 → 13.8` migration and unattended rolled-back `12.15` boot evidenced
+- [x] Disposable `8212da2` VMs destroyed, `runningvms` empty, `.vm-ephemeral-pw` deleted, `0` log leaks
+- [x] Website aligned (`ad7c84f`) with zero public ISO links
+- [x] Honest verdict: **`CONDITIONAL PASS — OWNER ACTION REQUIRED`**
+- [ ] Owner offline signing key & private distribution approval
