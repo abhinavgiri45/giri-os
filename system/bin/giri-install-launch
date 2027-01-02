@@ -32,4 +32,14 @@ else
 fi
 
 test -f "${HANDOFF_JSON}" || exit 1
-exec sudo -H env -u XDG_RUNTIME_DIR calamares
+_DISP="${DISPLAY:-:0}"
+case "${_DISP}" in
+    :[0-9]*|[a-zA-Z0-9._-]*:[0-9]*) ;;
+    *) _DISP=":0" ;;
+esac
+_XAUTH="${XAUTHORITY:-${HOME}/.Xauthority}"
+if [ -L "${_XAUTH}" ] || [ ! -f "${_XAUTH}" ]; then
+    echo "giri-install-launch: warning: missing or unsafe XAUTHORITY '${_XAUTH}'" >&2
+    exec sudo -H env -u XDG_RUNTIME_DIR DISPLAY="${_DISP}" calamares
+fi
+exec sudo -H env -u XDG_RUNTIME_DIR DISPLAY="${_DISP}" XAUTHORITY="${_XAUTH}" calamares

@@ -2223,14 +2223,20 @@ public:
                 if (!m_cfg.desktop().dockAutoHide) {
                     m_dock.raise();
                 }
-                // Trigger GLX damage/pixmap rebind under Picom 9.1 GLX only (skip jitter on XRender)
-                if (giri::glass::GlassThemeManager::hasInstance() &&
-                    giri::glass::GlassThemeManager::instance().compositorBackend() == giri::glass::CompositorBackend::Glx) {
+                // Trigger XComposite damage/pixmap rebind under Picom 9.1 (GLX full pass; Dock nudge on XRender too
+                // so slow UEFI/TCG boot never leaves a stale black pre-map Dock pixmap).
+                const bool hasComp = giri::glass::GlassThemeManager::hasInstance() &&
+                    giri::glass::GlassThemeManager::instance().compositorBackend() != giri::glass::CompositorBackend::None;
+                const bool isGlx = giri::glass::GlassThemeManager::hasInstance() &&
+                    giri::glass::GlassThemeManager::instance().compositorBackend() == giri::glass::CompositorBackend::Glx;
+                if (isGlx) {
                     m_desktop.resize(std::max(1, g.width() - 1), g.height());
                     m_desktop.resize(g.width(), g.height());
                     m_topbar.resize(std::max(1, g.width() - 1), kTopbarHeight);
                     m_topbar.resize(g.width(), kTopbarHeight);
                     layoutTopbarZones();
+                }
+                if (hasComp) {
                     const int origDockW = m_dock.width();
                     const int origDockH = m_dock.height();
                     if (!m_cfg.desktop().dockAutoHide && origDockW > 2) {
