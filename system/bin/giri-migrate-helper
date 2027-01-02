@@ -531,7 +531,11 @@ do_rollback() {
         log_msg "rollback FAILED: boot staging extract error"
         exit 74
     fi
-    rm -rf /etc/apt/sources.list.d/* /var/lib/dpkg/info
+    # Clear ALL mutable APT/dpkg transaction state (especially /var/lib/dpkg/updates/
+    # WAL journals, pending triggers, and partial split chunks left behind by a hard
+    # power loss mid-upgrade) BEFORE restoring the snapshot's consistent database.
+    rm -rf /etc/apt/sources.list.d/* /var/lib/dpkg/info /var/lib/dpkg/updates /var/lib/dpkg/triggers /var/lib/dpkg/parts /var/lib/apt/lists
+    mkdir -p /var/lib/dpkg/updates /var/lib/dpkg/triggers /var/lib/dpkg/parts /var/lib/apt/lists/partial
     # Surgically remove only real directories that are symlinks in the snapshot
     # (e.g. /usr/share/doc/p7zip-full, grub-efi-amd64-bin on Debian 13->12 rollback).
     # Never use --recursive-unlink on / (it empties whole dirs including excluded files).

@@ -1554,6 +1554,8 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertIn("ROLLBACK_PENDING_REBOOT", mig)
         self.assertIn("ROLLBACK_REBOOT_REQUIRED", mig)
         self.assertNotIn("systemctl restart apparmor.service", mig)
+        self.assertIn("/var/lib/dpkg/updates /var/lib/dpkg/triggers /var/lib/dpkg/parts /var/lib/apt/lists", mig)
+        self.assertIn("mkdir -p /var/lib/dpkg/updates /var/lib/dpkg/triggers /var/lib/dpkg/parts /var/lib/apt/lists/partial", mig)
 
         upd = _rd("native", "cpp", "giri-update-native", "src", "main.cpp")
         self.assertIn("Giri OS 0.1.0-beta.1", upd)

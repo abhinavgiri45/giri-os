@@ -1578,8 +1578,13 @@ private:
                 m_statusMsg->setText(QStringLiteral("Microphone test complete (peak %1%).").arg(peakPct));
                 testMicBtn->setEnabled(true);
             });
-            inForm->addRow(QStringLiteral("Capture Test:"), testMicBtn);
-            inForm->addRow(QString(), testMicLbl);
+            auto* testRow = new QHBoxLayout;
+            testRow->setSpacing(12);
+            testRow->addWidget(testMicBtn, 0);
+            testRow->addWidget(testMicLbl, 1);
+            auto* testWrap = new QWidget;
+            testWrap->setLayout(testRow);
+            inForm->addRow(QStringLiteral("Capture Test:"), testWrap);
         } else {
             inForm->addRow(QStringLiteral("Microphone:"), new QLabel(QStringLiteral("No physical microphone input device detected.")));
         }
