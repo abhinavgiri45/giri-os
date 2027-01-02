@@ -190,6 +190,18 @@ start_network_applet() {
     return 0
 }
 
+start_audio_stack() {
+    # Ensure PipeWire, WirePlumber, and PipeWire-Pulse sockets are started inside standalone
+    # Openbox X11 sessions (non-blocking so headless/minimal environments never stall).
+    if command -v systemctl >/dev/null 2>&1 && [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+        if systemctl --user show-environment >/dev/null 2>&1; then
+            systemctl --user start --no-block pipewire.socket pipewire-pulse.socket wireplumber.service >> "$SESSION_LOG" 2>&1 || true
+            log_session "Audio stack activation requested (PipeWire / WirePlumber / PipeWire-Pulse)."
+        fi
+    fi
+    return 0
+}
+
 start_idle_locker() {
     lock_cmd=$(resolve_giri_lock || true)
     if [ -z "$lock_cmd" ]; then
@@ -511,9 +523,10 @@ if command -v dunst >/dev/null 2>&1; then
     fi
 fi
 
-# 3b. Start PolicyKit authentication agent, NetworkManager applet, and secure idle lock hook
+# 3b. Start PolicyKit authentication agent, NetworkManager applet, PipeWire audio stack, and secure idle lock hook
 start_polkit_agent
 start_network_applet
+start_audio_stack
 start_idle_locker
 
 # 4. Only set root background via feh when falling back to Python shell (giri-space-native paints DesktopSurface directly)

@@ -263,6 +263,28 @@ TEST(OsRollbackTest, Group9To16_SnapshotRollbackUserDataAndCorruptionSafety) {
     auto decBootFail = girishell::OsRollbackManager::evaluateRecoveryAction(fb, healthy);
     EXPECT_TRUE(decBootFail.triggerRollback);
 
+    // Post-rollback deferred verification: ROLLBACK_PENDING_REBOOT -> ROLLBACK_COMPLETE (or retry / cap)
+    girishell::RecoveryMetadata rbPend = fb;
+    rbPend.state = girishell::RecoveryState::RollbackPendingReboot;
+    rbPend.bootAttempts = 0;
+    rbPend.maxBootAttempts = 3;
+    auto decRbOk = girishell::OsRollbackManager::evaluateRecoveryAction(rbPend, healthy);
+    EXPECT_TRUE(decRbOk.markSuccess);
+    EXPECT_FALSE(decRbOk.triggerRollback);
+    EXPECT_EQ(decRbOk.nextState, girishell::RecoveryState::RollbackComplete);
+
+    girishell::SystemHealthReport unhealthy;
+    unhealthy.criticalServicesOk = false;
+    auto decRbRetry = girishell::OsRollbackManager::evaluateRecoveryAction(rbPend, unhealthy);
+    EXPECT_FALSE(decRbRetry.markSuccess);
+    EXPECT_FALSE(decRbRetry.triggerRollback);
+    EXPECT_EQ(decRbRetry.nextState, girishell::RecoveryState::RollbackPendingReboot);
+
+    rbPend.bootAttempts = 3;
+    auto decRbMax = girishell::OsRollbackManager::evaluateRecoveryAction(rbPend, unhealthy);
+    EXPECT_TRUE(decRbMax.enterRecoveryRequired);
+    EXPECT_EQ(decRbMax.nextState, girishell::RecoveryState::RecoveryRequired);
+
     // Simulate failed migration modifying OS files AND user creating a brand-new file in /home
     writeFile(root / "etc" / "os-release", "VERSION_CODENAME=trixie\nVERSION_ID=13\n");
     writeFile(root / "usr" / "bin" / "giri-demo", "BROKEN-trixie-binary");

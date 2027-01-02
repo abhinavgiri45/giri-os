@@ -208,6 +208,22 @@ const char* OsRollbackManager::stateName(RecoveryState st) noexcept {
         case RecoveryState::PackageConfiguration: return "PACKAGE_CONFIGURATION";
         case RecoveryState::InitramfsRebuilt: return "INITRAMFS_REBUILT";
         case RecoveryState::BootloaderUpdated: return "BOOTLOADER_UPDATED";
+        case RecoveryState::RollbackPendingReboot:
+            if (meta.bootAttempts >= meta.maxBootAttempts) {
+                d.enterRecoveryRequired = true;
+                d.nextState = RecoveryState::RecoveryRequired;
+                d.reason = "Post-rollback boot verification exceeded max attempts (" + std::to_string(meta.bootAttempts) + ").";
+                return d;
+            }
+            if (!health.isHealthy()) {
+                d.nextState = RecoveryState::RollbackPendingReboot;
+                d.reason = "Post-rollback health check incomplete; retry deferred until next boot.";
+                return d;
+            }
+            d.markSuccess = true;
+            d.nextState = RecoveryState::RollbackComplete;
+            d.reason = "Post-rollback health verification passed on restored OS.";
+            return d;
         case RecoveryState::FirstBootPending: return "FIRST_BOOT_PENDING";
         case RecoveryState::HealthCheck: return "HEALTH_CHECK";
         case RecoveryState::Success: return "SUCCESS";
@@ -215,6 +231,7 @@ const char* OsRollbackManager::stateName(RecoveryState st) noexcept {
         case RecoveryState::RollbackPending: return "ROLLBACK_PENDING";
         case RecoveryState::RollbackInProgress: return "ROLLBACK_IN_PROGRESS";
         case RecoveryState::RollbackVerification: return "ROLLBACK_VERIFICATION";
+        case RecoveryState::RollbackPendingReboot: return "ROLLBACK_PENDING_REBOOT";
         case RecoveryState::RollbackComplete: return "ROLLBACK_COMPLETE";
         case RecoveryState::RecoveryRequired: return "RECOVERY_REQUIRED";
     }
@@ -237,6 +254,7 @@ bool OsRollbackManager::parseState(const std::string& raw, RecoveryState& out) n
         {"ROLLBACK_PENDING", RecoveryState::RollbackPending},
         {"ROLLBACK_IN_PROGRESS", RecoveryState::RollbackInProgress},
         {"ROLLBACK_VERIFICATION", RecoveryState::RollbackVerification},
+        {"ROLLBACK_PENDING_REBOOT", RecoveryState::RollbackPendingReboot},
         {"ROLLBACK_COMPLETE", RecoveryState::RollbackComplete},
         {"RECOVERY_REQUIRED", RecoveryState::RecoveryRequired}
     };
@@ -676,6 +694,22 @@ RecoveryDecision OsRollbackManager::evaluateRecoveryAction(const RecoveryMetadat
             d.triggerRollback = true;
             d.nextState = RecoveryState::RollbackPending;
             d.reason = "Detected interrupted or failed upgrade in state " + std::string(stateName(meta.state)) + ".";
+            return d;
+        case RecoveryState::RollbackPendingReboot:
+            if (meta.bootAttempts >= meta.maxBootAttempts) {
+                d.enterRecoveryRequired = true;
+                d.nextState = RecoveryState::RecoveryRequired;
+                d.reason = "Post-rollback boot verification exceeded max attempts (" + std::to_string(meta.bootAttempts) + ").";
+                return d;
+            }
+            if (!health.isHealthy()) {
+                d.nextState = RecoveryState::RollbackPendingReboot;
+                d.reason = "Post-rollback health check incomplete; retry deferred until next boot.";
+                return d;
+            }
+            d.markSuccess = true;
+            d.nextState = RecoveryState::RollbackComplete;
+            d.reason = "Post-rollback health verification passed on restored OS.";
             return d;
         case RecoveryState::FirstBootPending:
         case RecoveryState::HealthCheck:

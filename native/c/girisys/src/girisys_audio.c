@@ -317,6 +317,7 @@ giri_sys_status_t giri_sys_set_audio_mute(bool muted) {
 typedef struct mic_query_ctx {
     bool done;
     bool failed;
+    bool fallback_used;
     char default_source[128];
     giri_sys_mic_t result;
 } mic_query_ctx_t;
@@ -325,13 +326,77 @@ typedef struct mic_mute_ctx {
     bool done;
     bool failed;
     bool target_mute;
+    bool matched;
     char default_source[128];
 } mic_mute_ctx_t;
 
-static void on_source_info(pa_context *c, const pa_source_info *i, int eol, void *userdata) {
+static bool is_real_capture_source(const pa_source_info *i) {
+    if (!i || !i->name || i->name[0] == '\0') {
+        return false;
+    }
+    if (i->monitor_of_sink != PA_INVALID_INDEX) {
+        return false;
+    }
+    if (strstr(i->name, ".monitor") != NULL) {
+        return false;
+    }
+    return true;
+}
+
+static void fill_mic_from_source(giri_sys_mic_t *dst, const pa_source_info *i) {
+    pa_volume_t avg = pa_cvolume_avg(&i->volume);
+    double pct = ((double)avg / (double)PA_VOLUME_NORM) * 100.0;
+    if (pct < 0.0) {
+        pct = 0.0;
+    }
+    if (pct > 150.0) {
+        pct = 150.0;
+    }
+    dst->available = true;
+    dst->volume_pct = (uint32_t)(pct + 0.5);
+    dst->muted = (i->mute != 0);
+    snprintf(dst->source_name, sizeof(dst->source_name), "%s",
+             i->description ? i->description : i->name);
+}
+
+static void on_mic_fallback_list(pa_context *c, const pa_source_info *i, int eol, void *userdata) {
     mic_query_ctx_t *q = (mic_query_ctx_t *)userdata;
     (void)c;
     if (eol > 0) {
+        if (!q->result.available) {
+            q->failed = true;
+        }
+        q->done = true;
+        return;
+    }
+    if (eol < 0 || !i) {
+        if (!q->result.available) {
+            q->failed = true;
+        }
+        q->done = true;
+        return;
+    }
+    if (!q->result.available && is_real_capture_source(i)) {
+        snprintf(q->default_source, sizeof(q->default_source), "%s", i->name);
+        fill_mic_from_source(&q->result, i);
+    }
+}
+
+static void on_source_info(pa_context *c, const pa_source_info *i, int eol, void *userdata) {
+    mic_query_ctx_t *q = (mic_query_ctx_t *)userdata;
+    if (eol > 0) {
+        if (!q->result.available && !q->fallback_used) {
+            pa_operation *op;
+            q->fallback_used = true;
+            op = pa_context_get_source_info_list(c, on_mic_fallback_list, q);
+            if (!op) {
+                q->failed = true;
+                q->done = true;
+            } else {
+                pa_operation_unref(op);
+            }
+            return;
+        }
         q->done = true;
         return;
     }
@@ -340,40 +405,42 @@ static void on_source_info(pa_context *c, const pa_source_info *i, int eol, void
         q->done = true;
         return;
     }
-    /* Never report an output loopback monitor source as an operational microphone. */
-    if (i->monitor_of_sink != PA_INVALID_INDEX ||
-        (i->name && strstr(i->name, ".monitor") != NULL)) {
-        q->result.available = false;
-        q->done = true;
+    /* Never report an output loopback monitor source as an operational microphone;
+       fall back to enumerating real capture sources when default is a monitor. */
+    if (!is_real_capture_source(i)) {
+        if (!q->fallback_used) {
+            pa_operation *op;
+            q->fallback_used = true;
+            op = pa_context_get_source_info_list(c, on_mic_fallback_list, q);
+            if (!op) {
+                q->failed = true;
+                q->done = true;
+            } else {
+                pa_operation_unref(op);
+            }
+            return;
+        }
         return;
     }
-    {
-        pa_volume_t avg = pa_cvolume_avg(&i->volume);
-        double pct = ((double)avg / (double)PA_VOLUME_NORM) * 100.0;
-        if (pct < 0.0) {
-            pct = 0.0;
-        }
-        if (pct > 150.0) {
-            pct = 150.0;
-        }
-        q->result.available = true;
-        q->result.volume_pct = (uint32_t)(pct + 0.5);
-        q->result.muted = (i->mute != 0);
-        snprintf(q->result.source_name, sizeof(q->result.source_name), "%s",
-                 i->description ? i->description : (i->name ? i->name : "Default Mic"));
-        q->done = true;
-    }
+    fill_mic_from_source(&q->result, i);
+    q->done = true;
 }
 
 static void on_mic_server_info(pa_context *c, const pa_server_info *i, void *userdata) {
     mic_query_ctx_t *q = (mic_query_ctx_t *)userdata;
     const char *src = (i && i->default_source_name && i->default_source_name[0] != '\0')
         ? i->default_source_name
-        : "@DEFAULT_SOURCE@";
+        : "";
     pa_operation *op;
-    if (strstr(src, ".monitor") != NULL) {
-        q->failed = true;
-        q->done = true;
+    if (src[0] == '\0' || strstr(src, ".monitor") != NULL) {
+        q->fallback_used = true;
+        op = pa_context_get_source_info_list(c, on_mic_fallback_list, q);
+        if (!op) {
+            q->failed = true;
+            q->done = true;
+        } else {
+            pa_operation_unref(op);
+        }
         return;
     }
     snprintf(q->default_source, sizeof(q->default_source), "%s", src);
@@ -412,15 +479,50 @@ static void on_mic_mute_success(pa_context *c, int success, void *userdata) {
     m->done = true;
 }
 
+static void on_mic_mute_fallback_list(pa_context *c, const pa_source_info *i, int eol, void *userdata) {
+    mic_mute_ctx_t *m = (mic_mute_ctx_t *)userdata;
+    if (eol > 0) {
+        if (!m->matched) {
+            m->failed = true;
+            m->done = true;
+        }
+        return;
+    }
+    if (eol < 0 || !i) {
+        if (!m->matched) {
+            m->failed = true;
+            m->done = true;
+        }
+        return;
+    }
+    if (!m->matched && is_real_capture_source(i)) {
+        pa_operation *op;
+        m->matched = true;
+        snprintf(m->default_source, sizeof(m->default_source), "%s", i->name);
+        op = pa_context_set_source_mute_by_name(c, i->name, m->target_mute ? 1 : 0, on_mic_mute_success, m);
+        if (!op) {
+            m->failed = true;
+            m->done = true;
+        } else {
+            pa_operation_unref(op);
+        }
+    }
+}
+
 static void on_mic_mute_server_info(pa_context *c, const pa_server_info *i, void *userdata) {
     mic_mute_ctx_t *m = (mic_mute_ctx_t *)userdata;
     const char *src = (i && i->default_source_name && i->default_source_name[0] != '\0')
         ? i->default_source_name
-        : "@DEFAULT_SOURCE@";
+        : "";
     pa_operation *op;
-    if (strstr(src, ".monitor") != NULL) {
-        m->failed = true;
-        m->done = true;
+    if (src[0] == '\0' || strstr(src, ".monitor") != NULL) {
+        op = pa_context_get_source_info_list(c, on_mic_mute_fallback_list, m);
+        if (!op) {
+            m->failed = true;
+            m->done = true;
+        } else {
+            pa_operation_unref(op);
+        }
         return;
     }
     snprintf(m->default_source, sizeof(m->default_source), "%s", src);
@@ -656,6 +758,7 @@ typedef struct audio_simple_ctx {
     bool is_mic_vol;
     uint32_t level_pct;
     const char *target_name;
+    bool matched;
     bool done;
     bool failed;
 } audio_simple_ctx_t;
@@ -681,10 +784,38 @@ static void on_mic_vol_source_cb(pa_context *ctx, const pa_source_info *info, in
     if (!op) { s->failed = true; s->done = true; } else pa_operation_unref(op);
 }
 
+static void on_mic_vol_fallback_list_cb(pa_context *ctx, const pa_source_info *info, int eol, void *ud) {
+    audio_simple_ctx_t *s = (audio_simple_ctx_t *)ud;
+    if (eol > 0 || eol < 0 || !info) {
+        if (!s->matched && !s->done) {
+            s->failed = true;
+            s->done = true;
+        }
+        return;
+    }
+    if (!s->matched && is_real_capture_source(info)) {
+        pa_cvolume cv = info->volume;
+        uint32_t clamped = s->level_pct > 100U ? 100U : s->level_pct;
+        pa_volume_t pv = (pa_volume_t)(((unsigned long long)clamped * (unsigned long long)PA_VOLUME_NORM) / 100ULL);
+        s->matched = true;
+        pa_cvolume_set(&cv, cv.channels > 0 ? cv.channels : 1, pv);
+        pa_operation *op = pa_context_set_source_volume_by_name(ctx, info->name, &cv, on_simple_success_cb, s);
+        if (!op) { s->failed = true; s->done = true; } else pa_operation_unref(op);
+    }
+}
+
 static void on_simple_server_cb(pa_context *ctx, const pa_server_info *info, void *ud) {
     audio_simple_ctx_t *s = (audio_simple_ctx_t *)ud;
-    if (!info || !info->default_source_name) { s->failed = true; s->done = true; return; }
-    pa_operation *op = pa_context_get_source_info_by_name(ctx, info->default_source_name, on_mic_vol_source_cb, s);
+    const char *src = (info && info->default_source_name && info->default_source_name[0] != '\0')
+        ? info->default_source_name
+        : "";
+    pa_operation *op;
+    if (src[0] == '\0' || strstr(src, ".monitor") != NULL) {
+        op = pa_context_get_source_info_list(ctx, on_mic_vol_fallback_list_cb, s);
+        if (!op) { s->failed = true; s->done = true; } else pa_operation_unref(op);
+        return;
+    }
+    op = pa_context_get_source_info_by_name(ctx, src, on_mic_vol_source_cb, s);
     if (!op) { s->failed = true; s->done = true; } else pa_operation_unref(op);
 }
 

@@ -8,10 +8,13 @@ linux-headers-amd64
 firmware-linux
 firmware-linux-free
 firmware-linux-nonfree
+firmware-sof-signed
+firmware-intel-sound
 firmware-iwlwifi
 firmware-realtek
 firmware-atheros
 firmware-brcm80211
+bluez-firmware
 intel-microcode
 amd64-microcode
 

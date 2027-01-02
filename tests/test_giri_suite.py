@@ -1515,6 +1515,50 @@ class TestGiriOSCore(unittest.TestCase):
             rm = re.search(rf'"{rtl_code}".*?\btrue\b', loc, re.DOTALL)
             self.assertIsNotNone(rm, f"Expected rtl=true for {rtl_code}")
 
+    def test_43_audio_mic_firmware_rollback_deferral_and_updater_refresh(self):
+        """Regression checks for SOF/ALSA/BT firmware, .monitor fallback, ROLLBACK_PENDING_REBOOT, and updater refresh."""
+        def _rd(*parts):
+            with open(os.path.join(ROOT_DIR, *parts), "r", encoding="utf-8") as f:
+                return f.read()
+
+        core_list = _rd("build", "live-build", "config", "package-lists", "giri-core.list.chroot")
+        for pkg in ("firmware-sof-signed", "firmware-intel-sound", "bluez-firmware", "firmware-iwlwifi", "firmware-realtek", "firmware-atheros", "firmware-brcm80211"):
+            self.assertIn(pkg, core_list)
+
+        desk_list = _rd("build", "live-build", "config", "package-lists", "giri-desktop.list.chroot")
+        for pkg in ("pipewire", "pipewire-pulse", "pipewire-alsa", "wireplumber", "libspa-0.2-bluetooth", "alsa-utils", "alsa-ucm-conf", "v4l-utils"):
+            self.assertIn(pkg, desk_list)
+
+        audio_c = _rd("native", "c", "girisys", "src", "girisys_audio.c")
+        self.assertIn("is_real_capture_source", audio_c)
+        self.assertIn("on_mic_fallback_list", audio_c)
+        self.assertIn("on_mic_mute_fallback_list", audio_c)
+        self.assertIn("on_mic_vol_fallback_list_cb", audio_c)
+
+        ctrl_cpp = _rd("native", "cpp", "giri-control-native", "src", "main.cpp")
+        self.assertIn("Test Microphone (3s)", ctrl_cpp)
+        self.assertIn("if (micOk || listedSrcs)", ctrl_cpp)
+
+        sess = _rd("desktop", "giri-space", "session", "giri-session")
+        self.assertIn("start_audio_stack", sess)
+        self.assertIn("pipewire.socket pipewire-pulse.socket wireplumber.service", sess)
+
+        py_shell = _rd("desktop", "giri-space", "shell", "giri_space.py")
+        self.assertNotIn("No Blur", py_shell)
+
+        hook98 = _rd("build", "live-build", "config", "hooks", "live", "98-verify-giri-session.hook.chroot")
+        self.assertNotIn("Name=Giri Space (", hook98)
+        self.assertIn("Name=Giri Horizon (Classic)", hook98)
+
+        mig = _rd("system", "bin", "giri-migrate-helper")
+        self.assertIn("ROLLBACK_PENDING_REBOOT", mig)
+        self.assertIn("ROLLBACK_REBOOT_REQUIRED", mig)
+        self.assertNotIn("systemctl restart apparmor.service", mig)
+
+        upd = _rd("native", "cpp", "giri-update-native", "src", "main.cpp")
+        self.assertIn("Giri OS 0.1.0-beta.1", upd)
+        self.assertIn("runSimulateUpgradeCheck()", upd)
+        self.assertIn("Update check could not verify metadata", upd)
 
 
 if __name__ == "__main__":

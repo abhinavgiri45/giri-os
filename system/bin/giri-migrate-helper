@@ -665,24 +665,37 @@ PYEOF
     if command -v ldconfig >/dev/null 2>&1; then
         (umask 022; ldconfig) || true
     fi
-    if command -v systemctl >/dev/null 2>&1 && systemctl is-enabled --quiet apparmor.service 2>/dev/null; then
-        (umask 022; systemctl restart apparmor.service) || true
-    fi
     if command -v update-initramfs >/dev/null 2>&1; then
-        (umask 022; update-initramfs -u -k all) || true
+        if ! (umask 022; update-initramfs -u -k all); then
+            write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "post-rollback initramfs rebuild failed"
+            log_msg "rollback FAILED: initramfs rebuild error"
+            exit 74
+        fi
     fi
-    (umask 022; reinstall_bootloader) || true
-    if command -v update-grub >/dev/null 2>&1; then
-        (umask 022; update-grub) || true
-    fi
-    if ! run_health_check; then
-        write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "Post-rollback health check failed"
-        log_msg "rollback FAILED: post-rollback health check"
+    if ! (umask 022; reinstall_bootloader); then
+        write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "post-rollback bootloader reinstall failed"
+        log_msg "rollback FAILED: bootloader reinstall error"
         exit 74
     fi
-    write_state "ROLLBACK_COMPLETE" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "OS restored cleanly; /home and accounts preserved"
-    log_msg "rollback complete id=${_sid}"
-    echo "ROLLBACK_COMPLETE id=${_sid}"
+    if command -v update-grub >/dev/null 2>&1; then
+        if ! (umask 022; update-grub); then
+            write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "post-rollback update-grub failed"
+            log_msg "rollback FAILED: update-grub error"
+            exit 74
+        fi
+    fi
+    if ! ls /boot/vmlinuz-* >/dev/null 2>&1 || ! ls /boot/initrd.img-* >/dev/null 2>&1 || [ ! -s /boot/grub/grub.cfg ]; then
+        write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "required boot artifacts missing after rollback"
+        log_msg "rollback FAILED: missing kernel/initramfs/grub.cfg after rollback"
+        exit 74
+    fi
+    # Do NOT restart AppArmor or run service health checks against the foreign pre-reboot PID 1.
+    # Record durable ROLLBACK_PENDING_REBOOT so giri-upgrade-recovery.service verifies the
+    # restored OS cleanly on first boot under the restored kernel and transitions to ROLLBACK_COMPLETE.
+    write_state "ROLLBACK_PENDING_REBOOT" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "0" "OS restored; reboot required for post-rollback verification"
+    log_msg "rollback staged ROLLBACK_PENDING_REBOOT id=${_sid}"
+    echo "ROLLBACK_PENDING_REBOOT id=${_sid}"
+    echo "ROLLBACK_REBOOT_REQUIRED"
 }
 
 case "$ACTION" in
@@ -814,6 +827,32 @@ case "$ACTION" in
             UPGRADE_STARTED|PACKAGE_CONFIGURATION|INITRAMFS_REBUILT|BOOTLOADER_UPDATED|FAILURE|ROLLBACK_PENDING|ROLLBACK_IN_PROGRESS|ROLLBACK_VERIFICATION)
                 log_msg "recover: interrupted state=${_cur} -> automatic rollback"
                 do_rollback
+                ;;
+            ROLLBACK_PENDING_REBOOT)
+                _next_att=$((_att + 1))
+                _rb_ok=1
+                _cur_codename="$(detect_src_codename)"
+                if [ -n "$_src" ] && [ "$_cur_codename" != "$_src" ]; then
+                    log_msg "recover: ROLLBACK_PENDING_REBOOT release mismatch expected=${_src} got=${_cur_codename}"
+                    _rb_ok=0
+                fi
+                if [ ! -s /etc/passwd ] || [ ! -s /etc/shadow ]; then
+                    log_msg "recover: ROLLBACK_PENDING_REBOOT account DB missing or empty"
+                    _rb_ok=0
+                fi
+                if ! run_health_check; then
+                    log_msg "recover: ROLLBACK_PENDING_REBOOT health check failed (attempt ${_next_att}/${_max})"
+                    _rb_ok=0
+                fi
+                if [ "$_rb_ok" -eq 1 ]; then
+                    write_state "ROLLBACK_COMPLETE" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "$_next_att" "OS restored and post-reboot health verified; /home and accounts preserved"
+                    log_msg "recover: post-rollback verification PASSED on ${_cur_codename}; finalized ROLLBACK_COMPLETE"
+                elif [ "$_next_att" -ge "$_max" ]; then
+                    write_state "RECOVERY_REQUIRED" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "$_next_att" "Post-rollback verification exceeded max boot attempts"
+                    log_msg "recover: post-rollback verification exceeded max attempts (${_next_att}/${_max}) -> RECOVERY_REQUIRED"
+                else
+                    write_state "ROLLBACK_PENDING_REBOOT" "$_src" "$_tgt" "$_sid" "$_bk" "$_sdir" "$_mhash" "$_next_att" "Post-rollback verification pending retry"
+                fi
                 ;;
             FIRST_BOOT_PENDING|HEALTH_CHECK)
                 _next_att=$((_att + 1))

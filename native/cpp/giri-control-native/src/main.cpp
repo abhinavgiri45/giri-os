@@ -59,6 +59,7 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTimeZone>
 #include <QTreeWidget>
@@ -1461,19 +1462,23 @@ private:
         QFormLayout* inForm = nullptr;
         body->addWidget(makeCard(QStringLiteral("Microphone & Input"), QString(), inForm));
         giri_sys_mic_t mic{};
-        if (giri_sys_query_mic(&mic) == GIRI_SYS_OK && mic.available) {
+        const bool micOk = (giri_sys_query_mic(&mic) == GIRI_SYS_OK && mic.available);
+        giri_sys_audio_dev_t srcs[16]{};
+        size_t srcCnt = 0;
+        const bool listedSrcs = (giri_sys_list_audio_sources(srcs, 16U, &srcCnt) == GIRI_SYS_OK && srcCnt > 0);
+        if (micOk || listedSrcs) {
             auto* srcCombo = new QComboBox;
             srcCombo->setAccessibleName(QStringLiteral("Default input microphone"));
-            giri_sys_audio_dev_t srcs[16]{};
-            size_t srcCnt = 0;
-            if (giri_sys_list_audio_sources(srcs, 16U, &srcCnt) == GIRI_SYS_OK) {
-                int defIdx = 0;
+            int defIdx = 0;
+            if (listedSrcs) {
                 for (size_t i = 0; i < srcCnt; ++i) {
                     const QString lbl = srcs[i].description[0] ? QString::fromUtf8(srcs[i].description) : QString::fromUtf8(srcs[i].name);
                     srcCombo->addItem(lbl, QString::fromUtf8(srcs[i].name));
                     if (srcs[i].is_default) defIdx = static_cast<int>(i);
                 }
-                if (srcCnt > 0) srcCombo->setCurrentIndex(defIdx);
+                srcCombo->setCurrentIndex(defIdx);
+            } else {
+                srcCombo->addItem(QString::fromUtf8(mic.source_name), QString::fromUtf8(mic.source_name));
             }
             connect(srcCombo, &QComboBox::activated, this, [this, srcCombo](int idx) {
                 const QString nm = srcCombo->itemData(idx).toString();
@@ -1483,24 +1488,98 @@ private:
                 }
             });
             inForm->addRow(QStringLiteral("Input Device:"), srcCombo);
+
+            const int initVol = micOk ? static_cast<int>(mic.volume_pct) : srcs[defIdx].volume_pct;
+            const bool initMute = micOk ? mic.muted : srcs[defIdx].muted;
+            auto* micWrap = new QHBoxLayout;
             auto* micSlider = new QSlider(Qt::Horizontal);
             micSlider->setRange(0, 100);
-            micSlider->setValue(static_cast<int>(mic.volume_pct));
+            micSlider->setMinimumWidth(260);
+            micSlider->setValue(initVol);
             micSlider->setAccessibleName(QStringLiteral("Microphone volume"));
+            auto* micVal = new QLabel(QStringLiteral("%1%").arg(initVol));
+            micVal->setFixedWidth(44);
+            connect(micSlider, &QSlider::valueChanged, this, [this, micSlider, micVal](int v) {
+                micVal->setText(QStringLiteral("%1%").arg(v));
+                if (!micSlider->isSliderDown()) {
+                    const bool ok = (giri_sys_set_mic_volume(static_cast<uint32_t>(v)) == GIRI_SYS_OK);
+                    m_statusMsg->setText(ok ? QStringLiteral("Microphone volume updated.") : QStringLiteral("Failed to update microphone volume."));
+                }
+            });
             connect(micSlider, &QSlider::sliderReleased, this, [this, micSlider]() {
                 const bool ok = (giri_sys_set_mic_volume(static_cast<uint32_t>(micSlider->value())) == GIRI_SYS_OK);
                 m_statusMsg->setText(ok ? QStringLiteral("Microphone volume updated.") : QStringLiteral("Failed to update microphone volume."));
             });
-            inForm->addRow(QStringLiteral("Input Volume:"), micSlider);
+            micWrap->addWidget(micSlider, 1);
+            micWrap->addWidget(micVal);
+            auto* mw = new QWidget;
+            mw->setLayout(micWrap);
+            inForm->addRow(QStringLiteral("Input Volume:"), mw);
+
             auto* micMuteChk = new QCheckBox(QStringLiteral("Mute microphone"));
             micMuteChk->setAccessibleName(QStringLiteral("Mute microphone"));
-            micMuteChk->setChecked(mic.muted);
+            micMuteChk->setChecked(initMute);
             connect(micMuteChk, &QCheckBox::toggled, this, [this](bool m) {
                 const bool ok = (giri_sys_set_mic_mute(m) == GIRI_SYS_OK);
                 m_statusMsg->setText(ok ? (m ? QStringLiteral("Microphone muted.") : QStringLiteral("Microphone unmuted."))
                                         : QStringLiteral("Failed to change microphone mute."));
             });
             inForm->addRow(QStringLiteral("Mic Mute:"), micMuteChk);
+
+            auto* testMicBtn = new QPushButton(QStringLiteral("Test Microphone (3s)"));
+            testMicBtn->setAccessibleName(QStringLiteral("Record and play back a 3-second microphone test"));
+            auto* testMicLbl = new QLabel(QStringLiteral("Temporary test clip is deleted automatically after playback."));
+            testMicLbl->setWordWrap(true);
+            connect(testMicBtn, &QPushButton::clicked, this, [this, testMicBtn, testMicLbl]() {
+                const QString arec = QStandardPaths::findExecutable(QStringLiteral("arecord"));
+                const QString aplay = QStandardPaths::findExecutable(QStringLiteral("aplay"));
+                if (arec.isEmpty()) {
+                    testMicLbl->setText(QStringLiteral("Recording tool (arecord / alsa-utils) is not installed."));
+                    return;
+                }
+                testMicBtn->setEnabled(false);
+                testMicLbl->setText(QStringLiteral("Recording 3-second test clip..."));
+                QApplication::processEvents();
+                QTemporaryDir tmpDir;
+                if (!tmpDir.isValid()) {
+                    testMicLbl->setText(QStringLiteral("Unable to create temporary directory for microphone test."));
+                    testMicBtn->setEnabled(true);
+                    return;
+                }
+                const QString wavPath = tmpDir.filePath(QStringLiteral("mic-test.wav"));
+                QProcess rec;
+                rec.start(arec, {QStringLiteral("-q"), QStringLiteral("-d"), QStringLiteral("3"),
+                                 QStringLiteral("-f"), QStringLiteral("S16_LE"), QStringLiteral("-r"),
+                                 QStringLiteral("16000"), QStringLiteral("-c"), QStringLiteral("1"), wavPath});
+                const bool finished = rec.waitForFinished(8000);
+                QFile f(wavPath);
+                if (!finished || rec.exitCode() != 0 || !f.open(QIODevice::ReadOnly) || f.size() <= 44) {
+                    testMicLbl->setText(QStringLiteral("Microphone capture failed (check device mute, profile, and permissions)."));
+                    testMicBtn->setEnabled(true);
+                    return;
+                }
+                const QByteArray pcm = f.readAll().mid(44);
+                f.close();
+                int peak = 0;
+                const auto* samples = reinterpret_cast<const qint16*>(pcm.constData());
+                const int nSamp = static_cast<int>(pcm.size() / 2);
+                for (int i = 0; i < nSamp; ++i) {
+                    const int v = std::abs(static_cast<int>(samples[i]));
+                    if (v > peak) peak = v;
+                }
+                const int peakPct = (peak * 100) / 32767;
+                if (!aplay.isEmpty()) {
+                    QProcess play;
+                    play.start(aplay, {QStringLiteral("-q"), wavPath});
+                    (void)play.waitForFinished(6000);
+                }
+                testMicLbl->setText(QStringLiteral("Captured %1 bytes • peak level %2% (temp clip deleted).")
+                    .arg(pcm.size()).arg(peakPct));
+                m_statusMsg->setText(QStringLiteral("Microphone test complete (peak %1%).").arg(peakPct));
+                testMicBtn->setEnabled(true);
+            });
+            inForm->addRow(QStringLiteral("Capture Test:"), testMicBtn);
+            inForm->addRow(QString(), testMicLbl);
         } else {
             inForm->addRow(QStringLiteral("Microphone:"), new QLabel(QStringLiteral("No physical microphone input device detected.")));
         }

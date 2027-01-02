@@ -159,20 +159,34 @@ struct ParsedPendingPkg {
     QString candidateVer;
     std::uint64_t sizeBytes = 0;
     QString sizeText;
+    QString description;
 };
 
-std::uint64_t queryPackageSizeBytes(const QString& pkgName, const QString& candidateVer) {
-    if (pkgName.isEmpty() || candidateVer.isEmpty()) return 0;
+struct PkgMetadataHint {
+    std::uint64_t sizeBytes = 0;
+    QString description;
+};
+
+PkgMetadataHint queryPackageMeta(const QString& pkgName, const QString& candidateVer) {
+    PkgMetadataHint hint;
+    if (pkgName.isEmpty() || candidateVer.isEmpty()) return hint;
     QProcess p;
     p.start(QStringLiteral("apt-cache"), {QStringLiteral("show"), pkgName + QStringLiteral("=") + candidateVer});
-    if (!p.waitForFinished(2500) || p.exitCode() != 0) return 0;
+    if (!p.waitForFinished(2500) || p.exitCode() != 0) return hint;
     const QString out = QString::fromUtf8(p.readAllStandardOutput());
     const QRegularExpression sizeRe(QStringLiteral("(?m)^Size:\\s*([0-9]+)\\s*$"));
-    const auto m = sizeRe.match(out);
-    if (!m.hasMatch()) return 0;
-    bool ok = false;
-    const std::uint64_t b = m.captured(1).toULongLong(&ok);
-    return ok ? b : 0;
+    const auto sm = sizeRe.match(out);
+    if (sm.hasMatch()) {
+        bool ok = false;
+        const std::uint64_t b = sm.captured(1).toULongLong(&ok);
+        if (ok) hint.sizeBytes = b;
+    }
+    const QRegularExpression descRe(QStringLiteral("(?m)^Description(?:-en)?:\\s*(.+)\\s*$"));
+    const auto dm = descRe.match(out);
+    if (dm.hasMatch()) {
+        hint.description = dm.captured(1).trimmed();
+    }
+    return hint;
 }
 
 std::vector<ParsedPendingPkg> parsePendingPackages(const QString& aptSimOut) {
@@ -194,8 +208,10 @@ std::vector<ParsedPendingPkg> parsePendingPackages(const QString& aptSimOut) {
         const auto cit = catMap.find(pkg.toStdString());
         if (cit != catMap.end()) cat = cit->second;
         else cat = UpdateClient::categorizePackageUpdate(pkg.toStdString(), origin);
-        const std::uint64_t sz = queryPackageSizeBytes(pkg, newVer);
-        rows.push_back({pkg, detailedCategoryLabel(pkg, cat), curVer, newVer, sz, sz > 0 ? formatBytesHuman(sz) : QStringLiteral("—")});
+        const PkgMetadataHint meta = queryPackageMeta(pkg, newVer);
+        rows.push_back({pkg, detailedCategoryLabel(pkg, cat), curVer, newVer, meta.sizeBytes,
+                        meta.sizeBytes > 0 ? formatBytesHuman(meta.sizeBytes) : QStringLiteral("—"),
+                        meta.description});
     }
     return rows;
 }
@@ -236,7 +252,7 @@ public:
         titleWrap->setSpacing(1);
         auto* title = new QLabel(QStringLiteral("Giri Update"));
         title->setObjectName(QStringLiteral("Title"));
-        auto* sub = new QLabel(QStringLiteral("Giri OS 0.1  •  Debian %1 base  •  Keep Giri OS secure and up to date")
+        auto* sub = new QLabel(QStringLiteral("Giri OS 0.1.0-beta.1  •  Debian %1 base  •  Keep Giri OS secure and up to date")
             .arg(QString::fromStdString(m_client.readOsRelease().debianCodename)));
         sub->setObjectName(QStringLiteral("Muted"));
         titleWrap->addWidget(title);
@@ -649,6 +665,57 @@ private:
 
     void runCheckForUpdates() {
         if (m_proc && m_proc->state() != QProcess::NotRunning) return;
+        const bool skipRefresh = qEnvironmentVariableIsSet("GIRI_UPDATE_SKIP_REFRESH");
+        if (!skipRefresh && privilegedHelperAvailable()) {
+            const QString wrapper = resolveHelperWrapper(QStringLiteral("refresh"));
+            if (!wrapper.isEmpty()) {
+                if (!m_opLock.acquire()) {
+                    setUiState(UiState::Failed, QStringLiteral("Another update is in progress"),
+                               QStringLiteral("Please wait for Giri Store or another update task to finish, then try again."));
+                    return;
+                }
+                m_cancelledByUser = false;
+                m_log->clear();
+                setUiState(UiState::Checking, QStringLiteral("Checking for updates…"),
+                           QStringLiteral("Refreshing signed repository metadata and checking for security fixes."));
+                m_proc = new QProcess(this);
+                connect(m_proc, &QProcess::readyReadStandardOutput, this, [this]() {
+                    if (m_proc) m_log->appendPlainText(QString::fromUtf8(m_proc->readAllStandardOutput()).trimmed());
+                });
+                connect(m_proc, &QProcess::readyReadStandardError, this, [this]() {
+                    if (m_proc) m_log->appendPlainText(QString::fromUtf8(m_proc->readAllStandardError()).trimmed());
+                });
+                connect(m_proc, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus exitStatus) {
+                    const bool ok = (!m_cancelledByUser && exitStatus == QProcess::NormalExit && exitCode == 0);
+                    m_opLock.release();
+                    if (m_proc) { m_proc->deleteLater(); m_proc = nullptr; }
+                    if (m_cancelledByUser) {
+                        m_lastCheckedStr = QString::fromStdString(utcNowIso());
+                        setUiState(UiState::UpToDate, QStringLiteral("Check cancelled"),
+                                   QStringLiteral("Last checked: %1").arg(m_lastCheckedStr));
+                        return;
+                    }
+                    if (!ok) {
+                        m_lastCheckedStr = QString::fromStdString(utcNowIso());
+                        setUiState(UiState::Failed, QStringLiteral("Update check could not verify metadata"),
+                                   QStringLiteral("Signature, repository, or network verification failed. Open Advanced & Troubleshooting for details."));
+                        UpdateHistory hist = m_client.loadHistory();
+                        hist.lastCheckedUtc = m_lastCheckedStr.toStdString();
+                        hist.lastResult = "refresh_failed";
+                        (void)m_client.saveHistoryAtomic(hist);
+                        return;
+                    }
+                    runSimulateUpgradeCheck();
+                });
+                m_proc->start(QStringLiteral("/usr/bin/pkexec"), {wrapper});
+                return;
+            }
+        }
+        runSimulateUpgradeCheck();
+    }
+
+    void runSimulateUpgradeCheck() {
+        if (m_proc && m_proc->state() != QProcess::NotRunning) return;
         if (!m_opLock.acquire()) {
             setUiState(UiState::Failed, QStringLiteral("Another update is in progress"),
                        QStringLiteral("Please wait for Giri Store or another update task to finish, then try again."));
@@ -682,8 +749,13 @@ private:
             m_friendlyList->clear();
             for (const auto& r : m_pending) {
                 m_totalDownloadBytes += r.sizeBytes;
-                auto* fi = new QListWidgetItem(QStringLiteral("%1  •  %2%3")
-                    .arg(r.name, r.category, r.sizeBytes > 0 ? (QStringLiteral("  (%1)").arg(r.sizeText)) : QString()));
+                QString itemTxt = QStringLiteral("%1  (%2 → %3)  •  %4%5")
+                    .arg(r.name, r.currentVer, r.candidateVer, r.category,
+                         r.sizeBytes > 0 ? QStringLiteral("  •  %1").arg(r.sizeText) : QString());
+                if (!r.description.isEmpty()) {
+                    itemTxt += QStringLiteral("\n%1").arg(r.description);
+                }
+                auto* fi = new QListWidgetItem(itemTxt);
                 m_friendlyList->addItem(fi);
                 auto* ti = new QTreeWidgetItem(m_pkgTree);
                 ti->setText(0, r.name);

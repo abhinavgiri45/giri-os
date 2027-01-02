@@ -17,7 +17,7 @@ if [ ! -f /usr/share/xsessions/giri-space-classic.desktop ]; then
     echo ">>> Staging missing /usr/share/xsessions/giri-space-classic.desktop..."
     cat << 'EOF' > /usr/share/xsessions/giri-space-classic.desktop
 [Desktop Entry]
-Name=Giri Space (Classic)
+Name=Giri Horizon (Classic)
 Comment=Lightweight Giri OS Desktop Environment optimized for Intel HD 2000 and legacy hardware
 Exec=/usr/bin/giri-session --profile classic
 TryExec=/usr/bin/giri-session
@@ -34,7 +34,7 @@ if [ ! -f /usr/share/xsessions/giri-space-modern.desktop ]; then
     echo ">>> Staging missing /usr/share/xsessions/giri-space-modern.desktop..."
     cat << 'EOF' > /usr/share/xsessions/giri-space-modern.desktop
 [Desktop Entry]
-Name=Giri Space (Modern)
+Name=Giri Horizon (Modern)
 Comment=Modern Giri OS Desktop Environment with hardware acceleration and fluid visual effects
 Exec=/usr/bin/giri-session --profile modern
 TryExec=/usr/bin/giri-session

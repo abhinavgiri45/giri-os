@@ -21,6 +21,7 @@ enum class RecoveryState {
     RollbackPending,
     RollbackInProgress,
     RollbackVerification,
+    RollbackPendingReboot,
     RollbackComplete,
     RecoveryRequired
 };

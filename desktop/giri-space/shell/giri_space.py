@@ -930,7 +930,7 @@ class GiriSpaceDesktop(tk.Tk):
         if mode == "glx-blur":
             return "GLX Blur Active (Picom • 24-bit Tk)"
         if mode == "xrender-fallback":
-            return "XRender Fallback (No Blur)"
+            return "XRender Translucent Glass"
         if mode == "compositor-unknown":
             return "Compositor Active (Backend Unknown)"
         return "Solid Fallback (No Compositor)"

@@ -313,7 +313,14 @@ bool DriverCatalogModel::validateDriverInstallSafety(
         return false;
     }
     if (vendorId == 0x0000U) {
-        if (allowListMatches({"pipewire", "wireplumber", "pipewire-pulse", "cups", "sane-utils", "firmware-iwlwifi", "firmware-realtek"})) {
+        if (allowListMatches({
+                "pipewire", "wireplumber", "pipewire-pulse", "pipewire-alsa",
+                "libspa-0.2-bluetooth", "alsa-utils", "alsa-ucm-conf",
+                "firmware-sof-signed", "firmware-intel-sound",
+                "bluez", "bluez-firmware", "v4l-utils",
+                "cups", "sane-utils",
+                "firmware-iwlwifi", "firmware-realtek", "firmware-atheros", "firmware-brcm80211"
+            })) {
             outReason = "Validated Debian 12 peripheral/firmware package.";
             return true;
         }

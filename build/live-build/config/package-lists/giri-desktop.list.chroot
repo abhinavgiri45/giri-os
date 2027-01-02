@@ -77,14 +77,18 @@ lightdm
 lightdm-gtk-greeter
 lightdm-gtk-greeter-settings
 
-# Audio Stack (Low Latency PipeWire)
+# Audio Stack (Low Latency PipeWire + ALSA Mixer & Bluetooth HFP/A2DP)
 pipewire
 pipewire-audio
 pipewire-pulse
 pipewire-alsa
 wireplumber
+libspa-0.2-bluetooth
+alsa-utils
+alsa-ucm-conf
 pavucontrol
 pulseaudio-utils
+v4l-utils
 
 # Native C17/C++20 & Qt6 Runtime Libraries
 libqt6core6
