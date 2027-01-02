@@ -299,6 +299,18 @@
       <skip_taskbar>yes</skip_taskbar>
       <skip_pager>yes</skip_pager>
     </application>
+    <application title="Giri Top Bar">
+      <decor>no</decor>
+      <maximized>no</maximized>
+      <skip_taskbar>yes</skip_taskbar>
+      <skip_pager>yes</skip_pager>
+    </application>
+    <application title="Giri Floating Dock">
+      <decor>no</decor>
+      <maximized>no</maximized>
+      <skip_taskbar>yes</skip_taskbar>
+      <skip_pager>yes</skip_pager>
+    </application>
     <application title="Giri Launcher">
       <decor>no</decor>
       <maximized>no</maximized>

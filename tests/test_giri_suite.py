@@ -824,6 +824,14 @@ class TestGiriOSCore(unittest.TestCase):
             s_txt = f.read()
         self.assertNotIn("- users\n", s_txt)
         self.assertIn("shellprocess@giri-user-setup", s_txt)
+        part_path = os.path.join(ROOT_DIR, "installer", "calamares", "modules", "partition.conf")
+        with open(part_path, "r", encoding="utf-8") as f:
+            part_txt = f.read()
+        self.assertNotRegex(part_txt, r'(?m)^\s*defaultPartitionTableType\s*:')
+        setup_path = os.path.join(ROOT_DIR, "installer", "calamares", "modules", "shellprocess-giri-user-setup.conf")
+        with open(setup_path, "r", encoding="utf-8") as f:
+            setup_txt = f.read()
+        self.assertIn('name: "Creating local user account and desktop session"', setup_txt)
         user_ui = os.path.join(ROOT_DIR, "native", "cpp", "giri-install-user-native", "src", "main.cpp")
         with open(user_ui, "r", encoding="utf-8") as f:
             ui_txt = f.read()
@@ -838,6 +846,17 @@ class TestGiriOSCore(unittest.TestCase):
         self.assertIn('DISPLAY="${_DISP}"', launch_txt)
         self.assertIn('XAUTHORITY="${_XAUTH}"', launch_txt)
         self.assertIn('[ -L "${_XAUTH}" ]', launch_txt)
+        self.assertIn("trap cleanup_handoff EXIT", launch_txt)
+        self.assertNotIn("exec sudo", launch_txt)
+        fb_cpp = os.path.join(ROOT_DIR, "native", "cpp", "giri-firstboot-native", "src", "main.cpp")
+        with open(fb_cpp, "r", encoding="utf-8") as f:
+            fb_txt = f.read()
+        self.assertIn("QListWidget { background: %6;", fb_txt)
+        rc_xml = os.path.join(ROOT_DIR, "system", "skel", ".config", "openbox", "rc.xml")
+        with open(rc_xml, "r", encoding="utf-8") as f:
+            rc_txt = f.read()
+        self.assertIn('title="Giri Floating Dock"', rc_txt)
+        self.assertIn('title="Giri Top Bar"', rc_txt)
         self.assertIn("account_mode", ui_txt)
         self.assertIn("password.tmp", ui_txt)
         self.assertNotIn('obj["password"]', ui_txt)

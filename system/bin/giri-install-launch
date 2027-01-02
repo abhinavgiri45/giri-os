@@ -21,9 +21,26 @@ sudo -n chown "$(id -u):$(id -g)" "${HANDOFF_DIR}" 2>/dev/null || true
 # Clean any stale handoff files from a cancelled previous run
 rm -f "${HANDOFF_JSON}" "${HANDOFF_AVATAR}" "${HANDOFF_PW}"
 
+cleanup_handoff() {
+    if [ -f "${HANDOFF_PW}" ] && [ ! -L "${HANDOFF_PW}" ]; then
+        if command -v python3 >/dev/null 2>&1; then
+            python3 - "${HANDOFF_PW}" << 'WIPEEOF' >/dev/null 2>&1 || true
+import os, sys
+p = sys.argv[1]
+sz = os.path.getsize(p)
+with open(p, "r+b") as f:
+    f.write(b"\x00" * sz)
+    f.flush()
+    os.fsync(f.fileno())
+WIPEEOF
+        fi
+    fi
+    rm -f "${HANDOFF_JSON}" "${HANDOFF_AVATAR}" "${HANDOFF_PW}"
+}
+trap cleanup_handoff EXIT
+
 if [ -x /usr/bin/giri-install-user-native ]; then
     if ! /usr/bin/giri-install-user-native --out-json "${HANDOFF_JSON}" --out-avatar "${HANDOFF_AVATAR}" --out-password "${HANDOFF_PW}"; then
-        rm -f "${HANDOFF_JSON}" "${HANDOFF_AVATAR}" "${HANDOFF_PW}"
         exit 0
     fi
 else
@@ -40,6 +57,7 @@ esac
 _XAUTH="${XAUTHORITY:-${HOME}/.Xauthority}"
 if [ -L "${_XAUTH}" ] || [ ! -f "${_XAUTH}" ]; then
     echo "giri-install-launch: warning: missing or unsafe XAUTHORITY '${_XAUTH}'" >&2
-    exec sudo -H env -u XDG_RUNTIME_DIR DISPLAY="${_DISP}" calamares
+    sudo -H env -u XDG_RUNTIME_DIR DISPLAY="${_DISP}" calamares
+else
+    sudo -H env -u XDG_RUNTIME_DIR DISPLAY="${_DISP}" XAUTHORITY="${_XAUTH}" calamares
 fi
-exec sudo -H env -u XDG_RUNTIME_DIR DISPLAY="${_DISP}" XAUTHORITY="${_XAUTH}" calamares
