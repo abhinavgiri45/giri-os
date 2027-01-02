@@ -18,10 +18,10 @@ terminal-border: "0"
 
 # Header Logo (official 128x128 Giri G mark, exact 1:1 aspect ratio)
 + image {
-    top = 10%
-    left = 50%-48
-    width = 96
-    height = 96
+    top = 4%
+    left = 50%-40
+    width = 80
+    height = 80
     file = "logo.png"
 }
 

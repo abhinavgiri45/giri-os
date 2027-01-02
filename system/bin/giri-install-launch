@@ -57,7 +57,7 @@ esac
 _XAUTH="${XAUTHORITY:-${HOME}/.Xauthority}"
 if [ -L "${_XAUTH}" ] || [ ! -f "${_XAUTH}" ]; then
     echo "giri-install-launch: warning: missing or unsafe XAUTHORITY '${_XAUTH}'" >&2
-    sudo -H env -u XDG_RUNTIME_DIR DISPLAY="${_DISP}" calamares
+    sudo -H env -u XDG_RUNTIME_DIR DISPLAY="${_DISP}" /usr/bin/giri-calamares-run
 else
-    sudo -H env -u XDG_RUNTIME_DIR DISPLAY="${_DISP}" XAUTHORITY="${_XAUTH}" calamares
+    sudo -H env -u XDG_RUNTIME_DIR DISPLAY="${_DISP}" XAUTHORITY="${_XAUTH}" /usr/bin/giri-calamares-run
 fi

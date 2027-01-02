@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Scoped GPT last-LBA clamp shim used strictly while live Calamares runs.
+
+Debian 12 Bookworm ships Calamares 3.2.61-1+b1, whose
+PartitionActions::doAutopartition passes (dev->totalSectors() - 1) instead of
+GPT's lastUsable sector (totalSectors - 34) when swap is none/file. KPMcore
+22.12.3 then invokes `sfdisk --force --append <dev>` requesting an end sector
+~30 sectors past the GPT backup header, causing Erase Disk to fail on blank
+GPT disks regardless of capacity.
+
+This shim is bind-mounted over /usr/sbin/sfdisk strictly for the lifetime of
+Calamares in the live session by /usr/bin/giri-calamares-run (never modifying
+util-linux or installed systems). It clamps `size=` ONLY when:
+  - `--append` is present,
+  - the target is a real block device matching a strict /dev allowlist,
+  - `sfdisk.real --json <dev>` reports label == "gpt" with integer `lastlba`,
+  - requested end exceeds `lastlba` by 1..64 sectors (<= 32 KiB).
+Every other invocation passes straight through untouched via execv.
+"""
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+
+REAL_SFDISK = "/var/lib/giri-calamares-wrap/sfdisk.real"
+DEV_RE = re.compile(r"^/dev/(?:sd[a-z]+|vd[a-z]+|nvme\d+n\d+|mmcblk\d+|xvd[a-z]+|loop\d+)$")
+MAX_OVERSHOOT_SECTORS = 64
+
+
+def clamp_sfdisk_input(stdin_text: str, label: str, lastlba: int) -> tuple[str, bool]:
+    """Return (possibly_clamped_text, did_clamp) for a GPT sfdisk --append script."""
+    if label != "gpt" or lastlba <= 0:
+        return stdin_text, False
+    m_start = re.search(r"\bstart=(\d+)\b", stdin_text)
+    m_size = re.search(r"\bsize=(\d+)\b", stdin_text)
+    if not m_start or not m_size:
+        return stdin_text, False
+    start = int(m_start.group(1))
+    size = int(m_size.group(1))
+    if size <= 0 or start < 0 or start > lastlba:
+        return stdin_text, False
+    req_end = start + size - 1
+    overshoot = req_end - lastlba
+    if 0 < overshoot <= MAX_OVERSHOOT_SECTORS:
+        new_size = lastlba - start + 1
+        if new_size > 0:
+            clamped = re.sub(r"\bsize=\d+\b", f"size={new_size}", stdin_text, count=1)
+            return clamped, True
+    return stdin_text, False
+
+
+def main() -> int:
+    if not os.path.isfile(REAL_SFDISK) or not os.access(REAL_SFDISK, os.X_OK):
+        sys.stderr.write("giri-calamares-sfdisk-clamp: missing real sfdisk binary\n")
+        return 127
+
+    args = sys.argv[1:]
+    if "--append" not in args or not args:
+        os.execv(REAL_SFDISK, [REAL_SFDISK, *args])
+
+    dev = args[-1]
+    if not DEV_RE.fullmatch(dev):
+        os.execv(REAL_SFDISK, [REAL_SFDISK, *args])
+
+    try:
+        st = os.lstat(dev)
+    except OSError:
+        os.execv(REAL_SFDISK, [REAL_SFDISK, *args])
+    if not stat.S_ISBLK(st.st_mode):
+        os.execv(REAL_SFDISK, [REAL_SFDISK, *args])
+
+    data = sys.stdin.read()
+    try:
+        jp = subprocess.run([REAL_SFDISK, "--json", dev], capture_output=True, text=True, timeout=15)
+        if jp.returncode == 0:
+            pt = json.loads(jp.stdout).get("partitiontable", {})
+            label = str(pt.get("label", ""))
+            lastlba = pt.get("lastlba")
+            if isinstance(lastlba, int):
+                data, _ = clamp_sfdisk_input(data, label, lastlba)
+    except Exception:
+        # Fail safe: pass unmodified input to real sfdisk.
+        pass
+
+    proc = subprocess.run([REAL_SFDISK, *args], input=data, text=True)
+    return proc.returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

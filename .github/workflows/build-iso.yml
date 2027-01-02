@@ -396,6 +396,8 @@ jobs:
             /usr/share/polkit-1/actions/com.girios.welcome.policy \
             /etc/calamares/modules/shellprocess-giri-user-setup.conf \
             /usr/bin/giri-install-launch \
+            /usr/bin/giri-calamares-run \
+            /usr/bin/giri-calamares-sfdisk-clamp \
             /usr/bin/giri-installer-create-user \
             /usr/bin/giri-set-initial-password; do
             if [ ! -f "/mnt/giri_squashfs_audit${req_cfg}" ]; then

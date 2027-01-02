@@ -1,0 +1,61 @@
+#!/bin/sh
+# Root-only live Calamares launcher for Giri OS 0.1.0-beta.1.
+# Temporarily bind-mounts /usr/bin/giri-calamares-sfdisk-clamp over
+# /usr/sbin/sfdisk for the lifetime of Calamares so Debian 12's Calamares
+# 3.2.61 GPT off-by-30 bug never aborts Erase Disk on blank GPT disks.
+# Installed systems are completely unaffected because unpackfs reads the
+# underlying squashfs image directly and the bind mount is torn down on exit.
+set -eu
+umask 077
+PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "giri-calamares-run: must run as root" >&2
+    exit 1
+fi
+if [ ! -x /usr/bin/calamares ]; then
+    echo "giri-calamares-run: /usr/bin/calamares is not installed" >&2
+    exit 1
+fi
+
+CLAMP_BIN="/usr/bin/giri-calamares-sfdisk-clamp"
+REAL_TARGET="/usr/sbin/sfdisk"
+WRAP_DIR="/var/lib/giri-calamares-wrap"
+MOUNTED=0
+
+cleanup() {
+    if [ "${MOUNTED}" -eq 1 ]; then
+        umount "${REAL_TARGET}" 2>/dev/null || umount -l "${REAL_TARGET}" 2>/dev/null || true
+    fi
+    rm -rf "${WRAP_DIR}" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+if [ -x "${CLAMP_BIN}" ] && [ ! -L "${CLAMP_BIN}" ] && [ -x "${REAL_TARGET}" ] && [ ! -L "${REAL_TARGET}" ]; then
+    if [ -L "${WRAP_DIR}" ]; then
+        echo "giri-calamares-run: refusing symlink wrap directory" >&2
+        exit 1
+    fi
+    rm -rf "${WRAP_DIR}"
+    install -d -m 0700 -o root -g root "${WRAP_DIR}"
+    cp -a "${REAL_TARGET}" "${WRAP_DIR}/sfdisk.real"
+    chmod 0755 "${WRAP_DIR}/sfdisk.real"
+    chown root:root "${WRAP_DIR}/sfdisk.real"
+    if mount --bind "${CLAMP_BIN}" "${REAL_TARGET}"; then
+        MOUNTED=1
+    else
+        echo "giri-calamares-run: warning: could not bind-mount GPT clamp shim; continuing with stock sfdisk" >&2
+    fi
+fi
+
+# Ensure no stale KPMCore D-Bus helper holds an old view of /usr/sbin/sfdisk
+pkill -f kpmcore_externalcommand 2>/dev/null || true
+
+set +e
+/usr/bin/calamares
+RC=$?
+set -e
+
+pkill -f kpmcore_externalcommand 2>/dev/null || true
+exit "${RC}"
